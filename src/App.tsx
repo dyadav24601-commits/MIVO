@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -30,10 +29,14 @@ const categories = [
   "Travel", "Nature", "Family"
 ];
 
+const topTabs = [
+  "Home", "Subs", "Music", "Live", "Gaming",
+  "Comedy", "Sports", "Travel", "Nature", "Family"
+];
+
 const navigation = [
-  "Home", "Long Videos", "Shorts", "Series",
-  "Live", "Explore", "Subscriptions",
-  "History", "Playlists", "Your Channel"
+  "Home", "Shorts", "Subscriptions", "History",
+  "Playlists", "Your Channel", "Explore", "Series", "Live"
 ];
 
 const button: React.CSSProperties = {
@@ -71,6 +74,362 @@ const fmt = (n: number) =>
   n >= 1000000 ? (n / 1000000).toFixed(1) + "M" :
   n >= 1000 ? (n / 1000).toFixed(1) + "K" : String(n);
 
+const fmtTime = (s: number) => {
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return m + ":" + (sec < 10 ? "0" : "") + sec;
+};
+
+const hash = (s: string) => {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
+};
+
+const handleOf = (id: string) =>
+  "@user" + String(10000 + (hash(id) % 90000));
+
+const colorOf = (id: string) =>
+  ["#8b5cf6", "#ef4444", "#10b981", "#f59e0b", "#3b82f6", "#ec4899"][
+    hash(id) % 6
+  ];
+
+const rotate = <T,>(arr: T[], k: number) => {
+  if (!arr.length) return arr;
+  const n = (k * 6) % arr.length;
+  return arr.slice(n).concat(arr.slice(0, n));
+};
+
+const Ic = ({ d, size = 24, fill = "none" }:
+  { d: string; size?: number; fill?: string }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill={fill}
+    stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+    strokeLinejoin="round">
+    <path d={d} />
+  </svg>
+);
+
+const P = {
+  home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
+  like: "M7 11v9H4v-9h3zm0 0l4-8c1.5 0 2.5 1.2 2 3l-.7 3H19a2 2 0 0 1 2 2.4l-1.3 6A2 2 0 0 1 17.7 20H7",
+  comment: "M4 4h16v12H8l-4 4z",
+  save: "M6 3h12v18l-6-4-6 4z",
+  share: "M4 12v7h16v-7M12 3v12M7 8l5-5 5 5",
+  more: "M12 5v.01M12 12v.01M12 19v.01",
+  back: "M15 5l-7 7 7 7",
+  plus: "M12 5v14M5 12h14",
+  subs: "M4 6h16M6 3h12M4 9h16v11H4z",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"
+};
+
+const ShortsIcon = ({ size = 24 }: { size?: number }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none"
+    stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+    strokeLinejoin="round">
+    <rect x="6" y="2" width="12" height="20" rx="4" />
+    <path d="M10 9l5 3-5 3z" />
+  </svg>
+);
+
+const Avatar = ({ id, size = 36 }: { id: string; size?: number }) => (
+  <div style={{
+    width: size, height: size, borderRadius: "50%",
+    background: colorOf(id), flex: "none",
+    display: "flex", alignItems: "center", justifyContent: "center",
+    fontWeight: 700, fontSize: size * 0.42
+  }}>
+    {handleOf(id).charAt(1).toUpperCase()}
+  </div>
+);
+
+/* ---------- Home feed: long video card (autoplay muted preview) ---------- */
+function FeedCard({ video, onOpen }:
+  { video: Video; onOpen: (v: Video) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const vid = useRef<HTMLVideoElement>(null);
+  const [dur, setDur] = useState(0);
+  const [pct, setPct] = useState(0);
+  const [on, setOn] = useState(false);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el || window.innerWidth > 700) return;
+    const io = new IntersectionObserver(
+      ([e]) => setOn(e.intersectionRatio > 0.6),
+      { threshold: [0, 0.6, 1] }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const v = vid.current;
+    if (!v) return;
+    if (on) v.play().catch(() => {});
+    else v.pause();
+  }, [on]);
+
+  return (
+    <article className="feedcard">
+      <div ref={box} className="feedthumb" onClick={() => onOpen(video)}>
+        <video
+          ref={vid}
+          src={`${video.video_url}#t=0.5`}
+          preload="metadata"
+          muted loop playsInline
+          onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
+          onTimeUpdate={e => {
+            const v = e.currentTarget;
+            if (v.duration) setPct((v.currentTime / v.duration) * 100);
+          }}
+        />
+        {dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
+        {on && <div className="feedbar" style={{ width: pct + "%" }} />}
+      </div>
+
+      <div className="feedtitle" onClick={() => onOpen(video)}>
+        {video.title}
+      </div>
+
+      <div className="feedmeta">
+        <Avatar id={video.user_id} size={40} />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 14, color: "#ddd" }}>
+            {handleOf(video.user_id)}
+          </div>
+          <div style={{ fontSize: 12, color: "#aaa" }}>
+            ▷ {fmt(video.views)} · {timeAgo(video.created_at)}
+          </div>
+        </div>
+        <button className="iconbtn" onClick={() => onOpen(video)}>
+          <Ic d={P.like} />
+        </button>
+        <button className="iconbtn" onClick={() => onOpen(video)}>
+          <Ic d={P.comment} />
+        </button>
+        <button className="iconbtn" onClick={() => onOpen(video)}>
+          <Ic d={P.save} />
+        </button>
+        <button className="iconbtn" onClick={() => onOpen(video)}>
+          <Ic d={P.more} />
+        </button>
+      </div>
+    </article>
+  );
+}
+
+/* ---------- Shorts shelf inside Home ---------- */
+function Shelf({ shorts, onOpen }:
+  { shorts: Video[]; onOpen: (v: Video) => void }) {
+  return (
+    <section className="shelf">
+      <div style={{
+        display: "flex", alignItems: "center", gap: 8,
+        padding: "6px 12px", fontSize: 18, fontWeight: 700
+      }}>
+        <span style={{ color: "#f43f5e" }}><ShortsIcon /></span> Shorts
+      </div>
+      <div className="shelfrow">
+        {shorts.map(v => (
+          <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
+            <video
+              src={`${v.video_url}#t=0.5`}
+              preload="metadata" muted playsInline
+            />
+            <div className="shelftitle">
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{v.title}</div>
+              <div style={{ fontSize: 11, color: "#ddd" }}>
+                {fmt(v.views)} views
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* ---------- Full-screen Shorts ---------- */
+type ShortUI = {
+  liked: boolean;
+  likeCount: number;
+  commentCount: number;
+  subscribed: boolean;
+  isMine: boolean;
+};
+
+type ShortActions = {
+  onLike: () => void;
+  onComment: () => void;
+  onSave: () => void;
+  onShare: () => void;
+  onSub: () => void;
+  onDelete: () => void;
+};
+
+function ShortItem({ video, active, muted, ui, actions }: {
+  video: Video;
+  active: boolean;
+  muted: boolean;
+  ui: ShortUI;
+  actions: ShortActions;
+}) {
+  const vid = useRef<HTMLVideoElement>(null);
+  const [pct, setPct] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    const v = vid.current;
+    if (!v) return;
+    if (active) {
+      v.currentTime = 0;
+      v.muted = muted;
+      setPaused(false);
+      v.play().catch(() => {
+        v.muted = true;
+        v.play().catch(() => {});
+      });
+    } else {
+      v.pause();
+    }
+  }, [active]);
+
+  useEffect(() => {
+    if (vid.current) vid.current.muted = muted;
+  }, [muted]);
+
+  const tap = () => {
+    const v = vid.current;
+    if (!v) return;
+    if (v.paused) {
+      v.play().catch(() => {});
+      setPaused(false);
+    } else {
+      v.pause();
+      setPaused(true);
+    }
+  };
+
+  return (
+    <div className="shortitem">
+      <div className="shortbox">
+        <video
+          ref={vid}
+          src={video.video_url}
+          loop playsInline preload="auto"
+          onClick={tap}
+          onTimeUpdate={e => {
+            const v = e.currentTarget;
+            if (v.duration) setPct((v.currentTime / v.duration) * 100);
+          }}
+        />
+        {paused && <div className="pauseicon">▶</div>}
+
+        <div className="rail">
+          <button onClick={actions.onLike}>
+            <Ic d={P.like} size={28} fill={ui.liked ? "#fff" : "none"} />
+            <span>{fmt(ui.likeCount)}</span>
+          </button>
+          <button onClick={actions.onComment}>
+            <Ic d={P.comment} size={28} />
+            <span>{ui.commentCount > 0 ? fmt(ui.commentCount) : "Comment"}</span>
+          </button>
+          <button onClick={actions.onSave}>
+            <Ic d={P.save} size={28} />
+            <span>Save</span>
+          </button>
+          <button onClick={actions.onShare}>
+            <Ic d={P.share} size={28} />
+            <span>Share</span>
+          </button>
+          {ui.isMine && (
+            <button onClick={actions.onDelete}>
+              <span style={{ fontSize: 24 }}>🗑</span>
+              <span>Delete</span>
+            </button>
+          )}
+        </div>
+
+        <div className="shortinfo">
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Avatar id={video.user_id} size={36} />
+            <span style={{ fontSize: 15, fontWeight: 600 }}>
+              {handleOf(video.user_id)}
+            </span>
+            {!ui.isMine && (
+              <button className="subbtn" onClick={actions.onSub}>
+                {ui.subscribed ? "Subscribed" : "Subscribe"}
+              </button>
+            )}
+          </div>
+          <div style={{ marginTop: 10, fontSize: 14 }}>
+            {video.title} <span style={{ color: "#ddd" }}>#{video.category.toLowerCase()} #shorts</span>
+          </div>
+        </div>
+
+        <div className="shortbar" style={{ width: pct + "%" }} />
+      </div>
+    </div>
+  );
+}
+
+function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
+  list: Video[];
+  start: number;
+  onClose: () => void;
+  onActive: (v: Video) => void;
+  ui: ShortUI;
+  actions: ShortActions;
+}) {
+  const sc = useRef<HTMLDivElement>(null);
+  const [idx, setIdx] = useState(start);
+  const [muted, setMuted] = useState(false);
+
+  useEffect(() => {
+    const el = sc.current;
+    if (el) el.scrollTop = start * el.clientHeight;
+  }, []);
+
+  useEffect(() => {
+    if (list[idx]) onActive(list[idx]);
+  }, [idx]);
+
+  const onScroll = () => {
+    const el = sc.current;
+    if (!el || !el.clientHeight) return;
+    const i = Math.round(el.scrollTop / el.clientHeight);
+    if (i !== idx) setIdx(i);
+  };
+
+  return (
+    <div className="shortsview">
+      <div className="shorttop">
+        <button onClick={onClose}><Ic d={P.back} size={26} /></button>
+        <button onClick={() => setMuted(m => !m)}>
+          {muted ? "🔇" : "🔊"}
+        </button>
+      </div>
+
+      <div className="shortscroll" ref={sc} onScroll={onScroll}>
+        {list.map((v, i) => (
+          <ShortItem
+            key={v.id}
+            video={v}
+            active={i === idx}
+            muted={muted}
+            ui={i === idx ? ui : {
+              liked: false, likeCount: 0, commentCount: 0,
+              subscribed: false, isMine: false
+            }}
+            actions={actions}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- App ---------- */
 export default function App() {
   const [active, setActive] = useState("Home");
   const [videos, setVideos] = useState<Video[]>([]);
@@ -103,9 +462,19 @@ export default function App() {
   const [commentText, setCommentText] = useState("");
 
   const [subscribed, setSubscribed] = useState(false);
+  const [subIds, setSubIds] = useState<string[]>([]);
   const [playlistName, setPlaylistName] = useState("");
   const [playlists, setPlaylists] = useState<any[]>([]);
   const [message, setMessage] = useState("");
+
+  const [shortsOpen, setShortsOpen] = useState(false);
+  const [shortsList, setShortsList] = useState<Video[]>([]);
+  const [shortsStart, setShortsStart] = useState(0);
+  const [curShort, setCurShort] = useState<Video | null>(null);
+  const [showComments, setShowComments] = useState(false);
+
+  const viewed = useRef<Set<string>>(new Set());
+  const deepLinked = useRef(false);
 
   const [history, setHistory] = useState<string[]>(() => {
     try {
@@ -127,6 +496,13 @@ export default function App() {
       setMessage("Videos load error: " + error.message);
     } else if (data) {
       setVideos(data as Video[]);
+
+      if (!deepLinked.current) {
+        deepLinked.current = true;
+        const id = new URLSearchParams(window.location.search).get("video");
+        const found = (data as Video[]).find(v => v.id === id);
+        if (found) openVideo(found, data as Video[]);
+      }
     }
     setLoading(false);
   };
@@ -153,6 +529,8 @@ export default function App() {
     if (userId) return true;
     setShowAuth(true);
     setPlaying(null);
+    setShortsOpen(false);
+    setShowComments(false);
     return false;
   };
 
@@ -192,12 +570,15 @@ export default function App() {
   const logOut = async () => {
     await supabase.auth.signOut();
     setPlaying(null);
+    setShortsOpen(false);
     setActive("Home");
   };
 
   const openUpload = () => {
     if (!requireLogin()) return;
     setPlaying(null);
+    setShortsOpen(false);
+    setShowComments(false);
     setShowUpload(true);
     setShowAuth(false);
   };
@@ -266,88 +647,144 @@ export default function App() {
     await loadVideos();
   };
 
-  const playVideo = async (video: Video) => {
-    setPlaying(video);
-    setShowUpload(false);
-    setShowAuth(false);
-    setComments([]);
-    setLiked(false);
-    setLikeCount(0);
-    setSubscribed(false);
-    setMessage("");
-    window.scrollTo(0, 0);
-
-    const updated = [
-      video.id,
-      ...history.filter(id => id !== video.id)
-    ].slice(0, 100);
-
-    setHistory(updated);
-    localStorage.setItem("mivo_history", JSON.stringify(updated));
-
-    const { data } = await supabase.rpc("increment_views", {
-      vid: video.id
+  const registerView = async (video: Video) => {
+    setHistory(h => {
+      const updated = [video.id, ...h.filter(id => id !== video.id)]
+        .slice(0, 100);
+      try {
+        localStorage.setItem("mivo_history", JSON.stringify(updated));
+      } catch {}
+      return updated;
     });
+
+    await supabase.rpc("increment_views", { vid: video.id });
 
     setVideos(prev => prev.map(v =>
       v.id === video.id ? { ...v, views: v.views + 1 } : v
     ));
+  };
 
-    await loadVideoActions(video);
+  const resetActions = () => {
+    setComments([]);
+    setLiked(false);
+    setLikeCount(0);
+    setSubscribed(false);
   };
 
   const loadVideoActions = async (video: Video) => {
-    if (!userId) {
-      const { count } = await supabase
-        .from("likes")
+    const [likesResult, commentsResult] = await Promise.all([
+      supabase.from("likes")
         .select("*", { count: "exact", head: true })
-        .eq("video_id", video.id);
+        .eq("video_id", video.id),
 
-      setLikeCount(count || 0);
+      supabase.from("comments")
+        .select("*")
+        .eq("video_id", video.id)
+        .order("created_at", { ascending: false })
+    ]);
+
+    setLikeCount(likesResult.count || 0);
+    setComments((commentsResult.data || []) as Comment[]);
+
+    if (!userId) {
+      setLiked(false);
+      setSubscribed(false);
       return;
     }
 
-    const [likesResult, myLike, commentsResult, subscriptionResult] =
-      await Promise.all([
-        supabase.from("likes")
-          .select("*", { count: "exact", head: true })
-          .eq("video_id", video.id),
+    const [myLike, subscriptionResult] = await Promise.all([
+      supabase.from("likes")
+        .select("id")
+        .eq("video_id", video.id)
+        .eq("user_id", userId)
+        .maybeSingle(),
 
-        supabase.from("likes")
-          .select("id")
-          .eq("video_id", video.id)
-          .eq("user_id", userId)
-          .maybeSingle(),
+      supabase.from("subscriptions")
+        .select("id")
+        .eq("subscriber_id", userId)
+        .eq("channel_id", video.user_id)
+        .maybeSingle()
+    ]);
 
-        supabase.from("comments")
-          .select("*")
-          .eq("video_id", video.id)
-          .order("created_at", { ascending: false }),
-
-        supabase.from("subscriptions")
-          .select("id")
-          .eq("subscriber_id", userId)
-          .eq("channel_id", video.user_id)
-          .maybeSingle()
-      ]);
-
-    setLikeCount(likesResult.count || 0);
     setLiked(!!myLike.data);
-    setComments((commentsResult.data || []) as Comment[]);
     setSubscribed(!!subscriptionResult.data);
   };
 
+  const playVideo = async (video: Video) => {
+    setPlaying(video);
+    setShortsOpen(false);
+    setShowComments(false);
+    setShowUpload(false);
+    setShowAuth(false);
+    resetActions();
+    setMessage("");
+    window.scrollTo(0, 0);
+
+    registerView(video);
+    await loadVideoActions(video);
+  };
+
+  const openShorts = (start?: Video, source?: Video[]) => {
+    const list = (source || videos).filter(v => v.kind === "short");
+
+    if (list.length === 0) {
+      setMessage("अभी कोई Short वीडियो नहीं है। Upload में Short Video चुनकर डालें।");
+      setActive("Home");
+      return;
+    }
+
+    const i = start ? Math.max(0, list.findIndex(v => v.id === start.id)) : 0;
+
+    setMessage("");
+    setShortsList(list);
+    setShortsStart(i);
+    setCurShort(null);
+    setPlaying(null);
+    setShowUpload(false);
+    setShowAuth(false);
+    setShowPlaylists(false);
+    setShowComments(false);
+    setShortsOpen(true);
+  };
+
+  const openVideo = (video: Video, source?: Video[]) => {
+    if (video.kind === "short") openShorts(video, source);
+    else playVideo(video);
+  };
+
+  const closeShorts = () => {
+    setShortsOpen(false);
+    setShowComments(false);
+    setCurShort(null);
+    setActive("Home");
+  };
+
+  const onShortActive = (video: Video) => {
+    setCurShort(video);
+    resetActions();
+    loadVideoActions(video);
+
+    if (!viewed.current.has(video.id)) {
+      viewed.current.add(video.id);
+      registerView(video);
+    }
+  };
+
   useEffect(() => {
-    if (playing) loadVideoActions(playing);
+    const t = shortsOpen ? curShort : playing;
+    if (t) loadVideoActions(t);
   }, [userId]);
 
+  const target = () => (shortsOpen ? curShort : playing);
+
   const toggleLike = async () => {
-    if (!playing || !requireLogin()) return;
+    const t = target();
+    if (!t || !requireLogin()) return;
 
     if (liked) {
       const { error } = await supabase.from("likes")
         .delete()
-        .eq("video_id", playing.id)
+        .eq("video_id", t.id)
         .eq("user_id", userId);
 
       if (error) return alert(error.message);
@@ -356,7 +793,7 @@ export default function App() {
       setLikeCount(n => Math.max(0, n - 1));
     } else {
       const { error } = await supabase.from("likes").insert({
-        video_id: playing.id,
+        video_id: t.id,
         user_id: userId
       });
 
@@ -368,11 +805,12 @@ export default function App() {
   };
 
   const addComment = async () => {
-    if (!playing || !requireLogin()) return;
+    const t = target();
+    if (!t || !requireLogin()) return;
     if (!commentText.trim()) return;
 
     const { error } = await supabase.from("comments").insert({
-      video_id: playing.id,
+      video_id: t.id,
       user_id: userId,
       content: commentText.trim()
     });
@@ -383,7 +821,7 @@ export default function App() {
     }
 
     setCommentText("");
-    await loadVideoActions(playing);
+    await loadVideoActions(t);
   };
 
   const deleteComment = async (commentId: string) => {
@@ -396,18 +834,20 @@ export default function App() {
 
     if (error) return alert(error.message);
 
-    if (playing) await loadVideoActions(playing);
+    const t = target();
+    if (t) await loadVideoActions(t);
   };
 
   const shareVideo = async () => {
-    if (!playing) return;
+    const t = target();
+    if (!t) return;
 
-    const url = window.location.origin + "/?video=" + playing.id;
+    const url = window.location.origin + "/?video=" + t.id;
 
     try {
       if (navigator.share) {
         await navigator.share({
-          title: playing.title,
+          title: t.title,
           url
         });
       } else {
@@ -420,9 +860,10 @@ export default function App() {
   };
 
   const toggleSubscribe = async () => {
-    if (!playing || !requireLogin()) return;
+    const t = target();
+    if (!t || !requireLogin()) return;
 
-    if (playing.user_id === userId) {
+    if (t.user_id === userId) {
       alert("आप अपने चैनल को Subscribe नहीं कर सकते।");
       return;
     }
@@ -431,14 +872,14 @@ export default function App() {
       const { error } = await supabase.from("subscriptions")
         .delete()
         .eq("subscriber_id", userId)
-        .eq("channel_id", playing.user_id);
+        .eq("channel_id", t.user_id);
 
       if (error) return alert(error.message);
       setSubscribed(false);
     } else {
       const { error } = await supabase.from("subscriptions").insert({
         subscriber_id: userId,
-        channel_id: playing.user_id
+        channel_id: t.user_id
       });
 
       if (error) return alert(error.message);
@@ -479,11 +920,12 @@ export default function App() {
   };
 
   const saveToPlaylist = async (playlistId: string) => {
-    if (!playing) return;
+    const t = target();
+    if (!t) return;
 
     const { error } = await supabase.from("playlist_videos").insert({
       playlist_id: playlistId,
-      video_id: playing.id
+      video_id: t.id
     });
 
     if (error) {
@@ -509,16 +951,33 @@ export default function App() {
     if (error) return alert(error.message);
 
     if (playing?.id === video.id) setPlaying(null);
+    if (shortsOpen) closeShorts();
 
     setVideos(prev => prev.filter(v => v.id !== video.id));
+  };
+
+  const loadSubs = async () => {
+    if (!userId) return;
+    const { data } = await supabase.from("subscriptions")
+      .select("channel_id")
+      .eq("subscriber_id", userId);
+    setSubIds((data || []).map((r: any) => r.channel_id as string));
   };
 
   const go = (tab: string) => {
     setActive(tab);
     setPlaying(null);
+    setShortsOpen(false);
+    setShowComments(false);
     setShowUpload(false);
     setShowAuth(false);
     setShowPlaylists(false);
+    setMessage("");
+
+    if (tab === "Shorts") {
+      openShorts();
+      return;
+    }
 
     if (tab === "Your Channel" || tab === "Playlists" ||
         tab === "Subscriptions") {
@@ -526,15 +985,35 @@ export default function App() {
     }
 
     if (tab === "Playlists") loadPlaylists();
+    if (tab === "Subscriptions") loadSubs();
   };
+
+  const pickTab = (t: string) => {
+    if (t === "Home") {
+      go("Home");
+      setCategory("All");
+    } else if (t === "Subs") {
+      go("Subscriptions");
+    } else if (t === "Live") {
+      go("Live");
+    } else {
+      go("Home");
+      setCategory(t);
+    }
+  };
+
+  const tabSelected = (t: string) =>
+    t === "Home" ? active === "Home" && category === "All" :
+    t === "Subs" ? active === "Subscriptions" :
+    t === "Live" ? active === "Live" :
+    active === "Home" && category === t;
 
   const filteredVideos = videos.filter(video => {
     const matchesTab =
-      active === "Shorts" ? video.kind === "short" :
-      active === "Long Videos" ? video.kind !== "short" :
       active === "Your Channel" ? video.user_id === userId :
       active === "History" ? history.includes(video.id) :
-      active === "Subscriptions" ? true :
+      active === "Subscriptions" ? subIds.includes(video.user_id) :
+      active === "Live" || active === "Series" ? false :
       true;
 
     const matchesSearch =
@@ -547,85 +1026,254 @@ export default function App() {
   });
 
   const showFeed = !playing && !showAuth && !showUpload &&
-    !showPlaylists;
+    !showPlaylists && !shortsOpen;
+
+  const isHome = active === "Home" || active === "Explore";
+  const longs = filteredVideos.filter(v => v.kind !== "short");
+  const shortsF = filteredVideos.filter(v => v.kind === "short");
+
+  const rows: React.ReactNode[] = [];
+  if (isHome) {
+    longs.forEach((v, i) => {
+      rows.push(<FeedCard key={v.id} video={v} onOpen={x => openVideo(x)} />);
+      if ((i + 1) % 4 === 0 && shortsF.length) {
+        rows.push(
+          <Shelf key={"shelf" + i}
+            shorts={rotate(shortsF, (i + 1) / 4 - 1)}
+            onOpen={x => openShorts(x)} />
+        );
+      }
+    });
+    if (longs.length < 4 && shortsF.length) {
+      rows.push(
+        <Shelf key="shelf-end" shorts={shortsF}
+          onOpen={x => openShorts(x)} />
+      );
+    }
+  } else {
+    filteredVideos.forEach(v => {
+      rows.push(<FeedCard key={v.id} video={v} onOpen={x => openVideo(x)} />);
+    });
+  }
+
+  const shortUI: ShortUI = {
+    liked,
+    likeCount,
+    commentCount: comments.length,
+    subscribed,
+    isMine: !!curShort && curShort.user_id === userId
+  };
+
+  const shortActions: ShortActions = {
+    onLike: toggleLike,
+    onComment: () => setShowComments(true),
+    onSave: loadPlaylists,
+    onShare: shareVideo,
+    onSub: toggleSubscribe,
+    onDelete: () => { if (curShort) deleteVideo(curShort); }
+  };
 
   return (
     <div style={{
       minHeight: "100vh",
-      background: "#09090f",
+      background: "#0f0f0f",
       color: "white",
-      fontFamily: "Arial,sans-serif"
+      fontFamily: "Roboto,Arial,sans-serif"
     }}>
       <style>{`
         * { box-sizing: border-box; }
-        button { cursor: pointer; }
+        button { cursor: pointer; font-family: inherit; }
         .layout { display:flex; }
         .side {
-          width:160px; flex:none; padding:10px;
-          border-right:1px solid #252535;
+          width:170px; flex:none; padding:10px;
+          border-right:1px solid #252525;
         }
-        .main { flex:1; min-width:0; padding:16px; }
-        .grid {
+        .main { flex:1; min-width:0; padding:0 0 16px; }
+        .pad { padding:16px; }
+        .tabs {
+          position:sticky; top:56px; z-index:4;
+          background:#0f0f0f; display:flex; gap:22px;
+          overflow-x:auto; padding:0 14px;
+          scrollbar-width:none; border-bottom:1px solid #222;
+        }
+        .tabs::-webkit-scrollbar { display:none; }
+        .tabs button {
+          background:none; border:0; color:#aaa;
+          font-size:15px; font-weight:600;
+          padding:12px 0 9px; white-space:nowrap;
+          border-bottom:3px solid transparent;
+        }
+        .tabs button.on { color:#fff; border-bottom-color:#f00; }
+        .feed {
           display:grid;
-          grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));
-          gap:20px;
+          grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+          gap:22px 16px; padding:16px;
         }
-        .card { cursor:pointer; min-width:0; }
-        .thumb {
-          aspect-ratio:16/9;
-          background:#202030;
-          border-radius:12px;
-          overflow:hidden;
+        .shelf { grid-column:1/-1; }
+        .feedcard { min-width:0; }
+        .feedthumb {
+          position:relative; aspect-ratio:16/9;
+          background:#202020; border-radius:12px;
+          overflow:hidden; cursor:pointer;
         }
-        .thumb video { width:100%; height:100%; object-fit:cover; }
-        .shortgrid {
-          display:grid;
-          grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
-          gap:12px;
+        .feedthumb video {
+          width:100%; height:100%; object-fit:cover; display:block;
         }
-        .shortthumb {
-          aspect-ratio:9/16;
-          overflow:hidden;
-          background:#202030;
-          border-radius:12px;
+        .dur {
+          position:absolute; right:8px; bottom:10px;
+          background:rgba(0,0,0,.75); border-radius:6px;
+          padding:2px 6px; font-size:12px; font-weight:600;
         }
-        .shortthumb video {
-          width:100%; height:100%; object-fit:cover;
+        .feedbar {
+          position:absolute; left:0; bottom:0; height:3px;
+          background:#f00;
         }
-        .bottomnav { display:none; }
+        .feedtitle {
+          padding:10px 12px 4px; font-size:15px;
+          font-weight:600; line-height:1.3; cursor:pointer;
+        }
+        .feedmeta {
+          display:flex; align-items:center; gap:10px;
+          padding:4px 8px 4px 12px;
+        }
+        .iconbtn {
+          background:none; border:0; color:#fff;
+          padding:6px; display:flex;
+        }
+        .shelfrow {
+          display:flex; gap:10px; overflow-x:auto;
+          padding:6px 12px 10px; scrollbar-width:none;
+        }
+        .shelfrow::-webkit-scrollbar { display:none; }
+        .shelfcard {
+          position:relative; flex:none; width:160px;
+          aspect-ratio:9/16; border-radius:12px;
+          overflow:hidden; background:#202020; cursor:pointer;
+        }
+        .shelfcard video {
+          width:100%; height:100%; object-fit:cover; display:block;
+        }
+        .shelftitle {
+          position:absolute; left:0; right:0; bottom:0;
+          padding:30px 8px 8px;
+          background:linear-gradient(transparent,rgba(0,0,0,.8));
+        }
         .side button {
           display:block; width:100%; text-align:left;
           padding:12px; margin:3px 0;
           border:0; border-radius:8px;
           background:transparent; color:#ddd;
         }
-        .side button.selected { background:#29213e;color:#c4b5fd; }
+        .side button.selected { background:#272727; color:#fff; }
+        .bottomnav {
+          display:flex; justify-content:space-around;
+          align-items:center; height:56px;
+          position:fixed; bottom:0; left:0; right:0;
+          background:#0f0f0f; border-top:1px solid #272727;
+          z-index:30;
+        }
+        .bottomnav button {
+          background:none; border:0; color:#aaa;
+          font-size:10px; display:flex; flex-direction:column;
+          align-items:center; gap:3px; flex:1;
+        }
+        .bottomnav button.on { color:#fff; }
+        .plusbtn {
+          width:40px; height:40px; border-radius:50%;
+          border:2px solid #fff; display:flex;
+          align-items:center; justify-content:center; color:#fff;
+        }
+        .shortsview {
+          position:fixed; left:0; right:0; top:0;
+          bottom:var(--nav,0px); background:#000; z-index:20;
+        }
+        .shortscroll {
+          height:100%; overflow-y:scroll;
+          scroll-snap-type:y mandatory; scrollbar-width:none;
+        }
+        .shortscroll::-webkit-scrollbar { display:none; }
+        .shortitem {
+          height:100%; scroll-snap-align:start;
+          scroll-snap-stop:always; display:flex;
+          justify-content:center; background:#000;
+        }
+        .shortbox {
+          position:relative; height:100%; width:100%;
+          max-width:440px; background:#000;
+        }
+        .shortbox video {
+          width:100%; height:100%; object-fit:cover; display:block;
+        }
+        .shorttop {
+          position:absolute; top:0; left:0; right:0; z-index:5;
+          display:flex; justify-content:space-between;
+          padding:12px; pointer-events:none;
+        }
+        .shorttop button {
+          pointer-events:auto; background:rgba(0,0,0,.35);
+          border:0; color:#fff; border-radius:50%;
+          width:40px; height:40px; font-size:18px;
+          display:flex; align-items:center; justify-content:center;
+        }
+        .pauseicon {
+          position:absolute; top:50%; left:50%;
+          transform:translate(-50%,-50%); font-size:56px;
+          color:rgba(255,255,255,.85); pointer-events:none;
+        }
+        .rail {
+          position:absolute; right:8px; bottom:90px;
+          display:flex; flex-direction:column;
+          align-items:center; gap:18px; z-index:3;
+        }
+        .rail button {
+          background:none; border:0; color:#fff;
+          display:flex; flex-direction:column;
+          align-items:center; gap:4px; font-size:12px;
+          text-shadow:0 1px 3px rgba(0,0,0,.8);
+        }
+        .shortinfo {
+          position:absolute; left:12px; right:84px; bottom:22px;
+          z-index:3; text-shadow:0 1px 3px rgba(0,0,0,.8);
+        }
+        .subbtn {
+          background:#fff; color:#000; border:0;
+          border-radius:18px; padding:8px 14px;
+          font-weight:600; font-size:13px;
+        }
+        .shortbar {
+          position:absolute; left:0; bottom:0; height:3px;
+          background:#fff; z-index:4;
+        }
+        .sheet {
+          position:fixed; left:0; right:0; bottom:0;
+          height:65vh; background:#1c1c1c; z-index:40;
+          border-radius:16px 16px 0 0; padding:14px;
+          display:flex; flex-direction:column;
+        }
+        .hidem { display:inline; }
+        @media(min-width:701px) {
+          .bottomnav { display:none; }
+        }
         @media(max-width:700px) {
           .side { display:none; }
-          .main { padding:12px 12px 80px; }
-          .grid { grid-template-columns:1fr; }
-          .bottomnav {
-            display:flex; justify-content:space-around;
-            position:fixed; bottom:0; left:0; right:0;
-            background:#09090f; border-top:1px solid #333;
-            padding:9px 0; z-index:10;
-          }
-          .bottomnav button {
-            background:none; border:0; color:white;
-            font-size:12px;
-          }
+          .hidem { display:none; }
+          .shortsview { --nav:56px; }
+          .main { padding:0 0 70px; }
+          .pad { padding:12px; }
+          .feed { grid-template-columns:1fr; padding:0; gap:18px; }
+          .feedthumb { border-radius:0; }
         }
       `}</style>
 
       <header style={{
-        position:"sticky", top:0, zIndex:5,
-        background:"#09090f", padding:"12px 14px",
-        borderBottom:"1px solid #292939",
-        display:"flex", alignItems:"center",
-        justifyContent:"space-between", gap:10
+        position: "sticky", top: 0, zIndex: 5,
+        height: 56, background: "#0f0f0f", padding: "0 12px",
+        borderBottom: "1px solid #272727",
+        display: "flex", alignItems: "center",
+        justifyContent: "space-between", gap: 10
       }}>
         <strong onClick={() => go("Home")}
-          style={{fontSize:25,color:"#a78bfa",cursor:"pointer"}}>
+          style={{ fontSize: 24, color: "#a78bfa", cursor: "pointer" }}>
           MIVO
         </strong>
 
@@ -633,15 +1281,24 @@ export default function App() {
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Search videos..."
-          style={{...input,width:"40%",margin:0}}
+          style={{
+            ...input, flex: 1, width: "auto", maxWidth: 480,
+            margin: 0, borderRadius: 20, padding: "9px 14px",
+            background: "#1c1c1c"
+          }}
         />
 
-        <div style={{display:"flex",gap:5}}>
+        <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
           {userId ?
-            <button style={button} onClick={logOut}>Logout</button> :
-            <button style={button} onClick={() => setShowAuth(true)}>Login</button>
+            <button style={{ ...button, padding: "8px 12px" }}
+              onClick={logOut}>Logout</button> :
+            <button style={{ ...button, padding: "8px 12px" }}
+              onClick={() => setShowAuth(true)}>Login</button>
           }
-          <button style={button} onClick={openUpload}>+ Upload</button>
+          <span className="hidem">
+            <button style={{ ...button, padding: "8px 12px" }}
+              onClick={openUpload}>+ Upload</button>
+          </span>
         </div>
       </header>
 
@@ -660,314 +1317,364 @@ export default function App() {
 
         <main className="main">
 
+          {showFeed && (
+            <div className="tabs">
+              <button onClick={openUpload} style={{ color: "#fff" }}>＋</button>
+              {topTabs.map(t => (
+                <button key={t}
+                  className={tabSelected(t) ? "on" : ""}
+                  onClick={() => pickTab(t)}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
+
           {showAuth && (
-            <section style={{maxWidth:500,background:"#171722",padding:20,borderRadius:14}}>
-              <h2>Login / Sign Up</h2>
+            <section className="pad">
+              <div style={{ maxWidth: 500, background: "#171722", padding: 20, borderRadius: 14 }}>
+                <h2>Login / Sign Up</h2>
 
-              <input style={input} type="email"
-                placeholder="Email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-              />
+                <input style={input} type="email"
+                  placeholder="Email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                />
 
-              <input style={input} type="password"
-                placeholder="Password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-              />
+                <input style={input} type="password"
+                  placeholder="Password"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                />
 
-              {authMsg && <p>{authMsg}</p>}
+                {authMsg && <p>{authMsg}</p>}
 
-              <button style={button} disabled={busy} onClick={logIn}>
-                Login
-              </button>
+                <button style={button} disabled={busy} onClick={logIn}>
+                  Login
+                </button>
 
-              <button style={button} disabled={busy} onClick={signUp}>
-                Sign Up
-              </button>
+                <button style={button} disabled={busy} onClick={signUp}>
+                  Sign Up
+                </button>
 
-              <button style={{...button,background:"#30303d"}}
-                onClick={() => setShowAuth(false)}>
-                Back
-              </button>
+                <button style={{ ...button, background: "#30303d" }}
+                  onClick={() => setShowAuth(false)}>
+                  Back
+                </button>
+              </div>
             </section>
           )}
 
           {showUpload && (
-            <section style={{maxWidth:550,background:"#171722",padding:20,borderRadius:14}}>
-              <h2>Upload Video</h2>
-              <p>{userEmail}</p>
+            <section className="pad">
+              <div style={{ maxWidth: 550, background: "#171722", padding: 20, borderRadius: 14 }}>
+                <h2>Upload Video</h2>
+                <p>{userEmail}</p>
 
-              <input ref={fileRef} type="file"
-                accept="video/*"
-                onChange={e => setFile(e.target.files?.[0] || null)}
-              />
+                <input ref={fileRef} type="file"
+                  accept="video/*"
+                  onChange={e => setFile(e.target.files?.[0] || null)}
+                />
 
-              {file && <p>{file.name}</p>}
+                {file && <p>{file.name}</p>}
 
-              <input style={input}
-                placeholder="Video Title"
-                value={title}
-                onChange={e => setTitle(e.target.value)}
-              />
+                <input style={input}
+                  placeholder="Video Title"
+                  value={title}
+                  onChange={e => setTitle(e.target.value)}
+                />
 
-              <select style={input} value={uploadCategory}
-                onChange={e => setUploadCategory(e.target.value)}>
-                {categories.filter(c => c !== "All").map(c =>
-                  <option key={c}>{c}</option>
-                )}
-              </select>
+                <select style={input} value={uploadCategory}
+                  onChange={e => setUploadCategory(e.target.value)}>
+                  {categories.filter(c => c !== "All").map(c =>
+                    <option key={c}>{c}</option>
+                  )}
+                </select>
 
-              <select style={input} value={uploadKind}
-                onChange={e => setUploadKind(e.target.value)}>
-                <option value="long">Long Video</option>
-                <option value="short">Short Video</option>
-              </select>
+                <select style={input} value={uploadKind}
+                  onChange={e => setUploadKind(e.target.value)}>
+                  <option value="long">Long Video</option>
+                  <option value="short">Short Video</option>
+                </select>
 
-              {uploadMsg && <p>{uploadMsg}</p>}
+                {uploadMsg && <p>{uploadMsg}</p>}
 
-              <button style={button} disabled={busy} onClick={uploadVideo}>
-                {busy ? "Uploading..." : "Publish Video"}
-              </button>
+                <button style={button} disabled={busy} onClick={uploadVideo}>
+                  {busy ? "Uploading..." : "Publish Video"}
+                </button>
 
-              <button style={{...button,background:"#30303d"}}
-                onClick={() => setShowUpload(false)}>
-                Cancel
-              </button>
+                <button style={{ ...button, background: "#30303d" }}
+                  onClick={() => setShowUpload(false)}>
+                  Cancel
+                </button>
+              </div>
             </section>
           )}
 
           {playing && (
-            <section style={{maxWidth:850,margin:"auto"}}>
+            <section style={{ maxWidth: 850, margin: "auto" }}>
               <video
                 key={playing.id}
                 src={playing.video_url}
                 controls autoPlay playsInline
                 style={{
-                  width:"100%",maxHeight:"75vh",
-                  background:"#000",borderRadius:12,
-                  display:"block",
-                  margin:"auto",
-                  maxWidth:playing.kind === "short" ? 380 : undefined
+                  width: "100%", maxHeight: "70vh",
+                  background: "#000", display: "block"
                 }}
               />
 
-              <h2>{playing.title}</h2>
+              <div className="pad">
+                <h2 style={{ margin: "0 0 6px", fontSize: 19 }}>
+                  {playing.title}
+                </h2>
 
-              <p style={{color:"#aaa"}}>
-                {fmt(playing.views)} views ·
-                {timeAgo(playing.created_at)} ·
-                {playing.category}
-              </p>
+                <p style={{ color: "#aaa", margin: "0 0 12px", fontSize: 13 }}>
+                  {fmt(playing.views)} views · {timeAgo(playing.created_at)} · {playing.category}
+                </p>
 
-              <div style={{display:"flex",flexWrap:"wrap",gap:5}}>
-                <button style={button} onClick={toggleLike}>
-                  {liked ? "❤️ Liked" : "🤍 Like"} {fmt(likeCount)}
-                </button>
+                <div style={{
+                  display: "flex", alignItems: "center", gap: 10,
+                  marginBottom: 12
+                }}>
+                  <Avatar id={playing.user_id} size={40} />
+                  <span style={{ flex: 1 }}>{handleOf(playing.user_id)}</span>
+                  {playing.user_id !== userId && (
+                    <button className="subbtn" onClick={toggleSubscribe}>
+                      {subscribed ? "Subscribed" : "Subscribe"}
+                    </button>
+                  )}
+                </div>
 
-                <button style={button} onClick={shareVideo}>
-                  ↗ Share
-                </button>
-
-                <button style={button} onClick={loadPlaylists}>
-                  ▣ Save
-                </button>
-
-                <button style={button} onClick={toggleSubscribe}>
-                  {subscribed ? "✓ Subscribed" : "+ Subscribe"}
-                </button>
-
-                {playing.user_id === userId && (
-                  <button
-                    style={{...button,background:"#991b1b"}}
-                    onClick={() => deleteVideo(playing)}>
-                    Delete
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                  <button style={button} onClick={toggleLike}>
+                    {liked ? "❤️ Liked" : "🤍 Like"} {fmt(likeCount)}
                   </button>
-                )}
-              </div>
 
-              <h3>Comments ({comments.length})</h3>
+                  <button style={button} onClick={shareVideo}>
+                    ↗ Share
+                  </button>
 
-              <div style={{display:"flex",gap:8}}>
-                <input
-                  style={input}
-                  placeholder="Write a comment..."
-                  value={commentText}
-                  onChange={e => setCommentText(e.target.value)}
-                />
+                  <button style={button} onClick={loadPlaylists}>
+                    ▣ Save
+                  </button>
 
-                <button style={button} onClick={addComment}>
-                  Post
-                </button>
-              </div>
-
-              {comments.map(comment => (
-                <div key={comment.id}
-                  style={{
-                    padding:12,marginTop:10,
-                    background:"#171722",borderRadius:9
-                  }}>
-                  <p style={{margin:"0 0 5px"}}>{comment.content}</p>
-                  <small style={{color:"#aaa"}}>
-                    {timeAgo(comment.created_at)}
-                  </small>
-
-                  {comment.user_id === userId && (
+                  {playing.user_id === userId && (
                     <button
-                      style={{...button,background:"#991b1b",padding:6}}
-                      onClick={() => deleteComment(comment.id)}>
+                      style={{ ...button, background: "#991b1b" }}
+                      onClick={() => deleteVideo(playing)}>
                       Delete
                     </button>
                   )}
                 </div>
-              ))}
 
-              <button style={{...button,background:"#30303d"}}
-                onClick={() => setPlaying(null)}>
-                ← Back
-              </button>
+                <h3>Comments ({comments.length})</h3>
+
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    style={input}
+                    placeholder="Write a comment..."
+                    value={commentText}
+                    onChange={e => setCommentText(e.target.value)}
+                  />
+
+                  <button style={button} onClick={addComment}>
+                    Post
+                  </button>
+                </div>
+
+                {comments.map(comment => (
+                  <div key={comment.id}
+                    style={{
+                      padding: 12, marginTop: 10,
+                      background: "#1c1c1c", borderRadius: 9
+                    }}>
+                    <p style={{ margin: "0 0 5px" }}>{comment.content}</p>
+                    <small style={{ color: "#aaa" }}>
+                      {timeAgo(comment.created_at)}
+                    </small>
+
+                    {comment.user_id === userId && (
+                      <button
+                        style={{ ...button, background: "#991b1b", padding: 6 }}
+                        onClick={() => deleteComment(comment.id)}>
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                <button style={{ ...button, background: "#30303d" }}
+                  onClick={() => setPlaying(null)}>
+                  ← Back
+                </button>
+              </div>
             </section>
           )}
 
           {showPlaylists && (
-            <section style={{maxWidth:550,background:"#171722",padding:20,borderRadius:14}}>
-              <h2>My Playlists</h2>
+            <section className="pad">
+              <div style={{ maxWidth: 550, background: "#171722", padding: 20, borderRadius: 14 }}>
+                <h2>My Playlists</h2>
 
-              <input style={input}
-                placeholder="New Playlist Name"
-                value={playlistName}
-                onChange={e => setPlaylistName(e.target.value)}
-              />
+                <input style={input}
+                  placeholder="New Playlist Name"
+                  value={playlistName}
+                  onChange={e => setPlaylistName(e.target.value)}
+                />
 
-              <button style={button} onClick={createPlaylist}>
-                + Create Playlist
-              </button>
+                <button style={button} onClick={createPlaylist}>
+                  + Create Playlist
+                </button>
 
-              {playlists.map(p => (
-                <div key={p.id}
-                  style={{padding:12,background:"#252535",marginTop:10,borderRadius:8}}>
-                  <span>{p.name}</span>
+                {playlists.map(p => (
+                  <div key={p.id}
+                    style={{ padding: 12, background: "#252535", marginTop: 10, borderRadius: 8 }}>
+                    <span>{p.name}</span>
 
-                  {playing && (
-                    <button style={button}
-                      onClick={() => saveToPlaylist(p.id)}>
-                      Add Current Video
-                    </button>
-                  )}
-                </div>
-              ))}
+                    {(playing || curShort) && (
+                      <button style={button}
+                        onClick={() => saveToPlaylist(p.id)}>
+                        Add Current Video
+                      </button>
+                    )}
+                  </div>
+                ))}
 
-              <button style={{...button,background:"#30303d"}}
-                onClick={() => setShowPlaylists(false)}>
-                Back
-              </button>
+                <button style={{ ...button, background: "#30303d" }}
+                  onClick={() => setShowPlaylists(false)}>
+                  Back
+                </button>
+              </div>
             </section>
           )}
 
           {showFeed && (
             <>
-              <h2>{active}</h2>
-
-              {active === "Home" && (
-                <section style={{
-                  padding:22,borderRadius:14,
-                  background:"linear-gradient(120deg,#312e81,#581c87)",
-                  marginBottom:20
-                }}>
-                  <h1>Welcome to MIVO</h1>
-                  <p>Watch More. Share More.</p>
-                  <button style={{...button,background:"white",color:"#312e81"}}
-                    onClick={openUpload}>
-                    Start Uploading
-                  </button>
-                </section>
+              {!isHome && (
+                <h2 style={{ padding: "16px 16px 0", margin: 0 }}>{active}</h2>
               )}
 
               {active === "Series" && (
-                <p style={{color:"#aaa"}}>
+                <p className="pad" style={{ color: "#aaa" }}>
                   Series के लिए अलग Series और Episodes database की जरूरत है।
                 </p>
               )}
 
               {active === "Live" && (
-                <p style={{color:"#aaa"}}>
+                <p className="pad" style={{ color: "#aaa" }}>
                   Live streaming के लिए streaming server और live playback setup जरूरी है।
                 </p>
               )}
 
-              {active === "Subscriptions" && (
-                <p style={{color:"#aaa"}}>
-                  Subscribed channels की videos दिखाने के लिए नीचे का subscription filter लागू है।
+              {active === "Subscriptions" && subIds.length === 0 && userId && (
+                <p className="pad" style={{ color: "#aaa" }}>
+                  अभी किसी चैनल को Subscribe नहीं किया है।
                 </p>
               )}
 
-              {active === "Explore" && (
-                <p style={{color:"#aaa"}}>
-                  Explore videos और categories देखें।
-                </p>
-              )}
-
-              <div style={{
-                display:"flex",gap:8,overflowX:"auto",
-                paddingBottom:14
-              }}>
-                {categories.map(c => (
-                  <button key={c}
-                    style={{
-                      ...button,whiteSpace:"nowrap",
-                      background:category === c ? "#8b5cf6" : "#252535"
-                    }}
-                    onClick={() => setCategory(c)}>
-                    {c}
-                  </button>
-                ))}
+              <div className="feed">
+                {rows}
               </div>
 
-              <div className={active === "Shorts" ? "shortgrid" : "grid"}>
-                {filteredVideos.map(video => (
-                  <article className="card" key={video.id}
-                    onClick={() => playVideo(video)}>
-                    <div className={active === "Shorts" || video.kind === "short" ?
-                      "shortthumb" : "thumb"}>
-                      <video
-                        src={`${video.video_url}#t=0.5`}
-                        preload="metadata"
-                        muted playsInline
-                      />
-                    </div>
+              {loading && <p className="pad">Loading videos...</p>}
 
-                    <h3 style={{fontSize:15,margin:"9px 0 4px"}}>
-                      {video.title}
-                    </h3>
-
-                    <p style={{fontSize:12,color:"#aaa",margin:0}}>
-                      MIVO · {fmt(video.views)} views ·
-                      {timeAgo(video.created_at)}
-                    </p>
-                  </article>
-                ))}
-              </div>
-
-              {loading && <p>Loading videos...</p>}
-
-              {!loading && filteredVideos.length === 0 && (
-                <p style={{color:"#aaa"}}>
+              {!loading && filteredVideos.length === 0 &&
+                active !== "Live" && active !== "Series" && (
+                <p className="pad" style={{ color: "#aaa" }}>
                   अभी कोई वीडियो नहीं है।
                 </p>
               )}
             </>
           )}
 
-          {message && <p style={{color:"#fbbf24"}}>{message}</p>}
+          {message && (
+            <p className="pad" style={{ color: "#fbbf24" }}>{message}</p>
+          )}
         </main>
       </div>
 
+      {shortsOpen && (
+        <ShortsViewer
+          key={shortsStart + "-" + shortsList.length}
+          list={shortsList}
+          start={shortsStart}
+          onClose={closeShorts}
+          onActive={onShortActive}
+          ui={shortUI}
+          actions={shortActions}
+        />
+      )}
+
+      {shortsOpen && showComments && (
+        <div className="sheet">
+          <div style={{
+            display: "flex", justifyContent: "space-between",
+            alignItems: "center", marginBottom: 8
+          }}>
+            <strong>Comments ({comments.length})</strong>
+            <button
+              style={{ background: "none", border: 0, color: "#fff", fontSize: 22 }}
+              onClick={() => setShowComments(false)}>
+              ✕
+            </button>
+          </div>
+
+          <div style={{ flex: 1, overflowY: "auto" }}>
+            {comments.length === 0 && (
+              <p style={{ color: "#aaa" }}>अभी कोई Comment नहीं है।</p>
+            )}
+            {comments.map(comment => (
+              <div key={comment.id} style={{
+                padding: "10px 0", borderBottom: "1px solid #2a2a2a"
+              }}>
+                <div style={{ fontSize: 12, color: "#aaa" }}>
+                  {handleOf(comment.user_id)} · {timeAgo(comment.created_at)}
+                </div>
+                <div style={{ margin: "4px 0" }}>{comment.content}</div>
+                {comment.user_id === userId && (
+                  <button
+                    style={{ background: "none", border: 0, color: "#f87171", padding: 0 }}
+                    onClick={() => deleteComment(comment.id)}>
+                    Delete
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", gap: 8, paddingTop: 8 }}>
+            <input
+              style={{ ...input, marginTop: 0, background: "#272727" }}
+              placeholder="Write a comment..."
+              value={commentText}
+              onChange={e => setCommentText(e.target.value)}
+            />
+            <button style={button} onClick={addComment}>Post</button>
+          </div>
+        </div>
+      )}
+
       <nav className="bottomnav">
-        <button onClick={() => go("Home")}>🏠<br/>Home</button>
-        <button onClick={() => go("Shorts")}>🎬<br/>Shorts</button>
-        <button onClick={openUpload}>➕<br/>Upload</button>
-        <button onClick={() => go("Subscriptions")}>📺<br/>Subs</button>
-        <button onClick={() => go("Your Channel")}>👤<br/>Profile</button>
+        <button className={active === "Home" && !shortsOpen ? "on" : ""}
+          onClick={() => go("Home")}>
+          <Ic d={P.home} /> Home
+        </button>
+        <button className={shortsOpen ? "on" : ""}
+          onClick={() => go("Shorts")}>
+          <ShortsIcon /> Shorts
+        </button>
+        <button onClick={openUpload}>
+          <span className="plusbtn"><Ic d={P.plus} /></span>
+        </button>
+        <button className={active === "Subscriptions" ? "on" : ""}
+          onClick={() => go("Subscriptions")}>
+          <Ic d={P.subs} /> Subscriptions
+        </button>
+        <button className={active === "Your Channel" ? "on" : ""}
+          onClick={() => go("Your Channel")}>
+          {userId ? <Avatar id={userId} size={26} /> : <Ic d={P.search} />}
+          You
+        </button>
       </nav>
     </div>
   );
