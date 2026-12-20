@@ -11,6 +11,7 @@ type Video = {
   user_id: string;
   title: string;
   category: string;
+  kind: string;
   video_url: string;
   views: number;
   created_at: string;
@@ -20,6 +21,7 @@ const navigation = [
   "Home",
   "Long Videos",
   "Shorts",
+  "Series",
   "Live",
   "Explore",
   "Subscriptions",
@@ -38,6 +40,9 @@ const timeAgo = (iso: string) => {
   if (s < 86400) return `${Math.floor(s / 3600)} hours ago`;
   return `${Math.floor(s / 86400)} days ago`;
 };
+
+const fmt = (n: number) =>
+  n >= 1000000 ? (n / 1000000).toFixed(1) + "M" : n >= 1000 ? (n / 1000).toFixed(1) + "K" : String(n);
 
 const box: React.CSSProperties = {
   maxWidth: 550,
@@ -97,6 +102,7 @@ export default function App() {
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadCategory, setUploadCategory] = useState("Comedy");
   const [uploadMsg, setUploadMsg] = useState("");
+  const [uploadKind, setUploadKind] = useState("long");
   const fileInput = useRef<HTMLInputElement>(null);
 
   const [playing, setPlaying] = useState<Video | null>(null);
@@ -200,6 +206,7 @@ export default function App() {
       user_id: userId,
       title: uploadTitle.trim(),
       category: uploadCategory,
+      kind: uploadKind,
       video_url: pub.publicUrl,
     });
     setBusy(false);
@@ -241,10 +248,35 @@ export default function App() {
     setVideos((prev) => prev.filter((v) => v.id !== video.id));
   };
 
-  const comingSoon = ["Long Videos", "Shorts", "Live", "Subscriptions", "History", "Playlists"];
+  const go = (tab: string) => {
+    setActive(tab);
+    setPlaying(null);
+    setShowUpload(false);
+    setShowAuth(tab === "Your Channel" && !userId);
+  };
+
+  const comingSoon = ["Series", "Live", "Subscriptions", "History", "Playlists"];
+
+  const shorts = videos.filter((v) => v.kind === "short");
+
+  const shortCard = (video: Video) => (
+    <div key={video.id} className="short" onClick={() => playVideo(video)}>
+      <div className="sthumb">
+        <video src={`${video.video_url}#t=0.5`} preload="metadata" muted playsInline style={{ width: "100%", height: "100%", objectFit: "cover", pointerEvents: "none" }} />
+        <p>{video.title}<small>{fmt(video.views)} views</small></p>
+      </div>
+    </div>
+  );
 
   const filteredVideos = videos.filter((video) => {
-    const matchesTab = active === "Your Channel" ? video.user_id === userId : true;
+    const matchesTab =
+      active === "Your Channel"
+        ? video.user_id === userId
+        : active === "Shorts"
+        ? video.kind === "short"
+        : active === "Home" || active === "Long Videos"
+        ? video.kind !== "short"
+        : true;
     const matchesSearch = video.title.toLowerCase().includes(search.toLowerCase());
     const matchesCategory = category === "All" || video.category === category;
     return matchesTab && matchesSearch && matchesCategory;
@@ -254,6 +286,57 @@ export default function App() {
 
   return (
     <div style={{ minHeight: "100vh", background: "#09090f", color: "white", fontFamily: "Arial, sans-serif" }}>
+      <style>{`
+        .layout { display: flex; }
+        .side { width: 150px; min-width: 100px; padding: 10px; border-right: 1px solid #252535; min-height: 90vh; }
+        .main { flex: 1; padding: 16px; min-width: 0; }
+        @media (max-width: 700px) {
+          .layout { flex-direction: column; }
+          .side { width: auto; min-width: 0; min-height: 0; display: flex; gap: 6px; overflow-x: auto; border-right: 0; border-bottom: 1px solid #252535; padding: 8px; }
+          .side button { width: auto !important; white-space: nowrap; margin-bottom: 0 !important; padding: 9px 14px !important; }
+          .main { padding: 12px; }
+        }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 24px 16px; }
+        .thumb { aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #1f1f2e; }
+        .meta { display: flex; gap: 10px; margin-top: 10px; }
+        .avatar { width: 36px; height: 36px; border-radius: 50%; background: #8b5cf6; flex: none; display: flex; align-items: center; justify-content: center; font-weight: bold; }
+        .bottomnav { display: none; }
+        .shelf { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+        .shelf .short { width: 150px; flex: none; }
+        .shelfrow { grid-column: 1 / -1; min-width: 0; background: #12121c; border-radius: 16px; padding: 14px; }
+        .shelf { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; overflow: visible; }
+        .shelf .short { width: auto; }
+        .thumb { position: relative; }
+        .badge { position: absolute; top: 8px; left: 8px; z-index: 1; background: linear-gradient(90deg, #8b5cf6, #ec4899); color: white; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 10px; }
+        .skel { aspect-ratio: 16 / 9; border-radius: 12px; background: linear-gradient(90deg, #1a1a28, #262638, #1a1a28); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+        @keyframes shimmer { to { background-position: -200% 0; } }
+        .grid article { transition: transform 0.15s; }
+        @media (hover: hover) { .grid article:hover { transform: translateY(-3px); } }
+        @media (min-width: 701px) { .shelf { grid-template-columns: repeat(4, 1fr); } }
+        .sthumb { position: relative; }
+        .sthumb p { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 30px 10px 10px; font-size: 14px; font-weight: 600; line-height: 1.3; background: linear-gradient(transparent, rgba(0,0,0,.85)); }
+        .sthumb small { display: block; font-weight: 400; font-size: 12px; color: #ccc; margin-top: 2px; }
+        @media (max-width: 700px) {
+          .thumb { margin: 0 -12px; border-radius: 0; }
+          .bottomnav { padding: 8px 0 12px; }
+          .bottomnav button b { font-size: 26px; }
+          .bottomnav .avatar { width: 28px; height: 28px; font-size: 14px; }
+        }
+        .grid { grid-auto-flow: dense; }
+        .sgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 46%), 1fr)); gap: 16px 12px; }
+        .short { cursor: pointer; min-width: 0; }
+        .sthumb { aspect-ratio: 9 / 16; border-radius: 12px; overflow: hidden; background: #1f1f2e; }
+        .short p { margin: 6px 0 2px; font-size: 14px; }
+        .short span { color: #aaa; font-size: 12px; }
+        @media (max-width: 700px) {
+          .side { display: none; }
+          .grid { grid-template-columns: 1fr; gap: 20px; }
+          .main { padding: 12px 12px 76px; }
+          .bottomnav { display: flex; justify-content: space-around; position: fixed; left: 0; right: 0; bottom: 0; background: #09090f; border-top: 1px solid #252535; padding: 6px 0 10px; z-index: 6; }
+          .bottomnav button { background: none; border: 0; color: #ddd; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; }
+          .bottomnav button b { font-size: 20px; font-weight: normal; }
+        }
+      `}</style>
       <header style={{ height: 65, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px", borderBottom: "1px solid #252535", gap: 12, position: "sticky", top: 0, background: "#09090f", zIndex: 5 }}>
         <div onClick={() => { setPlaying(null); setShowUpload(false); setShowAuth(false); setActive("Home"); }} style={{ fontSize: 25, fontWeight: 900, color: "#a78bfa", cursor: "pointer" }}>MIVO</div>
         <input
@@ -268,14 +351,14 @@ export default function App() {
           ) : (
             <button onClick={() => { setPlaying(null); setShowUpload(false); setShowAuth(true); }} style={{ background: "#30303d", color: "white", border: 0, borderRadius: 22, padding: "10px 12px" }}>Login</button>
           )}
-          <button onClick={openUpload} style={{ background: "#8b5cf6", color: "white", border: 0, borderRadius: 22, padding: "10px 16px", fontWeight: "bold" }}>
+          <button onClick={openUpload} style={{ background: "#8b5cf6", color: "white", border: 0, borderRadius: 22, padding: "10px 16px", fontWeight: "bold", whiteSpace: "nowrap" }}>
             + Upload
           </button>
         </div>
       </header>
 
-      <div style={{ display: "flex" }}>
-        <aside style={{ width: 150, minWidth: 100, padding: 10, borderRight: "1px solid #252535", minHeight: "90vh" }}>
+      <div className="layout">
+        <aside className="side">
           {navigation.map((item) => (
             <button
               key={item}
@@ -293,7 +376,7 @@ export default function App() {
           ))}
         </aside>
 
-        <main style={{ flex: 1, padding: 16, minWidth: 0 }}>
+        <main className="main">
           {showAuth && (
             <section style={box}>
               <h2 style={{ marginTop: 0 }}>Login / Sign up</h2>
@@ -331,6 +414,11 @@ export default function App() {
                 ))}
               </select>
 
+              <select value={uploadKind} onChange={(e) => setUploadKind(e.target.value)} style={field}>
+                <option value="long">Long Video</option>
+                <option value="short">Short (खड़ा वीडियो)</option>
+              </select>
+
               {uploadMsg && <p style={{ color: "#fbbf24", fontSize: 14 }}>{uploadMsg}</p>}
 
               <button disabled={busy} onClick={uploadVideo} style={primaryBtn}>
@@ -342,7 +430,7 @@ export default function App() {
 
           {playing && (
             <section style={{ maxWidth: 800 }}>
-              <video key={playing.id} src={playing.video_url} controls autoPlay playsInline style={{ width: "100%", maxHeight: "70vh", background: "#000", borderRadius: 12 }} />
+              <video key={playing.id} src={playing.video_url} controls autoPlay playsInline style={{ width: "100%", maxHeight: "75vh", maxWidth: playing.kind === "short" ? 360 : undefined, display: "block", margin: playing.kind === "short" ? "0 auto" : undefined, background: "#000", borderRadius: 12 }} />
               <h2 style={{ marginBottom: 6 }}>{playing.title}</h2>
               <p style={{ color: "#aaa", fontSize: 14, margin: "4px 0" }}>
                 {playing.views} views · {timeAgo(playing.created_at)} · {playing.category}
@@ -384,26 +472,37 @@ export default function App() {
                   <button
                     key={item}
                     onClick={() => setCategory(item)}
-                    style={{ whiteSpace: "nowrap", padding: "9px 15px", borderRadius: 20, border: 0, background: category === item ? "#a78bfa" : "#252535", color: category === item ? "#09090f" : "white" }}
+                    style={{ whiteSpace: "nowrap", padding: "9px 15px", borderRadius: 20, border: 0, background: category === item ? "linear-gradient(90deg, #8b5cf6, #ec4899)" : "#252535", color: "white" }}
                   >
                     {item}
                   </button>
                 ))}
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 16 }}>
-                {filteredVideos.map((video) => (
-                  <article key={video.id} onClick={() => playVideo(video)} style={{ minWidth: 0, cursor: "pointer" }}>
-                    <div style={{ height: 135, borderRadius: 12, background: "#312e81", overflow: "hidden" }}>
+              <div className={active === "Shorts" ? "sgrid" : "grid"}>
+                {active === "Home" && shorts.length > 0 &&
+                  Array.from({ length: Math.max(1, Math.floor(filteredVideos.length / 4)) }, (_, k) => {
+                    const off = (k * 5) % shorts.length;
+                    return (
+                      <div key={`shelf-${k}`} className="shelfrow" style={{ order: (k + 1) * 8 - 1 }}>
+                        <h3 style={{ margin: "0 0 10px" }}>Shorts</h3>
+                        <div className="shelf">{[...shorts.slice(off), ...shorts.slice(0, off)].slice(0, 4).map(shortCard)}</div>
+                      </div>
+                    );
+                  })}
+                {filteredVideos.map((video, i) => video.kind === "short" ? shortCard(video) : (
+                  <article key={video.id} onClick={() => playVideo(video)} style={{ minWidth: 0, cursor: "pointer", order: i * 2 }}>
+                    <div className="thumb">
+                      {Date.now() - new Date(video.created_at).getTime() < 86400000 && <span className="badge">NEW</span>}
                       <video src={`${video.video_url}#t=0.5`} preload="metadata" muted playsInline style={{ width: "100%", height: "100%", objectFit: "cover", pointerEvents: "none" }} />
                     </div>
-                    <h3 style={{ fontSize: 15, marginBottom: 5 }}>{video.title}</h3>
-                    <p style={{ color: "#888", fontSize: 12, marginTop: 4 }}>{video.views} views · {timeAgo(video.created_at)}</p>
+                    <div className="meta"><div className="avatar">M</div><div style={{ minWidth: 0 }}><h3 style={{ fontSize: 15, margin: "0 0 4px", lineHeight: 1.3 }}>{video.title}</h3>
+                    <p style={{ color: "#aaa", fontSize: 13, margin: 0 }}>MIVO · {fmt(video.views)} views · {timeAgo(video.created_at)}</p></div></div>
                   </article>
                 ))}
               </div>
 
-              {loading && <p style={{ color: "#aaa" }}>Loading...</p>}
+              {loading && <div className="grid">{[0, 1, 2, 3].map((i) => <div key={i} className="skel" />)}</div>}
               {!loading && filteredVideos.length === 0 && (
                 <p style={{ color: "#aaa" }}>अभी कोई वीडियो नहीं है। + Upload दबाकर पहला वीडियो डालिए।</p>
               )}
@@ -411,6 +510,15 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <nav className="bottomnav">
+        <button aria-label="Home" onClick={() => go("Home")}><b>🏠</b></button>
+        <button aria-label="Shorts" onClick={() => go("Shorts")}><b>🎬</b></button>
+        <button aria-label="Upload" onClick={openUpload}><b>➕</b></button>
+        <button aria-label="Profile" onClick={() => go("Your Channel")}>
+          <span className="avatar">{(userEmail[0] || "?").toUpperCase()}</span>
+        </button>
+      </nav>
     </div>
   );
 }
