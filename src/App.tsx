@@ -1416,7 +1416,7 @@ export default function App() {
               <video
                 key={playing.id}
                 src={playing.video_url}
-                controls autoPlay playsInline
+                controls playsInline
                 style={{
                   width: "100%", maxHeight: "70vh",
                   background: "#000", display: "block"
