@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from "react";
 
 type Video = {
   title: string;
@@ -9,202 +9,230 @@ type Video = {
   color: string;
   icon: string;
   duration: string;
-  type: 'long' | 'short' | 'live';
+  type: "long" | "short" | "live";
   category: string;
 };
 
-const videos: Video[] = [
-  { title: 'Amazing World Around Us', creator: 'MIVO Discover', views: '12K views', time: '2 days ago', color: '#45318b', icon: '🌍', duration: '08:24', type: 'long', category: 'Education' },
-  { title: 'Technology of the Future', creator: 'Future Vision', views: '8.5K views', time: '1 day ago', color: '#176b75', icon: '🤖', duration: '12:16', type: 'long', category: 'Technology' },
-  { title: 'Funny Moments', creator: 'Fun Studio', views: '25K views', time: '5 hours ago', color: '#a34e36', icon: '😂', duration: '00:45', type: 'short', category: 'Comedy' },
-  { title: 'Beautiful Nature', creator: 'Nature World', views: '6K views', time: '3 days ago', color: '#36734c', icon: '🌿', duration: '15:32', type: 'long', category: 'Education' },
-  { title: 'Space and Universe', creator: 'Space Zone', views: '18K views', time: '1 week ago', color: '#26365f', icon: '🚀', duration: '42:10', type: 'long', category: 'Education' },
-  { title: 'Creative Ideas', creator: 'Creator Hub', views: '4K views', time: 'Today', color: '#87436c', icon: '💡', duration: '00:30', type: 'short', category: 'Technology' },
-  { title: 'Amazing Gaming Moments', creator: 'Game World', views: '15K views', time: 'Today', color: '#254c85', icon: '🎮', duration: '00:55', type: 'short', category: 'Gaming' },
-  { title: 'The Future of Science', creator: 'Science Hub', views: '20K views', time: 'Yesterday', color: '#176b75', icon: '🔬', duration: '1:20:00', type: 'long', category: 'Education' },
-  { title: 'Music and Relaxation', creator: 'Music Studio', views: '9K views', time: 'Today', color: '#87436c', icon: '🎵', duration: '00:40', type: 'short', category: 'Music' },
-  { title: 'MIVO Creator Live', creator: 'MIVO Live', views: 'Live now', time: 'Now', color: '#9a293f', icon: '🔴', duration: 'LIVE', type: 'live', category: 'Entertainment' }
+const initialVideos: Video[] = [
+  { title: "Amazing Nature in 4K", creator: "MIVO Studio", views: "12K", time: "2 days ago", color: "#164e63", icon: "🌄", duration: "12:45", type: "long", category: "Nature" },
+  { title: "Funny Moments Compilation", creator: "Fun World", views: "45K", time: "1 day ago", color: "#713f12", icon: "😂", duration: "08:32", type: "long", category: "Comedy" },
+  { title: "Travel the World", creator: "Travel Hub", views: "8K", time: "3 days ago", color: "#1e3a8a", icon: "✈️", duration: "15:20", type: "long", category: "Travel" },
+  { title: "Amazing Football Skills", creator: "Sports Zone", views: "20K", time: "5 hours ago", color: "#14532d", icon: "⚽", duration: "00:45", type: "short", category: "Sports" },
+  { title: "Cute Baby Laugh", creator: "Happy Family", views: "90K", time: "1 hour ago", color: "#9d174d", icon: "👶", duration: "00:30", type: "short", category: "Family" },
+  { title: "Gaming Highlights", creator: "Pro Gamer", views: "18K", time: "4 hours ago", color: "#581c87", icon: "🎮", duration: "00:58", type: "short", category: "Gaming" },
+  { title: "Live Music Show", creator: "Music Live", views: "2K watching", time: "Live now", color: "#7f1d1d", icon: "🎵", duration: "LIVE", type: "live", category: "Music" },
 ];
 
 const navigation = [
-  'Home',
-  'Long Videos',
-  'Shorts',
-  'Live',
-  'Explore',
-  'Subscriptions',
-  'History',
-  'Playlists',
-  'Your Channel'
+  "Home",
+  "Long Videos",
+  "Shorts",
+  "Live",
+  "Explore",
+  "Subscriptions",
+  "History",
+  "Playlists",
+  "Your Channel",
 ];
 
 export default function App() {
-  const [active, setActive] = useState('Home');
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('All');
+  const [active, setActive] = useState("Home");
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("All");
+  const [videos, setVideos] = useState<Video[]>(initialVideos);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [uploadTitle, setUploadTitle] = useState("");
+  const [uploadType, setUploadType] = useState<"long" | "short">("long");
+  const [showUpload, setShowUpload] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
-  const filtered = videos.filter(video => {
+  const categories = ["All", "Comedy", "Music", "Gaming", "Sports", "Travel", "Nature", "Family"];
+
+  const chooseFile = (file?: File) => {
+    if (!file) return;
+
+    if (!file.type.startsWith("video/")) {
+      alert("कृपया वीडियो फाइल चुनें।");
+      return;
+    }
+
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    setUploadTitle(file.name.replace(/\.[^/.]+$/, ""));
+    setUploadType(file.size > 0 ? "long" : "short");
+  };
+
+  const addVideo = () => {
+    if (!selectedFile || !uploadTitle.trim()) {
+      alert("पहले वीडियो चुनें और उसका नाम लिखें।");
+      return;
+    }
+
+    const newVideo: Video = {
+      title: uploadTitle.trim(),
+      creator: "Your Channel",
+      views: "0 views",
+      time: "Just now",
+      color: "#312e81",
+      icon: "🎬",
+      duration: uploadType === "short" ? "Short" : "Video",
+      type: uploadType,
+      category: "All",
+    };
+
+    setVideos((previous) => [newVideo, ...previous]);
+    setShowUpload(false);
+    setActive(uploadType === "short" ? "Shorts" : "Long Videos");
+    setSelectedFile(null);
+    setUploadTitle("");
+    setPreviewUrl("");
+    if (fileInput.current) fileInput.current.value = "";
+    alert("वीडियो इस डेमो में जोड़ दिया गया है। यह अभी ऑनलाइन अपलोड नहीं हुआ है।");
+  };
+
+  const filteredVideos = videos.filter((video) => {
+    const matchesTab =
+      active === "Home" ||
+      active === "Explore" ||
+      active === "Subscriptions" ||
+      active === "History" ||
+      active === "Playlists" ||
+      active === "Your Channel" ||
+      (active === "Long Videos" && video.type === "long") ||
+      (active === "Shorts" && video.type === "short") ||
+      (active === "Live" && video.type === "live");
+
     const matchesSearch =
       video.title.toLowerCase().includes(search.toLowerCase()) ||
       video.creator.toLowerCase().includes(search.toLowerCase());
 
-    const matchesType =
-      active === 'Long Videos' ? video.type === 'long' :
-      active === 'Shorts' ? video.type === 'short' :
-      active === 'Live' ? video.type === 'live' : true;
-
     const matchesCategory =
-      category === 'All' || video.category === category;
+      category === "All" || video.category === category;
 
-    return matchesSearch && matchesType && matchesCategory;
+    return matchesTab && matchesSearch && matchesCategory;
   });
 
-  const getIcon = (item: string) => {
-    const icons: Record<string, string> = {
-      Home: '⌂',
-      'Long Videos': '▶',
-      Shorts: '▣',
-      Live: '🔴',
-      Explore: '✧',
-      Subscriptions: '◎',
-      History: '◷',
-      Playlists: '☷',
-      'Your Channel': '♙'
-    };
-    return icons[item] || '•';
-  };
-
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-icon">▶</span> MIVO
-        </div>
-
-        <div className="search">
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search videos..."
-          />
-          <button>⌕</button>
-        </div>
-
-        <button className="upload" onClick={() => setActive('Upload')}>
-          ＋ Upload
+    <div style={{ minHeight: "100vh", background: "#09090f", color: "white", fontFamily: "Arial, sans-serif" }}>
+      <header style={{ height: 65, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px", borderBottom: "1px solid #252535", gap: 12, position: "sticky", top: 0, background: "#09090f", zIndex: 5 }}>
+        <div style={{ fontSize: 25, fontWeight: 900, color: "#a78bfa" }}>MIVO</div>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search videos..."
+          style={{ width: "40%", maxWidth: 400, padding: 11, borderRadius: 25, border: "1px solid #39394b", background: "#171722", color: "white" }}
+        />
+        <button onClick={() => setShowUpload(true)} style={{ background: "#8b5cf6", color: "white", border: 0, borderRadius: 22, padding: "10px 16px", fontWeight: "bold" }}>
+          + Upload
         </button>
-
-        <div className="avatar">M</div>
       </header>
 
-      <div className="layout">
-        <aside className="sidebar">
-          {navigation.map(item => (
+      <div style={{ display: "flex" }}>
+        <aside style={{ width: 150, minWidth: 100, padding: 10, borderRight: "1px solid #252535", minHeight: "90vh" }}>
+          {navigation.map((item) => (
             <button
               key={item}
-              className={active === item ? 'nav-item selected' : 'nav-item'}
-              onClick={() => {
-                setActive(item);
-                setCategory('All');
-              }}
+              onClick={() => setActive(item)}
+              style={{ display: "block", width: "100%", textAlign: "left", padding: "12px 8px", marginBottom: 5, border: 0, borderRadius: 9, background: active === item ? "#29213e" : "transparent", color: active === item ? "#c4b5fd" : "#ccc", cursor: "pointer" }}
             >
-              {getIcon(item)}
-              <span>{item}</span>
+              {item}
             </button>
           ))}
-
-          <div className="sidebar-note">
-            Your video world starts here.
-          </div>
         </aside>
 
-        <main className="content">
-          {active === 'Home' && (
-            <section className="hero">
-              <div>
-                <div className="hero-label">WELCOME TO MIVO</div>
-                <h1>Watch More.<br />Share More.</h1>
-                <p>
-                  Discover videos, enjoy Shorts and connect with creators.
-                </p>
-                <button
-                  className="hero-button"
-                  onClick={() => setActive('Explore')}
-                >
-                  Explore Videos →
-                </button>
-              </div>
-              <div className="hero-art">▶</div>
-            </section>
-          )}
+        <main style={{ flex: 1, padding: 16, minWidth: 0 }}>
+          <h2 style={{ marginTop: 5 }}>{active}</h2>
 
-          <div className="categories">
-            {['All', 'Music', 'Gaming', 'Technology', 'Comedy', 'Education', 'Sports'].map(item => (
-              <button
-                key={item}
-                onClick={() => setCategory(item)}
-                className={category === item ? 'chip active-chip' : 'chip'}
-              >
-                {item}
+          {showUpload ? (
+            <section style={{ maxWidth: 550, background: "#171722", border: "1px solid #39394b", borderRadius: 14, padding: 18 }}>
+              <h2>Upload to MIVO</h2>
+
+              <button onClick={() => fileInput.current?.click()} style={{ padding: 13, width: "100%", background: "#29213e", color: "white", border: "1px dashed #a78bfa", borderRadius: 10 }}>
+                Choose Video
               </button>
-            ))}
-          </div>
 
-          <section className="section-heading">
-            <h2>
-              {active === 'Home' ? 'Recommended Videos' :
-               active === 'Explore' ? 'Explore Videos' :
-               active === 'Upload' ? 'Upload Videos' : active}
-            </h2>
-            <span>Discover something new</span>
-          </section>
+              <input
+                ref={fileInput}
+                type="file"
+                accept="video/*"
+                hidden
+                onChange={(e) => chooseFile(e.target.files?.[0])}
+              />
 
-          {active === 'Upload' ? (
-            <div className="upload">
-              Upload feature coming soon.
-            </div>
+              {selectedFile && (
+                <div style={{ marginTop: 15 }}>
+                  <video src={previewUrl} controls style={{ width: "100%", maxHeight: 260, borderRadius: 10 }} />
+                  <p style={{ color: "#c4b5fd", overflowWrap: "anywhere" }}>{selectedFile.name}</p>
+                  <p style={{ color: "#aaa", fontSize: 13 }}>Size: {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB</p>
+                </div>
+              )}
+
+              <input
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                placeholder="Video title"
+                style={{ boxSizing: "border-box", width: "100%", marginTop: 12, padding: 12, background: "#09090f", color: "white", border: "1px solid #39394b", borderRadius: 8 }}
+              />
+
+              <select
+                value={uploadType}
+                onChange={(e) => setUploadType(e.target.value as "long" | "short")}
+                style={{ width: "100%", marginTop: 12, padding: 12, background: "#09090f", color: "white", border: "1px solid #39394b", borderRadius: 8 }}
+              >
+                <option value="long">Long Video</option>
+                <option value="short">Short Video</option>
+              </select>
+
+              <button onClick={addVideo} style={{ marginTop: 15, padding: 12, background: "#8b5cf6", color: "white", border: 0, borderRadius: 8, width: "100%", fontWeight: "bold" }}>
+                Add to Demo
+              </button>
+
+              <button onClick={() => setShowUpload(false)} style={{ marginTop: 10, padding: 12, background: "#30303d", color: "white", border: 0, borderRadius: 8, width: "100%" }}>
+                Cancel
+              </button>
+            </section>
           ) : (
-            <div className="video-grid">
-              {filtered.map((video, index) => (
-                <article className="video-card" key={video.title}>
-                  <div
-                    className="thumbnail"
-                    style={{ background: video.color }}
+            <>
+              <section style={{ background: "linear-gradient(120deg, #312e81, #581c87)", borderRadius: 15, padding: 22, marginBottom: 20 }}>
+                <h1>Watch More. Share More.</h1>
+                <p>Discover videos, share your creativity and explore MIVO.</p>
+                <button onClick={() => setShowUpload(true)} style={{ padding: "11px 18px", background: "white", color: "#312e81", border: 0, borderRadius: 20, fontWeight: "bold" }}>
+                  Start Uploading
+                </button>
+              </section>
+
+              <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 14 }}>
+                {categories.map((item) => (
+                  <button
+                    key={item}
+                    onClick={() => setCategory(item)}
+                    style={{ whiteSpace: "nowrap", padding: "9px 15px", borderRadius: 20, border: 0, background: category === item ? "#a78bfa" : "#252535", color: category === item ? "#09090f" : "white" }}
                   >
-                    <span className="thumbnail-icon">{video.icon}</span>
-                    <span className="play">▶</span>
-                    <span className="duration">
-                      {video.duration}
-                    </span>
-                  </div>
+                    {item}
+                  </button>
+                ))}
+              </div>
 
-                  <div className="video-info">
-                    <div className="channel-avatar">
-                      {video.creator.charAt(0)}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 16 }}>
+                {filteredVideos.map((video, index) => (
+                  <article key={`${video.title}-${index}`} style={{ minWidth: 0 }}>
+                    <div style={{ height: 135, borderRadius: 12, background: video.color, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 45, position: "relative" }}>
+                      {video.icon}
+                      <span style={{ position: "absolute", bottom: 8, right: 8, background: "#000b", padding: "4px 7px", borderRadius: 5, fontSize: 12 }}>{video.duration}</span>
                     </div>
+                    <h3 style={{ fontSize: 15, marginBottom: 5 }}>{video.title}</h3>
+                    <p style={{ color: "#aaa", fontSize: 13, margin: "4px 0" }}>{video.creator}</p>
+                    <p style={{ color: "#888", fontSize: 12, marginTop: 4 }}>{video.views} · {video.time}</p>
+                  </article>
+                ))}
+              </div>
 
-                    <div>
-                      <h3>{video.title}</h3>
-                      <p>{video.creator}</p>
-                      <p>{video.views} · {video.time}</p>
-                    </div>
-
-                    <button className="more">⋮</button>
-                  </div>
-                </article>
-              ))}
-            </div>
+              {filteredVideos.length === 0 && <p style={{ color: "#aaa" }}>No videos found.</p>}
+            </>
           )}
-
-          {filtered.length === 0 && active !== 'Upload' && (
-            <p className="empty">
-              No videos found. Try another search.
-            </p>
-          )}
-
-          <footer>
-            MIVO © 2026 · Watch More. Share More.
-          </footer>
         </main>
       </div>
     </div>
