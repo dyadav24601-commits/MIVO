@@ -145,7 +145,8 @@ const P = {
   subs: "M4 6h16M6 3h12M4 9h16v11H4z",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
   bell: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
-  user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8"
+  user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8",
+  trash: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"
 };
 
 const ShortsIcon = ({ size = 24 }: { size?: number }) => (
@@ -218,32 +219,14 @@ function FeedCard({ video, onOpen }:
         {on && <div className="feedbar" style={{ width: pct + "%" }} />}
       </div>
 
-      <div className="feedtitle" onClick={() => onOpen(video)}>
-        {video.title}
-      </div>
-
-      <div className="feedmeta">
-        <Avatar id={video.user_id} name={video.channel_name} size={40} />
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 14, color: "#ddd" }}>
-            {channelNameOf(video)}
-          </div>
-          <div style={{ fontSize: 12, color: "#aaa" }}>
-            ▷ {fmt(video.views || 0)} · {timeAgo(video.created_at)}
+      <div className="feedrow">
+        <Avatar id={video.user_id} name={video.channel_name} size={36} />
+        <div className="feedtext" onClick={() => onOpen(video)}>
+          <div className="feedtitle">{video.title}</div>
+          <div className="feedmeta">
+            {channelNameOf(video)} · {fmt(video.views || 0)} views · {timeAgo(video.created_at)}
           </div>
         </div>
-        <button className="iconbtn" onClick={() => onOpen(video)}>
-          <Ic d={P.like} />
-        </button>
-        <button className="iconbtn" onClick={() => onOpen(video)}>
-          <Ic d={P.comment} />
-        </button>
-        <button className="iconbtn" onClick={() => onOpen(video)}>
-          <Ic d={P.save} />
-        </button>
-        <button className="iconbtn" onClick={() => onOpen(video)}>
-          <Ic d={P.more} />
-        </button>
       </div>
     </article>
   );
@@ -425,7 +408,7 @@ function ShortItem({ video, active, muted, ui, actions }: {
               </button>
             )}
           </div>
-          <div style={{ marginTop: 10, fontSize: 14 }}>
+          <div className="shorttitle">
             {video.title}{" "}
             <span style={{ color: "#ddd" }}>
               {video.category ? `#${video.category.toLowerCase()} ` : ""}#shorts
@@ -1315,6 +1298,20 @@ export default function App() {
         }
         .shelf { grid-column:1/-1; }
         .feedcard { min-width:0; }
+        .feedrow {
+          display:flex; align-items:flex-start;
+          gap:10px; padding:10px 12px 4px;
+        }
+        .feedtext { min-width:0; flex:1; cursor:pointer; }
+        .feedtitle {
+          font-size:15px; font-weight:600; line-height:1.3;
+          display:-webkit-box; -webkit-line-clamp:2;
+          -webkit-box-orient:vertical; overflow:hidden;
+        }
+        .feedmeta {
+          font-size:12px; color:#aaa; margin-top:3px;
+          white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+        }
         .feedthumb {
           position:relative; aspect-ratio:16/9;
           background:#202020; border-radius:12px;
@@ -1328,21 +1325,28 @@ export default function App() {
           background:rgba(0,0,0,.75); border-radius:6px;
           padding:2px 6px; font-size:12px; font-weight:600;
         }
+        .actionrow {
+          display:flex; gap:8px; overflow-x:auto;
+          padding:2px 16px 12px; scrollbar-width:none;
+        }
+        .actionrow::-webkit-scrollbar { display:none; }
+        .pillbtn {
+          flex:none; display:inline-flex; align-items:center; gap:7px;
+          background:#272727; color:#fff; border:0;
+          border-radius:20px; padding:9px 16px;
+          font-size:13.5px; font-weight:600;
+          text-decoration:none; white-space:nowrap;
+        }
+        .pillbtn.danger { background:#3a1d1d; color:#f87171; }
+        .pillgroup {
+          flex:none; display:inline-flex; align-items:stretch;
+          background:#272727; border-radius:20px; overflow:hidden;
+        }
+        .pillgroup .pillbtn { background:none; border-radius:0; padding:9px 14px; }
+        .pilldiv { width:1px; background:#4a4a4a; margin:6px 0; }
         .feedbar {
           position:absolute; left:0; bottom:0; height:3px;
           background:#f00;
-        }
-        .feedtitle {
-          padding:10px 12px 4px; font-size:15px;
-          font-weight:600; line-height:1.3; cursor:pointer;
-        }
-        .feedmeta {
-          display:flex; align-items:center; gap:10px;
-          padding:4px 8px 4px 12px;
-        }
-        .iconbtn {
-          background:none; border:0; color:#fff;
-          padding:6px; display:flex;
         }
         .shelfrow {
           display:flex; gap:10px; overflow-x:auto;
@@ -1389,11 +1393,13 @@ export default function App() {
         }
         .shortsview {
           position:fixed; left:0; right:0; top:0;
-          bottom:var(--nav,0px); background:#000; z-index:20;
+          height:calc(100dvh - var(--nav,0px));
+          background:#000; z-index:20; overflow:hidden;
         }
         .shortscroll {
           height:100%; overflow-y:scroll;
           scroll-snap-type:y mandatory; scrollbar-width:none;
+          overscroll-behavior:contain;
         }
         .shortscroll::-webkit-scrollbar { display:none; }
         .shortitem {
@@ -1406,7 +1412,8 @@ export default function App() {
           max-width:440px; background:#000;
         }
         .shortbox video {
-          width:100%; height:100%; object-fit:cover; display:block;
+          width:100%; height:100%; object-fit:contain;
+          display:block;
         }
         .shorttop {
           position:absolute; top:0; left:0; right:0; z-index:5;
@@ -1425,7 +1432,7 @@ export default function App() {
           color:rgba(255,255,255,.85); pointer-events:none;
         }
         .rail {
-          position:absolute; right:8px; bottom:90px;
+          position:absolute; right:8px; bottom:96px;
           display:flex; flex-direction:column;
           align-items:center; gap:18px; z-index:3;
         }
@@ -1438,6 +1445,11 @@ export default function App() {
         .shortinfo {
           position:absolute; left:12px; right:84px; bottom:22px;
           z-index:3; text-shadow:0 1px 3px rgba(0,0,0,.8);
+        }
+        .shortinfo .shorttitle {
+          margin-top:10px; font-size:14px; line-height:1.35;
+          display:-webkit-box; -webkit-line-clamp:2;
+          -webkit-box-orient:vertical; overflow:hidden;
         }
         .subbtn {
           background:#fff; color:#000; border:0;
@@ -1696,52 +1708,46 @@ export default function App() {
                   </p>
                 )}
 
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                  <button style={button} onClick={toggleLike}>
-                    {liked ? "❤️ Liked" : "🤍 Like"} {fmt(likeCount)}
-                  </button>
+                <div className="actionrow">
+                  <div className="pillgroup">
+                    <button className="pillbtn" onClick={toggleLike}>
+                      <Ic d={P.like} size={18} fill={liked ? "#fff" : "none"} />
+                      {fmt(likeCount)}
+                    </button>
+                    <span className="pilldiv" />
+                    <button className="pillbtn" onClick={toggleDislike}>
+                      <Ic d={P.dislike} size={18} fill={disliked ? "#fff" : "none"} />
+                      {dislikeCount > 0 ? fmt(dislikeCount) : ""}
+                    </button>
+                  </div>
 
-                  <button
-                    style={{ ...button, background: disliked ? "#6d28d9" : "#30303d" }}
-                    onClick={toggleDislike}>
-                    👎 {disliked ? "Disliked" : "Dislike"}{dislikeCount > 0 ? ` ${fmt(dislikeCount)}` : ""}
-                  </button>
-
-                  <button style={button} onClick={shareVideo}>
-                    ↗ Share
+                  <button className="pillbtn" onClick={shareVideo}>
+                    <Ic d={P.share} size={18} /> Share
                   </button>
 
                   {playing.allow_download === true && (
                     <a
+                      className="pillbtn"
                       href={downloadUrlOf(playing.video_url)}
                       download
                       target="_blank"
                       rel="noopener noreferrer"
-                      style={{
-                        ...button, background: "#30303d",
-                        textDecoration: "none", display: "inline-flex",
-                        alignItems: "center", gap: 5
-                      }}
                     >
-                      ⬇ Download
+                      <Ic d={P.download} size={18} /> Download
                     </a>
                   )}
 
-                  <button style={button} onClick={loadPlaylists}>
-                    ▣ Save
+                  <button className="pillbtn" onClick={loadPlaylists}>
+                    <Ic d={P.save} size={18} /> Save
                   </button>
 
-                  <button
-                    style={{ ...button, background: "#30303d" }}
-                    onClick={openReport}>
-                    ⚑ Report
+                  <button className="pillbtn" onClick={openReport}>
+                    <Ic d={P.flag} size={18} /> Report
                   </button>
 
                   {playing.user_id === userId && (
-                    <button
-                      style={{ ...button, background: "#991b1b" }}
-                      onClick={() => deleteVideo(playing)}>
-                      Delete
+                    <button className="pillbtn danger" onClick={() => deleteVideo(playing)}>
+                      <Ic d={P.trash} size={18} /> Delete
                     </button>
                   )}
                 </div>
