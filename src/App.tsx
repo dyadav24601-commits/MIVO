@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { supabase } from "./lib/supabase";
+import { supabase, supabaseConfigError } from "./lib/supabase";
 import {
   generateChapters,
   generateHashtags,
@@ -79,9 +79,9 @@ const input: React.CSSProperties = {
 };
 
 const timeAgo = (date: string) => {
-  const seconds = Math.floor(
-    (Date.now() - new Date(date).getTime()) / 1000
-  );
+  const ts = new Date(date).getTime();
+  if (!Number.isFinite(ts)) return "";
+  const seconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (seconds < 60) return "Just now";
   if (seconds < 3600) return Math.floor(seconds / 60) + " min ago";
   if (seconds < 86400) return Math.floor(seconds / 3600) + " hours ago";
@@ -93,14 +93,16 @@ const fmt = (n: number) =>
   n >= 1000 ? (n / 1000).toFixed(1) + "K" : String(n);
 
 const fmtTime = (s: number) => {
+  if (!Number.isFinite(s) || s < 0) return "0:00";
   const m = Math.floor(s / 60);
   const sec = Math.floor(s % 60);
   return m + ":" + (sec < 10 ? "0" : "") + sec;
 };
 
 const hash = (s: string) => {
+  const str = String(s || "");
   let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
   return h;
 };
 
@@ -109,6 +111,40 @@ const handleOf = (id: string) =>
 
 const channelNameOf = (v: Pick<Video, "channel_name" | "user_id">) =>
   v.channel_name?.trim() || handleOf(v.user_id);
+
+const normalizeEmail = (value: string) => value.trim().toLowerCase();
+
+const isValidEmail = (value: string) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
+const formatAuthError = (msg: string) => {
+  const lower = (msg || "").toLowerCase();
+  if (lower.includes("invalid login credentials")) {
+    return "गलत Gmail/Email या Password। कृपया दोबारा जाँचें।";
+  }
+  if (lower.includes("email not confirmed")) {
+    return "आपका Gmail/Email अभी verify नहीं हुआ है। कृपया inbox/spam में confirmation link खोलें।";
+  }
+  if (lower.includes("user already registered") || lower.includes("already exists")) {
+    return "यह Email पहले से registered है। कृपया Login करें।";
+  }
+  if (lower.includes("invalid format") || lower.includes("invalid email")) {
+    return "कृपया सही Gmail/Email address डालें।";
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "बहुत ज़्यादा प्रयास किए गए हैं। कृपया कुछ देर बाद फिर कोशिश करें।";
+  }
+  if (lower.includes("password should be at least")) {
+    return "Password कम से कम 6 अक्षरों का होना चाहिए।";
+  }
+  if (lower.includes("signups not allowed") || lower.includes("signup is disabled")) {
+    return "Supabase में Email Sign Up बंद है। Auth settings में जाकर इसे चालू करें।";
+  }
+  if (lower.includes("failed to fetch") || lower.includes("network")) {
+    return "Network error — अपना इंटरनेट कनेक्शन या Supabase URL जाँचें।";
+  }
+  return msg || "Authentication में समस्या आई। कृपया दोबारा कोशिश करें।";
+};
 
 const downloadUrlOf = (url: string) => {
   try {
@@ -156,7 +192,20 @@ const P = {
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
   bell: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
   user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8",
-  trash: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"
+  trash: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14",
+  menu: "M3 6h18M3 12h18M3 18h18",
+  close: "M6 6l12 12M18 6L6 18",
+  play: "M6 4l14 8-14 8V4z",
+  pause: "M6 4h4v16H6zM14 4h4v16h-4z",
+  volume: "M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14",
+  mute: "M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6",
+  fullscreen: "M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3",
+  exitFullscreen: "M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3",
+  history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
+  playlist: "M3 6h12M3 12h12M3 18h8M17 14v7M14 17.5h6",
+  explore: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.5 6.5l-2 5-5 2 2-5 5-2z",
+  series: "M4 5h16v11H4zM8 19h8M12 16v3",
+  live: "M12 12a1 1 0 1 0 0 .01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9 9 0 0 0 0 13M18.5 5.5a9 9 0 0 1 0 13"
 };
 
 const ShortsIcon = ({ size = 24 }: { size?: number }) => (
@@ -183,50 +232,29 @@ const Avatar = ({ id, name, size = 36 }:
   );
 };
 
-/* ---------- Home feed: long video card (autoplay muted preview) ---------- */
+/* ---------- Home feed: long video card (manual play only) ---------- */
 function FeedCard({ video, onOpen }:
   { video: Video; onOpen: (v: Video) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const vid = useRef<HTMLVideoElement>(null);
   const [dur, setDur] = useState(0);
-  const [pct, setPct] = useState(0);
-  const [on, setOn] = useState(false);
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el || window.innerWidth > 700) return;
-    const io = new IntersectionObserver(
-      ([e]) => setOn(e.intersectionRatio > 0.6),
-      { threshold: [0, 0.6, 1] }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const v = vid.current;
-    if (!v) return;
-    if (on) v.play().catch(() => {});
-    else v.pause();
-  }, [on]);
 
   return (
     <article className="feedcard">
-      <div ref={box} className="feedthumb" onClick={() => onOpen(video)}>
-        <video
-          ref={vid}
-          src={`${video.video_url}#t=0.5`}
-          poster={video.thumbnail_url || undefined}
-          preload="metadata"
-          muted loop playsInline
-          onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
-          onTimeUpdate={e => {
-            const v = e.currentTarget;
-            if (v.duration) setPct((v.currentTime / v.duration) * 100);
-          }}
-        />
+      <div className="feedthumb" onClick={() => onOpen(video)}>
+        {video.thumbnail_url ? (
+          <img
+            src={video.thumbnail_url}
+            alt={video.title}
+            loading="lazy"
+          />
+        ) : (
+          <video
+            src={`${video.video_url}#t=0.5`}
+            preload="metadata"
+            muted playsInline
+            onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
+          />
+        )}
         {dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
-        {on && <div className="feedbar" style={{ width: pct + "%" }} />}
       </div>
 
       <div className="feedrow">
@@ -242,28 +270,40 @@ function FeedCard({ video, onOpen }:
   );
 }
 
-/* ---------- Shorts shelf inside Home ---------- */
-function Shelf({ shorts, onOpen }:
-  { shorts: Video[]; onOpen: (v: Video) => void }) {
+/* ---------- Shorts 2-column grid inside Home ---------- */
+function Shelf({ shorts, onOpen, onViewAll }:
+  { shorts: Video[]; onOpen: (v: Video) => void; onViewAll?: () => void }) {
   return (
     <section className="shelf">
-      <div style={{
-        display: "flex", alignItems: "center", gap: 8,
-        padding: "6px 12px", fontSize: 18, fontWeight: 700
-      }}>
-        <span style={{ color: "#f43f5e" }}><ShortsIcon /></span> Shorts
+      <div className="shelfhead">
+        <div className="shelfhead-title">
+          <span style={{ color: "#f43f5e", display: "flex" }}><ShortsIcon /></span>
+          <span>Shorts</span>
+        </div>
+        {onViewAll && (
+          <button type="button" className="shelfhead-btn" onClick={onViewAll}>
+            View all
+          </button>
+        )}
       </div>
-      <div className="shelfrow">
+      <div className="shelfgrid">
         {shorts.map(v => (
           <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
-            <video
-              src={`${v.video_url}#t=0.5`}
-              poster={v.thumbnail_url || undefined}
-              preload="metadata" muted playsInline
-            />
+            {v.thumbnail_url ? (
+              <img
+                src={v.thumbnail_url}
+                alt={v.title}
+                loading="lazy"
+              />
+            ) : (
+              <video
+                src={`${v.video_url}#t=0.5`}
+                preload="metadata" muted playsInline
+              />
+            )}
             <div className="shelftitle">
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{v.title}</div>
-              <div style={{ fontSize: 11, color: "#ddd" }}>
+              <div className="shelftitle-text">{v.title}</div>
+              <div className="shelftitle-views">
                 {fmt(v.views || 0)} views
               </div>
             </div>
@@ -271,6 +311,181 @@ function Shelf({ shorts, onOpen }:
         ))}
       </div>
     </section>
+  );
+}
+
+/* ---------- Custom Watch Video Player ---------- */
+function VideoPlayer({ video, videoRef }: {
+  video: Video;
+  videoRef: React.RefObject<HTMLVideoElement>;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [curTime, setCurTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurTime(0);
+    setDuration(0);
+  }, [video.id]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    };
+  }, []);
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.play().catch(() => {});
+    } else {
+      v.pause();
+    }
+  };
+
+  const toggleMute = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !v.muted;
+    setMuted(v.muted);
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = videoRef.current;
+    const next = Number(e.target.value);
+    if (v && Number.isFinite(next)) {
+      v.currentTime = next;
+    }
+    setCurTime(next);
+  };
+
+  const toggleFullscreen = async () => {
+    const wrap = wrapRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    const v = videoRef.current as (HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+    }) | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      } else if (wrap?.requestFullscreen) {
+        await wrap.requestFullscreen();
+      } else if (wrap?.webkitRequestFullscreen) {
+        wrap.webkitRequestFullscreen();
+      } else if (v?.webkitEnterFullscreen) {
+        v.webkitEnterFullscreen();
+      }
+    } catch (err) {
+      console.warn("Fullscreen error:", err);
+    }
+  };
+
+  const progressPct = duration > 0 ? Math.min(100, (curTime / duration) * 100) : 0;
+
+  return (
+    <div ref={wrapRef} className="mivo-player">
+      <video
+        key={video.id}
+        ref={videoRef}
+        src={video.video_url}
+        poster={video.thumbnail_url || undefined}
+        playsInline
+        preload="metadata"
+        onClick={togglePlay}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onEnded={() => setIsPlaying(false)}
+        onLoadedMetadata={e => {
+          const d = e.currentTarget.duration;
+          setDuration(Number.isFinite(d) ? d : 0);
+          setMuted(e.currentTarget.muted);
+        }}
+        onTimeUpdate={e => {
+          setCurTime(e.currentTarget.currentTime || 0);
+          if (!duration && Number.isFinite(e.currentTarget.duration)) {
+            setDuration(e.currentTarget.duration);
+          }
+        }}
+        onVolumeChange={e => setMuted(e.currentTarget.muted)}
+      />
+
+      {!isPlaying && (
+        <button
+          type="button"
+          className="mivo-player-center"
+          onClick={togglePlay}
+          aria-label="Play video"
+        >
+          <Ic d={P.play} size={30} fill="#fff" />
+        </button>
+      )}
+
+      <div className="mivo-controls">
+        <input
+          type="range"
+          className="mivo-seek"
+          aria-label="Seek video"
+          min={0}
+          max={duration || 0}
+          step={0.1}
+          value={Math.min(curTime, duration || 0)}
+          onChange={handleSeek}
+          style={{
+            background: `linear-gradient(to right, #8b5cf6 ${progressPct}%, rgba(255,255,255,0.28) ${progressPct}%)`
+          }}
+        />
+        <div className="mivo-ctrl-row">
+          <div className="mivo-ctrl-left">
+            <button
+              type="button"
+              className="mivo-ctrl-btn"
+              onClick={togglePlay}
+              aria-label={isPlaying ? "Pause" : "Play"}
+            >
+              <Ic d={isPlaying ? P.pause : P.play} size={20} fill="#fff" />
+            </button>
+            <button
+              type="button"
+              className="mivo-ctrl-btn"
+              onClick={toggleMute}
+              aria-label={muted ? "Unmute" : "Mute"}
+            >
+              <Ic d={muted ? P.mute : P.volume} size={20} />
+            </button>
+            <span className="mivo-ctrl-time">
+              {fmtTime(curTime)} / {fmtTime(duration)}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="mivo-ctrl-btn"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+          >
+            <Ic d={isFullscreen ? P.exitFullscreen : P.fullscreen} size={20} />
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -296,9 +511,10 @@ type ShortActions = {
   onDelete: () => void;
 };
 
-function ShortItem({ video, active, muted, ui, actions }: {
+function ShortItem({ video, active, preloadMode, muted, ui, actions }: {
   video: Video;
   active: boolean;
+  preloadMode: "auto" | "metadata";
   muted: boolean;
   ui: ShortUI;
   actions: ShortActions;
@@ -346,7 +562,7 @@ function ShortItem({ video, active, muted, ui, actions }: {
           ref={vid}
           src={video.video_url}
           poster={video.thumbnail_url || undefined}
-          loop playsInline preload="metadata"
+          loop playsInline preload={preloadMode}
           onClick={tap}
           onTimeUpdate={e => {
             const v = e.currentTarget;
@@ -441,23 +657,80 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
   actions: ShortActions;
 }) {
   const sc = useRef<HTMLDivElement>(null);
-  const [idx, setIdx] = useState(start);
+  const rafRef = useRef<number | null>(null);
+  const safeStart = Math.max(0, Math.min(start, Math.max(0, list.length - 1)));
+  const [idx, setIdx] = useState(safeStart);
+  const idxRef = useRef(safeStart);
   const [muted, setMuted] = useState(false);
 
   useEffect(() => {
-    const el = sc.current;
-    if (el) el.scrollTop = start * el.clientHeight;
-  }, []);
-
-  useEffect(() => {
+    idxRef.current = idx;
     if (list[idx]) onActive(list[idx]);
   }, [idx]);
 
-  const onScroll = () => {
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     const el = sc.current;
-    if (!el || !el.clientHeight) return;
-    const i = Math.round(el.scrollTop / el.clientHeight);
-    if (i !== idx) setIdx(i);
+    if (el) {
+      el.scrollTo({
+        top: safeStart * el.clientHeight,
+        behavior: "auto"
+      });
+    }
+
+    const onResize = () => {
+      const container = sc.current;
+      if (!container || !container.clientHeight) return;
+      container.scrollTo({
+        top: idxRef.current * container.clientHeight,
+        behavior: "auto"
+      });
+    };
+
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+    };
+  }, [safeStart]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = sc.current;
+      if (!el || !el.clientHeight) return;
+      if (e.key === "ArrowDown" && idxRef.current < list.length - 1) {
+        e.preventDefault();
+        el.scrollTo({ top: (idxRef.current + 1) * el.clientHeight, behavior: "smooth" });
+      } else if (e.key === "ArrowUp" && idxRef.current > 0) {
+        e.preventDefault();
+        el.scrollTo({ top: (idxRef.current - 1) * el.clientHeight, behavior: "smooth" });
+      } else if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [list.length, onClose]);
+
+  const onScroll = () => {
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const el = sc.current;
+      if (!el || !el.clientHeight) return;
+      const raw = Math.round(el.scrollTop / el.clientHeight);
+      const next = Math.max(0, Math.min(list.length - 1, raw));
+      if (next !== idxRef.current) setIdx(next);
+    });
   };
 
   return (
@@ -475,6 +748,7 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
             key={v.id}
             video={v}
             active={i === idx}
+            preloadMode={Math.abs(i - idx) <= 1 ? "auto" : "metadata"}
             muted={muted}
             ui={i === idx ? ui : {
               liked: false, likeCount: 0,
@@ -511,12 +785,16 @@ export default function App() {
 
   const [showUpload, setShowUpload] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [thumbFile, setThumbFile] = useState<File | null>(null);
+  const [thumbPreview, setThumbPreview] = useState("");
   const [title, setTitle] = useState("");
   const [uploadCategory, setUploadCategory] = useState("Comedy");
   const [uploadKind, setUploadKind] = useState("long");
   const [uploadMsg, setUploadMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const thumbRef = useRef<HTMLInputElement>(null);
+  const [sideCollapsed, setSideCollapsed] = useState(false);
 
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(0);
@@ -526,6 +804,10 @@ export default function App() {
   const [commentText, setCommentText] = useState("");
 
   const [subscribed, setSubscribed] = useState(false);
+  const [channelSubCount, setChannelSubCount] = useState(0);
+  const [mySubCount, setMySubCount] = useState(0);
+  const [actionsLoading, setActionsLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [subIds, setSubIds] = useState<string[]>([]);
   const [playlistName, setPlaylistName] = useState("");
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -567,29 +849,38 @@ export default function App() {
       return;
     }
 
-    const { data, error } = await supabase
-      .from("videos")
-      .select("*")
-      .order("created_at", { ascending: false });
+    setLoading(true);
+    setLoadError("");
+    try {
+      const { data, error } = await supabase
+        .from("videos")
+        .select("*")
+        .order("created_at", { ascending: false });
 
-    if (error) {
-      setMessage("Videos load error: " + error.message);
-    } else if (data) {
-      const list = (data as Video[]).map(v => ({
-        ...v,
-        is_short: Boolean(v.is_short),
-        views: Number(v.views || 0)
-      }));
-      setVideos(list);
+      if (error) {
+        setLoadError("Videos लोड नहीं हो पाए: " + error.message);
+      } else if (data) {
+        const list = (data as Video[]).map(v => ({
+          ...v,
+          title: v.title || "Untitled Video",
+          is_short: Boolean(v.is_short),
+          views: Number(v.views || 0)
+        }));
+        setVideos(list);
 
-      if (!deepLinked.current) {
-        deepLinked.current = true;
-        const id = new URLSearchParams(window.location.search).get("video");
-        const found = list.find(v => v.id === id);
-        if (found) openVideo(found, list);
+        if (!deepLinked.current) {
+          deepLinked.current = true;
+          const id = new URLSearchParams(window.location.search).get("video");
+          const found = list.find(v => v.id === id);
+          if (found) openVideo(found, list);
+        }
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Network error.";
+      setLoadError("Videos लोड नहीं हो पाए: " + msg);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   useEffect(() => {
@@ -598,13 +889,26 @@ export default function App() {
       return;
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      setUserId(data.session?.user.id ?? null);
-      setUserEmail(data.session?.user.email ?? "");
-    });
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!mounted) return;
+        if (error) {
+          console.warn("Session restore warning:", error.message);
+          return;
+        }
+        setUserId(data.session?.user.id ?? null);
+        setUserEmail(data.session?.user.email ?? "");
+      })
+      .catch(err => {
+        console.warn("Session restore error:", err);
+      });
 
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
+        if (!mounted) return;
         setUserId(session?.user.id ?? null);
         setUserEmail(session?.user.email ?? "");
       }
@@ -612,11 +916,15 @@ export default function App() {
 
     loadVideos();
 
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
   }, []);
 
   const requireLogin = () => {
     if (userId) return true;
+    setAuthMsg("");
     setShowAuth(true);
     setPlaying(null);
     setShortsOpen(false);
@@ -626,42 +934,105 @@ export default function App() {
 
   const signUp = async () => {
     if (!supabase) return;
-    if (!email || password.length < 6) {
-      setAuthMsg("Email और कम से कम 6 अक्षर का Password डालें।");
+    const cleanEmail = normalizeEmail(email);
+    setAuthMsg("");
+
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      setAuthMsg("कृपया सही Gmail/Email address डालें।");
+      return;
+    }
+    if (password.length < 6) {
+      setAuthMsg("Password कम से कम 6 अक्षरों का होना चाहिए।");
       return;
     }
 
     setBusy(true);
-    const { error } = await supabase.auth.signUp({
-      email,
-      password
-    });
-    setBusy(false);
-    setAuthMsg(error ? error.message : "Account बन गया। अब Login करें।");
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password
+      });
+
+      if (error) {
+        setAuthMsg(formatAuthError(error.message));
+        return;
+      }
+
+      if (data.session?.user) {
+        setUserId(data.session.user.id);
+        setUserEmail(data.session.user.email ?? cleanEmail);
+        setShowAuth(false);
+        setAuthMsg("");
+        setEmail("");
+        setPassword("");
+        return;
+      }
+
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setAuthMsg("यह Email पहले से registered है। कृपया Login करें।");
+        return;
+      }
+
+      setAuthMsg("Account बन गया! कृपया अपना Gmail inbox/spam जाँचें और verify करने के बाद Login करें।");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setAuthMsg(formatAuthError(msg));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const logIn = async () => {
     if (!supabase) return;
-    setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password
-    });
-    setBusy(false);
+    const cleanEmail = normalizeEmail(email);
+    setAuthMsg("");
 
-    if (error) {
-      setAuthMsg(error.message);
-    } else {
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      setAuthMsg("कृपया सही Gmail/Email address डालें।");
+      return;
+    }
+    if (!password) {
+      setAuthMsg("कृपया Password डालें।");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password
+      });
+
+      if (error) {
+        setAuthMsg(formatAuthError(error.message));
+        return;
+      }
+
+      if (data.session?.user) {
+        setUserId(data.session.user.id);
+        setUserEmail(data.session.user.email ?? cleanEmail);
+      }
       setShowAuth(false);
       setAuthMsg("");
       setEmail("");
       setPassword("");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setAuthMsg(formatAuthError(msg));
+    } finally {
+      setBusy(false);
     }
   };
 
   const logOut = async () => {
     if (!supabase) return;
-    await supabase.auth.signOut();
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.warn("Sign out warning:", err);
+    }
+    setUserId(null);
+    setUserEmail("");
     setPlaying(null);
     setShortsOpen(false);
     setShowComments(false);
@@ -671,6 +1042,43 @@ export default function App() {
     setCommentText("");
     setMessage("");
     setActive("Home");
+  };
+
+  const clearThumb = () => {
+    if (thumbPreview) {
+      try { URL.revokeObjectURL(thumbPreview); } catch {}
+    }
+    setThumbFile(null);
+    setThumbPreview("");
+    if (thumbRef.current) thumbRef.current.value = "";
+  };
+
+  const onPickThumb = (selected: File | null) => {
+    clearThumb();
+    if (!selected) return;
+    if (!selected.type.startsWith("image/")) {
+      setUploadMsg("Thumbnail के लिए सही image फाइल चुनें (JPG/PNG/WebP)।");
+      return;
+    }
+    if (selected.size > 5 * 1024 * 1024) {
+      setUploadMsg("Thumbnail 5 MB से छोटा होना चाहिए।");
+      return;
+    }
+    setUploadMsg("");
+    setThumbFile(selected);
+    try {
+      setThumbPreview(URL.createObjectURL(selected));
+    } catch {}
+  };
+
+  const resetUploadForm = () => {
+    setFile(null);
+    clearThumb();
+    setTitle("");
+    setAiPack(null);
+    setAiNote("");
+    setUploadMsg("");
+    if (fileRef.current) fileRef.current.value = "";
   };
 
   const openUpload = () => {
@@ -684,9 +1092,10 @@ export default function App() {
 
   const uploadVideo = async () => {
     if (!requireLogin()) return;
+    if (!supabase) return;
 
     if (!file || !title.trim()) {
-      setUploadMsg("पहले वीडियो चुनें और नाम लिखें।");
+      setUploadMsg("पहले वीडियो चुनें और title लिखें।");
       return;
     }
 
@@ -700,52 +1109,92 @@ export default function App() {
       return;
     }
 
+    if (thumbFile) {
+      if (!thumbFile.type.startsWith("image/")) {
+        setUploadMsg("Thumbnail के लिए सही image फाइल चुनें।");
+        return;
+      }
+      if (thumbFile.size > 5 * 1024 * 1024) {
+        setUploadMsg("Thumbnail 5 MB से छोटा होना चाहिए।");
+        return;
+      }
+    }
+
     setBusy(true);
-    setUploadMsg("Uploading...");
+    setUploadMsg("Uploading video...");
 
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const path = `${userId}/${Date.now()}-${safeName}`;
+    try {
+      const folder = uploadKind === "short" ? "shorts" : "long";
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const videoPath = `${userId}/${folder}/${Date.now()}-${safeName}`;
 
-    if (!supabase) return;
+      const { error: uploadError } = await supabase.storage
+        .from("videos")
+        .upload(videoPath, file, {
+          contentType: file.type || "video/mp4",
+          upsert: false
+        });
 
-    const { error: uploadError } = await supabase.storage
-      .from("videos")
-      .upload(path, file);
+      if (uploadError) {
+        setUploadMsg("Video upload error: " + uploadError.message);
+        return;
+      }
 
-    if (uploadError) {
+      const { data: videoPublicData } = supabase.storage
+        .from("videos")
+        .getPublicUrl(videoPath);
+
+      let thumbnailUrl: string | null = null;
+      if (thumbFile) {
+        setUploadMsg("Uploading thumbnail...");
+        const safeThumbName = thumbFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const thumbPath = `${userId}/thumbnails/${Date.now()}-${safeThumbName}`;
+
+        const { error: thumbError } = await supabase.storage
+          .from("videos")
+          .upload(thumbPath, thumbFile, {
+            contentType: thumbFile.type || "image/jpeg",
+            upsert: false
+          });
+
+        if (thumbError) {
+          setUploadMsg("Thumbnail upload error: " + thumbError.message);
+          return;
+        }
+
+        const { data: thumbPublicData } = supabase.storage
+          .from("videos")
+          .getPublicUrl(thumbPath);
+        thumbnailUrl = thumbPublicData.publicUrl;
+      }
+
+      setUploadMsg("Saving video...");
+
+      const { error } = await supabase.from("videos").insert({
+        user_id: userId,
+        title: title.trim(),
+        category: uploadCategory,
+        is_short: uploadKind === "short",
+        video_url: videoPublicData.publicUrl,
+        thumbnail_url: thumbnailUrl
+      });
+
+      if (error) {
+        setUploadMsg("Save error: " + error.message);
+        return;
+      }
+
+      resetUploadForm();
+      setShowUpload(false);
+      setActive("Home");
+
+      await loadVideos();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Upload failed.";
+      setUploadMsg("Upload error: " + msg);
+    } finally {
       setBusy(false);
-      setUploadMsg(uploadError.message);
-      return;
     }
-
-    const { data: publicData } = supabase.storage
-      .from("videos")
-      .getPublicUrl(path);
-
-    const { error } = await supabase.from("videos").insert({
-      user_id: userId,
-      title: title.trim(),
-      category: uploadCategory,
-      is_short: uploadKind === "short",
-      video_url: publicData.publicUrl
-    });
-
-    setBusy(false);
-
-    if (error) {
-      setUploadMsg(error.message);
-      return;
-    }
-
-    setFile(null);
-    setTitle("");
-    setShowUpload(false);
-    setUploadMsg("");
-    setActive("Home");
-
-    if (fileRef.current) fileRef.current.value = "";
-
-    await loadVideos();
   };
 
   const registerView = async (video: Video) => {
@@ -760,20 +1209,32 @@ export default function App() {
 
     if (!supabase) return;
 
-    const { error } = await supabase.rpc("increment_views", { vid: video.id });
-    if (error) {
-      console.warn("increment_views RPC error:", error.message);
-      return;
-    }
+    try {
+      const { error } = await supabase.rpc("increment_views", { vid: video.id });
+      if (error) {
+        console.warn("increment_views RPC error:", error.message);
+        return;
+      }
 
-    setVideos(prev => prev.map(v =>
-      v.id === video.id ? { ...v, views: (v.views || 0) + 1 } : v
-    ));
-    setPlaying(prev =>
-      prev && prev.id === video.id
-        ? { ...prev, views: (prev.views || 0) + 1 }
-        : prev
-    );
+      setVideos(prev => prev.map(v =>
+        v.id === video.id ? { ...v, views: (v.views || 0) + 1 } : v
+      ));
+      setShortsList(prev => prev.map(v =>
+        v.id === video.id ? { ...v, views: (v.views || 0) + 1 } : v
+      ));
+      setPlaying(prev =>
+        prev && prev.id === video.id
+          ? { ...prev, views: (prev.views || 0) + 1 }
+          : prev
+      );
+      setCurShort(prev =>
+        prev && prev.id === video.id
+          ? { ...prev, views: (prev.views || 0) + 1 }
+          : prev
+      );
+    } catch (err) {
+      console.warn("registerView error:", err);
+    }
   };
 
   const resetActions = () => {
@@ -783,6 +1244,7 @@ export default function App() {
     setDisliked(false);
     setDislikeCount(0);
     setSubscribed(false);
+    setChannelSubCount(0);
   };
 
   const runUploadAI = async () => {
@@ -864,54 +1326,82 @@ export default function App() {
     v.play().catch(() => {});
   };
 
-  const loadVideoActions = async (video: Video) => {
-    if (!supabase) return;
-
-    const [likesResult, dislikesResult, commentsResult] = await Promise.all([
-      supabase.from("likes")
-        .select("user_id", { count: "exact", head: true })
-        .eq("video_id", video.id)
-        .eq("value", 1),
-
-      supabase.from("likes")
-        .select("user_id", { count: "exact", head: true })
-        .eq("video_id", video.id)
-        .eq("value", -1),
-
-      supabase.from("comments")
-        .select("*")
-        .eq("video_id", video.id)
-        .order("created_at", { ascending: false })
-    ]);
-
-    setLikeCount(likesResult.count || 0);
-    setDislikeCount(dislikesResult.count || 0);
-    setComments((commentsResult.data || []) as Comment[]);
-
-    if (!userId) {
-      setLiked(false);
-      setDisliked(false);
-      setSubscribed(false);
+  const loadMySubCount = async (uid: string | null) => {
+    if (!supabase || !uid) {
+      setMySubCount(0);
       return;
     }
+    try {
+      const { count, error } = await supabase
+        .from("subscriptions")
+        .select("user_id", { count: "exact", head: true })
+        .eq("channel_id", uid);
+      if (!error) setMySubCount(count || 0);
+    } catch (err) {
+      console.warn("loadMySubCount error:", err);
+    }
+  };
 
-    const [myLike, subscriptionResult] = await Promise.all([
-      supabase.from("likes")
-        .select("value")
-        .eq("video_id", video.id)
-        .eq("user_id", userId)
-        .maybeSingle(),
+  const loadVideoActions = async (video: Video, silent = false) => {
+    if (!supabase) return;
+    if (!silent) setActionsLoading(true);
 
-      supabase.from("subscriptions")
-        .select("channel_id")
-        .eq("user_id", userId)
-        .eq("channel_id", video.user_id)
-        .maybeSingle()
-    ]);
+    try {
+      const [likesResult, dislikesResult, commentsResult, subCountResult] = await Promise.all([
+        supabase.from("likes")
+          .select("user_id", { count: "exact", head: true })
+          .eq("video_id", video.id)
+          .eq("value", 1),
 
-    setLiked(myLike.data?.value === 1);
-    setDisliked(myLike.data?.value === -1);
-    setSubscribed(!!subscriptionResult.data);
+        supabase.from("likes")
+          .select("user_id", { count: "exact", head: true })
+          .eq("video_id", video.id)
+          .eq("value", -1),
+
+        supabase.from("comments")
+          .select("*")
+          .eq("video_id", video.id)
+          .order("created_at", { ascending: false }),
+
+        supabase.from("subscriptions")
+          .select("user_id", { count: "exact", head: true })
+          .eq("channel_id", video.user_id)
+      ]);
+
+      setLikeCount(likesResult.count || 0);
+      setDislikeCount(dislikesResult.count || 0);
+      setComments((commentsResult.data || []) as Comment[]);
+      setChannelSubCount(subCountResult.count || 0);
+
+      if (!userId) {
+        setLiked(false);
+        setDisliked(false);
+        setSubscribed(false);
+        return;
+      }
+
+      const [myLike, subscriptionResult] = await Promise.all([
+        supabase.from("likes")
+          .select("value")
+          .eq("video_id", video.id)
+          .eq("user_id", userId)
+          .maybeSingle(),
+
+        supabase.from("subscriptions")
+          .select("channel_id")
+          .eq("user_id", userId)
+          .eq("channel_id", video.user_id)
+          .maybeSingle()
+      ]);
+
+      setLiked(myLike.data?.value === 1);
+      setDisliked(myLike.data?.value === -1);
+      setSubscribed(!!subscriptionResult.data);
+    } catch (err) {
+      console.warn("loadVideoActions error:", err);
+    } finally {
+      if (!silent) setActionsLoading(false);
+    }
   };
 
   const playVideo = async (video: Video) => {
@@ -985,7 +1475,63 @@ export default function App() {
   useEffect(() => {
     const t = shortsOpen ? curShort : playing;
     if (t) loadVideoActions(t);
+    if (userId) {
+      loadMySubCount(userId);
+      if (active === "Subscriptions") loadSubs();
+    } else {
+      setMySubCount(0);
+    }
   }, [userId]);
+
+  const activeWatchVideo = shortsOpen ? curShort : playing;
+
+  useEffect(() => {
+    if (!supabase || !activeWatchVideo) return;
+    const vid = activeWatchVideo.id;
+    const chanId = activeWatchVideo.user_id;
+
+    const channel = supabase
+      .channel(`mivo-live-${vid}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "likes", filter: `video_id=eq.${vid}` },
+        () => {
+          loadVideoActions(activeWatchVideo, true);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "comments", filter: `video_id=eq.${vid}` },
+        () => {
+          loadVideoActions(activeWatchVideo, true);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "subscriptions", filter: `channel_id=eq.${chanId}` },
+        () => {
+          loadVideoActions(activeWatchVideo, true);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "videos", filter: `id=eq.${vid}` },
+        payload => {
+          const updated = payload.new as Partial<Video> | null;
+          if (!updated || typeof updated.views !== "number") return;
+          const nextViews = Number(updated.views);
+          setVideos(prev => prev.map(v => v.id === vid ? { ...v, views: nextViews } : v));
+          setShortsList(prev => prev.map(v => v.id === vid ? { ...v, views: nextViews } : v));
+          setPlaying(prev => prev && prev.id === vid ? { ...prev, views: nextViews } : prev);
+          setCurShort(prev => prev && prev.id === vid ? { ...prev, views: nextViews } : prev);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase?.removeChannel(channel);
+    };
+  }, [activeWatchVideo?.id]);
 
   const target = () => (shortsOpen ? curShort : playing);
 
@@ -996,45 +1542,60 @@ export default function App() {
 
     const current = liked ? 1 : disliked ? -1 : 0;
 
-    if (current === val) {
-      const { error } = await supabase.from("likes")
-        .delete()
-        .eq("video_id", t.id)
-        .eq("user_id", userId);
+    try {
+      if (current === val) {
+        const { error } = await supabase.from("likes")
+          .delete()
+          .eq("video_id", t.id)
+          .eq("user_id", userId);
 
-      if (error) return alert(error.message);
+        if (error) {
+          setMessage("Like update error: " + error.message);
+          return;
+        }
 
-      if (val === 1) {
-        setLiked(false);
-        setLikeCount(n => Math.max(0, n - 1));
-      } else {
-        setDisliked(false);
-        setDislikeCount(n => Math.max(0, n - 1));
-      }
-    } else {
-      const { error } = await supabase.from("likes").upsert({
-        video_id: t.id,
-        user_id: userId,
-        value: val
-      });
-
-      if (error) return alert(error.message);
-
-      if (val === 1) {
-        setLiked(true);
-        setLikeCount(n => n + 1);
-        if (current === -1) {
+        if (val === 1) {
+          setLiked(false);
+          setLikeCount(n => Math.max(0, n - 1));
+        } else {
           setDisliked(false);
           setDislikeCount(n => Math.max(0, n - 1));
         }
       } else {
-        setDisliked(true);
-        setDislikeCount(n => n + 1);
-        if (current === 1) {
-          setLiked(false);
-          setLikeCount(n => Math.max(0, n - 1));
+        const { error } = await supabase.from("likes").upsert(
+          {
+            video_id: t.id,
+            user_id: userId,
+            value: val
+          },
+          { onConflict: "video_id,user_id" }
+        );
+
+        if (error) {
+          setMessage("Like update error: " + error.message);
+          return;
+        }
+
+        if (val === 1) {
+          setLiked(true);
+          setLikeCount(n => n + 1);
+          if (current === -1) {
+            setDisliked(false);
+            setDislikeCount(n => Math.max(0, n - 1));
+          }
+        } else {
+          setDisliked(true);
+          setDislikeCount(n => n + 1);
+          if (current === 1) {
+            setLiked(false);
+            setLikeCount(n => Math.max(0, n - 1));
+          }
         }
       }
+      await loadVideoActions(t, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to update reaction.";
+      setMessage("Like update error: " + msg);
     }
   };
 
@@ -1063,33 +1624,46 @@ export default function App() {
     if (!t || !requireLogin()) return;
     if (!commentText.trim()) return;
 
-    const { error } = await supabase.from("comments").insert({
-      video_id: t.id,
-      user_id: userId,
-      content: commentText.trim()
-    });
+    try {
+      const { error } = await supabase.from("comments").insert({
+        video_id: t.id,
+        user_id: userId,
+        content: commentText.trim()
+      });
 
-    if (error) {
-      alert(error.message);
-      return;
+      if (error) {
+        setMessage("Comment error: " + error.message);
+        return;
+      }
+
+      setCommentText("");
+      await loadVideoActions(t, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to post comment.";
+      setMessage("Comment error: " + msg);
     }
-
-    setCommentText("");
-    await loadVideoActions(t);
   };
 
   const deleteComment = async (commentId: string) => {
     if (!supabase || !requireLogin()) return;
 
-    const { error } = await supabase.from("comments")
-      .delete()
-      .eq("id", commentId)
-      .eq("user_id", userId);
+    try {
+      const { error } = await supabase.from("comments")
+        .delete()
+        .eq("id", commentId)
+        .eq("user_id", userId);
 
-    if (error) return alert(error.message);
+      if (error) {
+        setMessage("Delete comment error: " + error.message);
+        return;
+      }
 
-    const t = target();
-    if (t) await loadVideoActions(t);
+      const t = target();
+      if (t) await loadVideoActions(t, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to delete comment.";
+      setMessage("Delete comment error: " + msg);
+    }
   };
 
   const shareVideo = async () => {
@@ -1106,7 +1680,7 @@ export default function App() {
         });
       } else {
         await navigator.clipboard.writeText(url);
-        alert("Video link copied!");
+        setMessage("Video link copied!");
       }
     } catch (error) {
       console.log(error);
@@ -1119,26 +1693,42 @@ export default function App() {
     if (!t || !requireLogin()) return;
 
     if (t.user_id === userId) {
-      alert("आप अपने चैनल को Subscribe नहीं कर सकते।");
+      setMessage("आप अपने चैनल को Subscribe नहीं कर सकते।");
       return;
     }
 
-    if (subscribed) {
-      const { error } = await supabase.from("subscriptions")
-        .delete()
-        .eq("user_id", userId)
-        .eq("channel_id", t.user_id);
+    try {
+      if (subscribed) {
+        const { error } = await supabase.from("subscriptions")
+          .delete()
+          .eq("user_id", userId)
+          .eq("channel_id", t.user_id);
 
-      if (error) return alert(error.message);
-      setSubscribed(false);
-    } else {
-      const { error } = await supabase.from("subscriptions").insert({
-        user_id: userId,
-        channel_id: t.user_id
-      });
+        if (error) {
+          setMessage("Unsubscribe error: " + error.message);
+          return;
+        }
+        setSubscribed(false);
+        setChannelSubCount(n => Math.max(0, n - 1));
+        setSubIds(prev => prev.filter(id => id !== t.user_id));
+      } else {
+        const { error } = await supabase.from("subscriptions").insert({
+          user_id: userId,
+          channel_id: t.user_id
+        });
 
-      if (error) return alert(error.message);
-      setSubscribed(true);
+        if (error && !error.message.toLowerCase().includes("duplicate")) {
+          setMessage("Subscribe error: " + error.message);
+          return;
+        }
+        setSubscribed(true);
+        if (!error) setChannelSubCount(n => n + 1);
+        setSubIds(prev => prev.includes(t.user_id) ? prev : [...prev, t.user_id]);
+      }
+      await loadVideoActions(t, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Subscription update failed.";
+      setMessage("Subscribe error: " + msg);
     }
   };
 
@@ -1243,6 +1833,7 @@ export default function App() {
 
     if (tab === "Playlists") loadPlaylists();
     if (tab === "Subscriptions") loadSubs();
+    if (tab === "Your Channel" && userId) loadMySubCount(userId);
   };
 
   const pickTab = (t: string) => {
@@ -1253,6 +1844,8 @@ export default function App() {
   const tabSelected = (t: string) =>
     active === "Home" && category === t;
 
+  const searchQuery = search.trim().toLowerCase();
+
   const filteredVideos = videos.filter(video => {
     const matchesTab =
       active === "Your Channel" ? video.user_id === userId :
@@ -1261,15 +1854,22 @@ export default function App() {
       active === "Live" || active === "Series" ? false :
       true;
 
-    const matchesSearch =
-      video.title.toLowerCase().includes(search.toLowerCase());
+    const matchesSearch = !searchQuery || (
+      (video.title || "").toLowerCase().includes(searchQuery) ||
+      (video.category || "").toLowerCase().includes(searchQuery) ||
+      (video.channel_name || "").toLowerCase().includes(searchQuery) ||
+      (video.description || "").toLowerCase().includes(searchQuery)
+    );
 
     const matchesCategory =
       category === "All" || category === "Trending" ||
-      video.category === category;
+      (video.category || "").trim().toLowerCase() === category.toLowerCase();
 
     return matchesTab && matchesSearch && matchesCategory;
   });
+
+  const myVideos = userId ? videos.filter(v => v.user_id === userId) : [];
+  const myTotalViews = myVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
 
   const feedVideos = category === "Trending"
     ? [...filteredVideos].sort((a, b) => (b.views || 0) - (a.views || 0))
@@ -1290,14 +1890,16 @@ export default function App() {
         rows.push(
           <Shelf key={"shelf" + i}
             shorts={rotate(shortsF, (i + 1) / 4 - 1)}
-            onOpen={x => openShorts(x)} />
+            onOpen={x => openShorts(x)}
+            onViewAll={() => openShorts()} />
         );
       }
     });
     if (longs.length < 4 && shortsF.length) {
       rows.push(
         <Shelf key="shelf-end" shorts={shortsF}
-          onOpen={x => openShorts(x)} />
+          onOpen={x => openShorts(x)}
+          onViewAll={() => openShorts()} />
       );
     }
   } else {
@@ -1341,9 +1943,14 @@ export default function App() {
           <h2 style={{ color: "#a78bfa", marginTop: 0 }}>MIVO Setup अधूरा है</h2>
           <p style={{ color: "#ddd", lineHeight: 1.6 }}>
             <code>VITE_SUPABASE_URL</code> और <code>VITE_SUPABASE_ANON_KEY</code>{" "}
-            environment variables सेट नहीं हैं। कृपया Vercel या लोकल <code>.env.local</code>{" "}
+            environment variables सेट नहीं हैं या गलत हैं। कृपया Vercel या लोकल <code>.env.local</code>{" "}
             में इन्हें जोड़कर ऐप को दोबारा चालू करें।
           </p>
+          {supabaseConfigError && (
+            <p style={{ color: "#f87171", fontSize: 13, marginTop: 10 }}>
+              Error: {supabaseConfigError}
+            </p>
+          )}
         </div>
       </div>
     );
@@ -1359,23 +1966,80 @@ export default function App() {
       <style>{`
         * { box-sizing: border-box; }
         button { cursor: pointer; font-family: inherit; }
-        .layout { display:flex; }
-        .side {
-          width:170px; flex:none; padding:10px;
-          border-right:1px solid #252525;
+        .mivo-header {
+          position:sticky; top:0; z-index:25;
+          height:56px; background:#0f0f0f;
+          padding:0 12px;
+          border-bottom:1px solid #272727;
+          display:flex; align-items:center;
+          justify-content:space-between; gap:10px;
         }
-        .main { flex:1; min-width:0; padding:0 0 16px; }
+        .mivo-header-left {
+          display:flex; align-items:center; gap:8px; min-width:0;
+        }
+        .mivo-logo {
+          font-size:22px; font-weight:800; color:#a78bfa;
+          cursor:pointer; letter-spacing:0.4px; white-space:nowrap;
+        }
+        .mivo-menu-btn { display:none; }
+        .mivo-searchbar {
+          position:sticky; top:56px; z-index:24;
+          background:#0f0f0f; padding:8px 12px;
+          border-bottom:1px solid #272727;
+          display:flex; align-items:center; gap:8px;
+        }
+        .layout {
+          display:flex;
+          min-height:calc(100vh - 56px);
+          width:100%;
+          max-width:100%;
+        }
+        .side {
+          position:sticky; top:56px;
+          height:calc(100vh - 56px);
+          overflow-y:auto;
+          width:220px; flex:none; padding:10px 8px;
+          background:#0f0f0f;
+          border-right:1px solid #252525;
+          transition:width 0.18s ease;
+          scrollbar-width:none;
+        }
+        .side::-webkit-scrollbar { display:none; }
+        .side.collapsed { width:72px; padding:10px 6px; }
+        .side button {
+          display:flex; align-items:center; gap:14px;
+          width:100%; text-align:left;
+          padding:11px 12px; margin:2px 0;
+          border:0; border-radius:10px;
+          background:transparent; color:#ddd;
+          font-size:14px; white-space:nowrap;
+          overflow:hidden;
+        }
+        .side button:hover { background:#1f1f1f; color:#fff; }
+        .side button.selected { background:#272727; color:#a78bfa; font-weight:600; }
+        .side.collapsed button {
+          flex-direction:column; justify-content:center;
+          gap:4px; padding:10px 4px; font-size:10px; text-align:center;
+        }
+        .side.collapsed .side-label {
+          max-width:100%; overflow:hidden; text-overflow:ellipsis;
+        }
+        .main {
+          flex:1; min-width:0; width:100%;
+          padding:0 0 24px;
+        }
         .pad { padding:16px; }
         .topicon {
           background:none; border:0; color:#fff;
           width:40px; height:40px; border-radius:50%;
           display:flex; align-items:center; justify-content:center;
+          flex:none;
         }
         .topicon:hover { background:#272727; }
         .tabs {
-          position:sticky; top:56px; z-index:4;
+          position:sticky; top:56px; z-index:12;
           background:#0f0f0f; display:flex; gap:8px;
-          overflow-x:auto; padding:8px 12px;
+          overflow-x:auto; padding:10px 12px;
           scrollbar-width:none; border-bottom:1px solid #222;
         }
         .tabs::-webkit-scrollbar { display:none; }
@@ -1392,23 +2056,63 @@ export default function App() {
         .tabs button.on { background:#fff; color:#000; border-color:#fff; }
         .feed {
           display:grid;
-          grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
-          gap:22px 16px; padding:16px;
+          grid-template-columns:repeat(auto-fill,minmax(300px,1fr));
+          gap:24px 16px; padding:16px;
         }
-        .shelf { grid-column:1/-1; }
+        .shelf { grid-column:1/-1; margin:4px 0 8px; }
+        .shelfhead {
+          display:flex; align-items:center; justify-content:space-between;
+          padding:4px 2px 12px;
+        }
+        .shelfhead-title {
+          display:flex; align-items:center; gap:8px;
+          font-size:18px; font-weight:700;
+        }
+        .shelfhead-btn {
+          background:#272727; color:#e4e4e7; border:1px solid #3a3a3a;
+          border-radius:16px; padding:5px 12px; font-size:12px; font-weight:600;
+        }
+        .shelfhead-btn:hover { background:#333; color:#fff; }
+        .shelfgrid {
+          display:grid;
+          grid-template-columns:repeat(auto-fill,minmax(175px,1fr));
+          gap:12px;
+        }
+        .shelfcard {
+          position:relative; width:100%;
+          aspect-ratio:9/16; border-radius:12px;
+          overflow:hidden; background:#202020; cursor:pointer;
+        }
+        .shelfcard video,
+        .shelfcard img {
+          width:100%; height:100%; object-fit:cover; display:block;
+        }
+        .shelftitle {
+          position:absolute; left:0; right:0; bottom:0;
+          padding:36px 10px 10px;
+          background:linear-gradient(transparent,rgba(0,0,0,.86));
+        }
+        .shelftitle-text {
+          font-size:13px; font-weight:600; line-height:1.3;
+          display:-webkit-box; -webkit-line-clamp:2;
+          -webkit-box-orient:vertical; overflow:hidden;
+        }
+        .shelftitle-views {
+          font-size:11px; color:#d4d4d8; margin-top:3px;
+        }
         .feedcard { min-width:0; }
         .feedrow {
           display:flex; align-items:flex-start;
-          gap:10px; padding:10px 12px 4px;
+          gap:10px; padding:10px 4px 2px;
         }
         .feedtext { min-width:0; flex:1; cursor:pointer; }
         .feedtitle {
-          font-size:15px; font-weight:600; line-height:1.3;
+          font-size:15px; font-weight:600; line-height:1.32;
           display:-webkit-box; -webkit-line-clamp:2;
           -webkit-box-orient:vertical; overflow:hidden;
         }
         .feedmeta {
-          font-size:12px; color:#aaa; margin-top:3px;
+          font-size:12px; color:#aaa; margin-top:4px;
           white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
         }
         .feedthumb {
@@ -1416,17 +2120,77 @@ export default function App() {
           background:#202020; border-radius:12px;
           overflow:hidden; cursor:pointer;
         }
-        .feedthumb video {
+        .feedthumb video,
+        .feedthumb img {
           width:100%; height:100%; object-fit:cover; display:block;
         }
         .dur {
-          position:absolute; right:8px; bottom:10px;
-          background:rgba(0,0,0,.75); border-radius:6px;
+          position:absolute; right:8px; bottom:8px;
+          background:rgba(0,0,0,.8); border-radius:6px;
           padding:2px 6px; font-size:12px; font-weight:600;
+        }
+        .mivo-player {
+          position:relative; width:100%;
+          background:#000; overflow:hidden;
+          display:flex; align-items:center; justify-content:center;
+        }
+        .mivo-player video {
+          width:100%; max-height:70vh;
+          display:block; background:#000; cursor:pointer;
+        }
+        .mivo-player:fullscreen video,
+        .mivo-player:-webkit-full-screen video {
+          max-height:100vh; height:100vh; object-fit:contain;
+        }
+        .mivo-player-center {
+          position:absolute; top:50%; left:50%;
+          transform:translate(-50%,-50%);
+          width:64px; height:64px; border-radius:50%;
+          background:rgba(15,15,15,0.72); border:1px solid rgba(255,255,255,0.22);
+          color:#fff; display:flex; align-items:center; justify-content:center;
+          padding-left:4px;
+        }
+        .mivo-controls {
+          position:absolute; left:0; right:0; bottom:0;
+          padding:18px 12px 10px;
+          background:linear-gradient(transparent, rgba(0,0,0,0.88));
+          display:flex; flex-direction:column; gap:6px;
+        }
+        .mivo-seek {
+          -webkit-appearance:none; appearance:none;
+          width:100%; height:5px; border-radius:999px;
+          outline:none; cursor:pointer; margin:0;
+        }
+        .mivo-seek::-webkit-slider-thumb {
+          -webkit-appearance:none; appearance:none;
+          width:14px; height:14px; border-radius:50%;
+          background:#a78bfa; border:2px solid #fff; cursor:pointer;
+        }
+        .mivo-seek::-moz-range-thumb {
+          width:14px; height:14px; border-radius:50%;
+          background:#a78bfa; border:2px solid #fff; cursor:pointer;
+        }
+        .mivo-ctrl-row {
+          display:flex; align-items:center; justify-content:space-between;
+          gap:10px;
+        }
+        .mivo-ctrl-left {
+          display:flex; align-items:center; gap:6px; min-width:0;
+        }
+        .mivo-ctrl-btn {
+          background:none; border:0; color:#fff;
+          width:36px; height:36px; border-radius:50%;
+          display:flex; align-items:center; justify-content:center;
+          flex:none;
+        }
+        .mivo-ctrl-btn:hover { background:rgba(255,255,255,0.14); }
+        .mivo-ctrl-time {
+          font-size:12px; color:#f4f4f5; font-variant-numeric:tabular-nums;
+          white-space:nowrap;
         }
         .actionrow {
           display:flex; gap:8px; overflow-x:auto;
-          padding:2px 16px 12px; scrollbar-width:none;
+          padding:2px 0 12px; scrollbar-width:none;
         }
         .actionrow::-webkit-scrollbar { display:none; }
         .pillbtn {
@@ -1443,7 +2207,7 @@ export default function App() {
           color:#d8c9ff;
         }
         .aikeys {
-          margin:0 16px 14px; padding:14px;
+          margin:0 0 14px; padding:14px;
           background:#1c1630; border:1px solid #4c3a80;
           border-radius:12px;
         }
@@ -1467,77 +2231,69 @@ export default function App() {
           position:absolute; left:0; bottom:0; height:3px;
           background:#f00;
         }
-        .shelfrow {
-          display:flex; gap:10px; overflow-x:auto;
-          padding:6px 12px 10px; scrollbar-width:none;
-        }
-        .shelfrow::-webkit-scrollbar { display:none; }
-        .shelfcard {
-          position:relative; flex:none; width:160px;
-          aspect-ratio:9/16; border-radius:12px;
-          overflow:hidden; background:#202020; cursor:pointer;
-        }
-        .shelfcard video {
-          width:100%; height:100%; object-fit:cover; display:block;
-        }
-        .shelftitle {
-          position:absolute; left:0; right:0; bottom:0;
-          padding:30px 8px 8px;
-          background:linear-gradient(transparent,rgba(0,0,0,.8));
-        }
-        .side button {
-          display:block; width:100%; text-align:left;
-          padding:12px; margin:3px 0;
-          border:0; border-radius:8px;
-          background:transparent; color:#ddd;
-        }
-        .side button.selected { background:#272727; color:#fff; }
         .bottomnav {
-          display:flex; justify-content:space-around;
-          align-items:center; height:56px;
+          display:grid;
+          grid-template-columns:repeat(5, minmax(0, 1fr));
+          align-items:center;
+          height:calc(60px + env(safe-area-inset-bottom, 0px));
+          padding:0 2px env(safe-area-inset-bottom, 0px);
           position:fixed; bottom:0; left:0; right:0;
           background:#0f0f0f; border-top:1px solid #272727;
           z-index:30;
         }
         .bottomnav button {
-          background:none; border:0; color:#fff;
-          display:flex; align-items:center;
-          justify-content:center; flex:1; height:100%;
+          background:none; border:0; color:#d4d4d8;
+          display:flex; flex-direction:column; align-items:center;
+          justify-content:center; gap:2px;
+          height:60px; min-width:0; padding:4px 2px;
         }
         .bottomnav button.on { color:#a78bfa; }
+        .bottomnav .bn-label {
+          font-size:10px; line-height:1.1; white-space:nowrap;
+          overflow:hidden; text-overflow:ellipsis; max-width:100%;
+        }
         .plusbtn {
           width:40px; height:40px; border-radius:50%;
-          border:2px solid #fff; display:flex;
-          align-items:center; justify-content:center; color:#fff;
+          border:2px solid #a78bfa; background:#1c1630;
+          display:flex; align-items:center; justify-content:center; color:#fff;
         }
         .shortsview {
           position:fixed; left:0; right:0; top:0;
-          height:calc(100dvh - var(--nav,0px));
+          bottom:var(--nav,0px);
           background:#000; z-index:20; overflow:hidden;
+          display:flex; flex-direction:column;
         }
         .shortscroll {
-          height:100%; overflow-y:scroll;
-          scroll-snap-type:y mandatory; scrollbar-width:none;
-          overscroll-behavior:contain;
+          flex:1; min-height:0; height:100%; width:100%;
+          overflow-y:scroll; overflow-x:hidden;
+          scroll-snap-type:y mandatory;
+          scroll-behavior:smooth;
+          -webkit-overflow-scrolling:touch;
+          touch-action:pan-y;
+          overscroll-behavior-y:contain;
+          scrollbar-width:none;
         }
         .shortscroll::-webkit-scrollbar { display:none; }
         .shortitem {
-          height:100%; scroll-snap-align:start;
-          scroll-snap-stop:always; display:flex;
-          justify-content:center; background:#000;
+          height:100%; width:100%; flex-shrink:0;
+          scroll-snap-align:start;
+          scroll-snap-stop:always;
+          display:flex; justify-content:center; align-items:center;
+          background:#000;
         }
         .shortbox {
           position:relative; height:100%; width:100%;
-          max-width:440px; background:#000;
+          max-width:440px; background:#000; overflow:hidden;
         }
         .shortbox video {
           width:100%; height:100%; object-fit:contain;
-          display:block;
+          display:block; background:#000;
         }
         .shorttop {
           position:absolute; top:0; left:0; right:0; z-index:5;
           display:flex; justify-content:space-between;
-          padding:12px; pointer-events:none;
+          padding:calc(12px + env(safe-area-inset-top, 0px)) 12px 12px;
+          pointer-events:none;
         }
         .shorttop button {
           pointer-events:auto; background:rgba(0,0,0,.35);
@@ -1585,61 +2341,151 @@ export default function App() {
           border-radius:16px 16px 0 0; padding:14px;
           display:flex; flex-direction:column;
         }
-        .hidem { display:inline; }
-        @media(min-width:701px) {
-          .bottomnav { display:none; }
+        .skel-card { min-width:0; }
+        .skel-box {
+          background:#1d1d24; border-radius:12px;
+          animation:mivoPulse 1.4s ease-in-out infinite;
         }
-        @media(max-width:700px) {
+        .skel-thumb { aspect-ratio:16/9; width:100%; }
+        .skel-row { display:flex; gap:10px; padding:10px 4px 2px; align-items:center; }
+        .skel-avatar { width:36px; height:36px; border-radius:50%; flex:none; }
+        .skel-lines { flex:1; display:flex; flex-direction:column; gap:7px; }
+        .skel-line { height:12px; border-radius:6px; }
+        @keyframes mivoPulse {
+          0%, 100% { opacity:0.6; }
+          50% { opacity:1; }
+        }
+        @keyframes mivoSpin {
+          to { transform:rotate(360deg); }
+        }
+        .mivo-spinner {
+          width:18px; height:18px; border-radius:50%;
+          border:2.5px solid rgba(167,139,250,0.28);
+          border-top-color:#a78bfa;
+          animation:mivoSpin 0.75s linear infinite;
+          display:inline-block; flex:none;
+        }
+        .mivo-loading-row {
+          display:flex; align-items:center; gap:10px;
+          padding:12px 16px 0; color:#c4b5fd; font-size:13px;
+        }
+        .mivo-error-box {
+          margin:16px; padding:18px;
+          background:#24171c; border:1px solid #7f1d1d;
+          border-radius:12px; color:#fecaca;
+          display:flex; flex-direction:column; gap:10px;
+          align-items:flex-start;
+        }
+        .mivo-filter-bar {
+          display:flex; align-items:center; justify-content:space-between;
+          gap:10px; padding:10px 16px 0;
+          font-size:13px; color:#a1a1aa;
+        }
+        .mivo-clear-btn {
+          background:#272727; color:#e4e4e7; border:1px solid #3a3a3a;
+          border-radius:14px; padding:4px 10px; font-size:12px;
+        }
+        .mivo-toast {
+          margin:12px 16px; padding:11px 14px;
+          background:#1c1630; border:1px solid #4c3a80;
+          border-radius:10px; color:#f4f4f5; font-size:13px;
+          display:flex; align-items:center; justify-content:space-between; gap:10px;
+        }
+        .hidem { display:inline; }
+        @media(min-width:769px) {
+          .bottomnav { display:none; }
+          .mivo-header { padding:0 20px; }
+          .mivo-menu-btn { display:flex; }
+          .mivo-searchbar { padding:8px 20px; }
+        }
+        @media(max-width:768px) {
           .side { display:none; }
           .hidem { display:none; }
-          .shortsview { --nav:56px; }
-          .main { padding:0 0 70px; }
+          .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
+          .shortbox { max-width:100%; }
+          .main { padding:0 0 calc(76px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
           .feed { grid-template-columns:1fr; padding:0; gap:18px; }
-          .feedthumb { border-radius:0; }
+          .feedrow { padding:10px 12px 2px; }
+          .feedthumb, .skel-thumb { border-radius:0; }
+          .skel-row { padding:10px 12px 2px; }
+          .shelf { padding:0 12px; }
+          .shelfgrid {
+            grid-template-columns:repeat(2, minmax(0, 1fr));
+            gap:10px;
+          }
+          .mivo-player video { max-height:56vh; }
         }
       `}</style>
 
-      <header style={{
-        position: "sticky", top: 0, zIndex: 5,
-        height: 56, background: "#0f0f0f", padding: "0 12px",
-        borderBottom: "1px solid #272727",
-        display: "flex", alignItems: "center",
-        justifyContent: "space-between", gap: 10
-      }}>
-        <strong onClick={() => go("Home")}
-          style={{ fontSize: 24, color: "#a78bfa", cursor: "pointer" }}>
-          MIVO
-        </strong>
-
-        <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
-          <button className="topicon" aria-label="Search"
-            onClick={() => { setShowSearch(s => !s); setShowNotifs(false); }}>
-            <Ic d={P.search} />
+      <header className="mivo-header">
+        <div className="mivo-header-left">
+          <button
+            type="button"
+            className="topicon mivo-menu-btn"
+            aria-label="Toggle sidebar"
+            onClick={() => setSideCollapsed(c => !c)}
+          >
+            <Ic d={P.menu} size={22} />
           </button>
-          <button className="topicon" aria-label="Notifications"
-            onClick={() => { setShowNotifs(n => !n); setShowSearch(false); }}>
-            <Ic d={P.bell} />
+          <strong className="mivo-logo" onClick={() => go("Home")}>
+            MIVO
+          </strong>
+        </div>
+
+        <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+          <button
+            type="button"
+            className="topicon"
+            aria-label="Search"
+            onClick={() => { setShowSearch(s => !s); setShowNotifs(false); }}
+          >
+            <Ic d={P.search} size={22} />
+          </button>
+          <button
+            type="button"
+            className="topicon"
+            aria-label="Notifications"
+            onClick={() => { setShowNotifs(n => !n); setShowSearch(false); }}
+          >
+            <Ic d={P.bell} size={22} />
           </button>
         </div>
       </header>
 
       {showSearch && (
-        <div style={{
-          position: "sticky", top: 56, zIndex: 4,
-          background: "#0f0f0f", padding: "8px 12px",
-          borderBottom: "1px solid #272727"
-        }}>
+        <div className="mivo-searchbar">
           <input
             autoFocus
             value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search videos..."
+            onChange={e => {
+              const val = e.target.value;
+              setSearch(val);
+              if (val.trim() && (playing || shortsOpen || showUpload || showAuth || active === "Live" || active === "Series")) {
+                setPlaying(null);
+                setShortsOpen(false);
+                setShowUpload(false);
+                setShowAuth(false);
+                setActive("Home");
+              }
+            }}
+            placeholder="Search videos, categories, channels..."
             style={{
-              ...input, margin: 0, borderRadius: 20,
+              ...input, margin: 0, flex: 1, borderRadius: 20,
               padding: "9px 14px", background: "#1c1c1c"
             }}
           />
+          <button
+            type="button"
+            className="topicon"
+            aria-label="Close search"
+            onClick={() => {
+              if (search) setSearch("");
+              else setShowSearch(false);
+            }}
+          >
+            <Ic d={P.close} size={20} />
+          </button>
         </div>
       )}
 
@@ -1666,14 +2512,38 @@ export default function App() {
       )}
 
       <div className="layout">
-        <aside className="side">
+        <aside className={"side" + (sideCollapsed ? " collapsed" : "")}>
           {navigation.map(item => (
             <button
               key={item}
+              type="button"
+              title={item}
               className={active === item ? "selected" : ""}
               onClick={() => go(item)}
             >
-              {item}
+              <span style={{ display: "flex", flex: "none" }}>
+                {item === "Shorts" ? (
+                  <ShortsIcon size={20} />
+                ) : (
+                  <Ic
+                    size={20}
+                    d={
+                      item === "Home" ? P.home :
+                      item === "Subscriptions" ? P.subs :
+                      item === "History" ? P.history :
+                      item === "Playlists" ? P.playlist :
+                      item === "Your Channel" ? P.user :
+                      item === "Explore" ? P.explore :
+                      item === "Series" ? P.series :
+                      P.live
+                    }
+                  />
+                )}
+              </span>
+              <span className="side-label">
+                {sideCollapsed && item === "Subscriptions" ? "Subs" :
+                 sideCollapsed && item === "Your Channel" ? "You" : item}
+              </span>
             </button>
           ))}
         </aside>
@@ -1696,59 +2566,154 @@ export default function App() {
 
           {showAuth && (
             <section className="pad">
-              <div style={{ maxWidth: 500, background: "#171722", padding: 20, borderRadius: 14 }}>
-                <h2>Login / Sign Up</h2>
+              <form
+                onSubmit={e => {
+                  e.preventDefault();
+                  if (!busy) logIn();
+                }}
+                style={{ maxWidth: 500, background: "#171722", padding: 20, borderRadius: 14 }}
+              >
+                <h2 style={{ marginTop: 0 }}>Login / Sign Up</h2>
 
-                <input style={input} type="email"
-                  placeholder="Email"
+                <input
+                  style={input}
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="Gmail / Email"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                 />
 
-                <input style={input} type="password"
-                  placeholder="Password"
+                <input
+                  style={input}
+                  type="password"
+                  name="password"
+                  autoComplete="current-password"
+                  placeholder="Password (min 6 characters)"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                 />
 
-                {authMsg && <p>{authMsg}</p>}
+                {authMsg && (
+                  <p style={{
+                    fontSize: 13,
+                    lineHeight: 1.5,
+                    color: authMsg.includes("Account बन गया") ? "#4ade80" : "#fbbf24",
+                    marginTop: 12
+                  }}>
+                    {authMsg}
+                  </p>
+                )}
 
-                <button style={button} disabled={busy} onClick={logIn}>
-                  Login
-                </button>
+                <div style={{ marginTop: 10 }}>
+                  <button type="submit" style={button} disabled={busy}>
+                    {busy ? "Please wait..." : "Login"}
+                  </button>
 
-                <button style={button} disabled={busy} onClick={signUp}>
-                  Sign Up
-                </button>
+                  <button type="button" style={button} disabled={busy} onClick={signUp}>
+                    Sign Up
+                  </button>
 
-                <button style={{ ...button, background: "#30303d" }}
-                  onClick={() => setShowAuth(false)}>
-                  Back
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    style={{ ...button, background: "#30303d" }}
+                    onClick={() => {
+                      setShowAuth(false);
+                      setAuthMsg("");
+                    }}
+                  >
+                    Back
+                  </button>
+                </div>
+              </form>
             </section>
           )}
 
           {showUpload && (
             <section className="pad">
-              <div style={{ maxWidth: 550, background: "#171722", padding: 20, borderRadius: 14 }}>
-                <h2>Upload Video</h2>
-                <p>{userEmail}</p>
+              <form
+                onSubmit={e => {
+                  e.preventDefault();
+                  if (!busy) uploadVideo();
+                }}
+                style={{ maxWidth: 560, background: "#171722", padding: 20, borderRadius: 14 }}
+              >
+                <h2 style={{ marginTop: 0 }}>Upload Video</h2>
+                <p style={{ color: "#a1a1aa", fontSize: 13, marginTop: 0 }}>{userEmail}</p>
 
-                <input ref={fileRef} type="file"
+                <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 6 }}>
+                  Video File (MP4 / WebM / MOV, max 50 MB)
+                </label>
+                <input
+                  ref={fileRef}
+                  type="file"
                   accept="video/*"
+                  style={{ width: "100%", color: "#ddd", fontSize: 13 }}
                   onChange={e => setFile(e.target.files?.[0] || null)}
                 />
+                {file && (
+                  <p style={{ color: "#c4b5fd", fontSize: 12, margin: "6px 0 0" }}>
+                    Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)
+                  </p>
+                )}
 
-                {file && <p>{file.name}</p>}
+                <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginTop: 14, marginBottom: 6 }}>
+                  Thumbnail Image (Optional — JPG / PNG / WebP, max 5 MB)
+                </label>
+                <input
+                  ref={thumbRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ width: "100%", color: "#ddd", fontSize: 13 }}
+                  onChange={e => onPickThumb(e.target.files?.[0] || null)}
+                />
+                {thumbPreview && (
+                  <div style={{ marginTop: 10, position: "relative", display: "inline-block" }}>
+                    <img
+                      src={thumbPreview}
+                      alt="Thumbnail preview"
+                      style={{
+                        maxWidth: uploadKind === "short" ? 140 : 260,
+                        width: "100%",
+                        aspectRatio: uploadKind === "short" ? "9 / 16" : "16 / 9",
+                        objectFit: "cover",
+                        borderRadius: 10,
+                        border: "1px solid #39394b",
+                        display: "block"
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={clearThumb}
+                      style={{
+                        ...button,
+                        margin: 0,
+                        padding: "4px 9px",
+                        fontSize: 12,
+                        background: "#30303d",
+                        position: "absolute",
+                        top: 6,
+                        right: 6
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
 
-                <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <input style={{ ...input, marginTop: 0, flex: 1 }}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "stretch", marginTop: 14 }}>
+                  <input
+                    style={{ ...input, marginTop: 0, flex: "1 1 220px" }}
                     placeholder="Video Title"
                     value={title}
                     onChange={e => setTitle(e.target.value)}
                   />
                   <button
+                    type="button"
                     style={{
                       ...button, margin: 0, whiteSpace: "nowrap",
                       background: "#30303d", border: "1px solid #8b5cf6",
@@ -1799,6 +2764,7 @@ export default function App() {
                         ))}
                       </div>
                       <button
+                        type="button"
                         style={{ ...button, marginTop: 10, padding: "8px 14px" }}
                         onClick={applyAIHashtags}>
                         Title में जोड़ें
@@ -1820,8 +2786,8 @@ export default function App() {
 
                 <select style={input} value={uploadKind}
                   onChange={e => setUploadKind(e.target.value)}>
-                  <option value="long">Long Video</option>
-                  <option value="short">Short Video</option>
+                  <option value="long">Long Video (16:9)</option>
+                  <option value="short">Short Video (9:16)</option>
                 </select>
 
                 <label style={{
@@ -1834,33 +2800,40 @@ export default function App() {
                   </span>
                 </label>
 
-                {uploadMsg && <p>{uploadMsg}</p>}
+                {uploadMsg && (
+                  <p style={{
+                    fontSize: 13,
+                    marginTop: 10,
+                    color: uploadMsg.toLowerCase().includes("error") ? "#f87171" : "#c4b5fd"
+                  }}>
+                    {uploadMsg}
+                  </p>
+                )}
 
-                <button style={button} disabled={busy} onClick={uploadVideo}>
-                  {busy ? "Uploading..." : "Publish Video"}
-                </button>
+                <div style={{ marginTop: 10 }}>
+                  <button type="submit" style={button} disabled={busy}>
+                    {busy ? "Uploading..." : "Publish Video"}
+                  </button>
 
-                <button style={{ ...button, background: "#30303d" }}
-                  onClick={() => setShowUpload(false)}>
-                  Cancel
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    style={{ ...button, background: "#30303d" }}
+                    disabled={busy}
+                    onClick={() => {
+                      resetUploadForm();
+                      setShowUpload(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
             </section>
           )}
 
           {playing && (
-            <section style={{ maxWidth: 850, margin: "auto" }}>
-              <video
-                key={playing.id}
-                ref={playerRef}
-                src={playing.video_url}
-                poster={playing.thumbnail_url || undefined}
-                controls playsInline
-                style={{
-                  width: "100%", maxHeight: "70vh",
-                  background: "#000", display: "block"
-                }}
-              />
+            <section style={{ maxWidth: 900, margin: "auto" }}>
+              <VideoPlayer video={playing} videoRef={playerRef} />
 
               <div className="pad">
                 <h2 style={{ margin: "0 0 6px", fontSize: 19 }}>
@@ -1877,9 +2850,20 @@ export default function App() {
                   marginBottom: 12
                 }}>
                   <Avatar id={playing.user_id} name={playing.channel_name} size={40} />
-                  <span style={{ flex: 1 }}>{channelNameOf(playing)}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {channelNameOf(playing)}
+                    </div>
+                    <div style={{ fontSize: 12, color: "#aaa" }}>
+                      {fmt(channelSubCount)} subscriber{channelSubCount === 1 ? "" : "s"}
+                    </div>
+                  </div>
                   {playing.user_id !== userId && (
-                    <button className="subbtn" onClick={toggleSubscribe}>
+                    <button
+                      className="subbtn"
+                      onClick={toggleSubscribe}
+                      style={subscribed ? { background: "#272727", color: "#fff" } : undefined}
+                    >
                       {subscribed ? "Subscribed" : "Subscribe"}
                     </button>
                   )}
@@ -2014,7 +2998,10 @@ export default function App() {
                   </div>
                 )}
 
-                <h3>Comments ({comments.length})</h3>
+                <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span>Comments ({comments.length})</span>
+                  {actionsLoading && <span className="mivo-spinner" aria-label="Loading comments" />}
+                </h3>
 
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
@@ -2111,37 +3098,95 @@ export default function App() {
               {active === "Your Channel" && (
                 <div className="pad">
                   <div style={{
-                    display: "flex", alignItems: "center", gap: 12,
-                    background: "#1c1c1c", padding: 14, borderRadius: 12
+                    display: "flex", flexDirection: "column", gap: 14,
+                    background: "#171722", border: "1px solid #2e2e3d",
+                    padding: 18, borderRadius: 14
                   }}>
                     {userId ? (
                       <>
-                        <Avatar id={userId} size={48} />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 600 }}>{userEmail}</div>
-                          <div style={{ fontSize: 12, color: "#aaa" }}>
-                            {handleOf(userId)}
+                        <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+                          <Avatar id={userId} size={56} />
+                          <div style={{ flex: "1 1 180px", minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: 17, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {userEmail || handleOf(userId)}
+                            </div>
+                            <div style={{ fontSize: 13, color: "#a1a1aa", marginTop: 2 }}>
+                              {handleOf(userId)}
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              style={{ ...button, margin: 0, padding: "8px 14px" }}
+                              onClick={openUpload}
+                            >
+                              + Upload
+                            </button>
+                            <button
+                              type="button"
+                              style={{ ...button, margin: 0, background: "#30303d", padding: "8px 14px" }}
+                              onClick={logOut}
+                            >
+                              Logout
+                            </button>
                           </div>
                         </div>
-                        <button
-                          style={{ ...button, background: "#30303d", padding: "8px 14px" }}
-                          onClick={logOut}>
-                          Logout
-                        </button>
+
+                        <div style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                          gap: 10,
+                          borderTop: "1px solid #272736",
+                          paddingTop: 12
+                        }}>
+                          <div style={{ background: "#1e1e2b", borderRadius: 10, padding: 10, textAlign: "center" }}>
+                            <div style={{ fontSize: 18, fontWeight: 700, color: "#c4b5fd" }}>{fmt(mySubCount)}</div>
+                            <div style={{ fontSize: 11, color: "#a1a1aa", marginTop: 2 }}>Subscribers</div>
+                          </div>
+                          <div style={{ background: "#1e1e2b", borderRadius: 10, padding: 10, textAlign: "center" }}>
+                            <div style={{ fontSize: 18, fontWeight: 700, color: "#fff" }}>{myVideos.length}</div>
+                            <div style={{ fontSize: 11, color: "#a1a1aa", marginTop: 2 }}>Videos</div>
+                          </div>
+                          <div style={{ background: "#1e1e2b", borderRadius: 10, padding: 10, textAlign: "center" }}>
+                            <div style={{ fontSize: 18, fontWeight: 700, color: "#fff" }}>{fmt(myTotalViews)}</div>
+                            <div style={{ fontSize: 11, color: "#a1a1aa", marginTop: 2 }}>Total Views</div>
+                          </div>
+                        </div>
                       </>
                     ) : (
-                      <>
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                         <div style={{ flex: 1, color: "#aaa", fontSize: 14 }}>
                           प्रोफ़ाइल देखने के लिए Login करें।
                         </div>
                         <button
-                          style={{ ...button, padding: "8px 14px" }}
+                          type="button"
+                          style={{ ...button, margin: 0, padding: "8px 14px" }}
                           onClick={() => setShowAuth(true)}>
                           Login
                         </button>
-                      </>
+                      </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {(searchQuery || category !== "All") && isHome && !loading && !loadError && (
+                <div className="mivo-filter-bar">
+                  <span>
+                    {filteredVideos.length} result{filteredVideos.length === 1 ? "" : "s"}
+                    {category !== "All" ? ` in ${category}` : ""}
+                    {searchQuery ? ` for "${search.trim()}"` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="mivo-clear-btn"
+                    onClick={() => {
+                      setSearch("");
+                      setCategory("All");
+                    }}
+                  >
+                    Clear
+                  </button>
                 </div>
               )}
 
@@ -2163,23 +3208,83 @@ export default function App() {
                 </p>
               )}
 
+              {loadError && (
+                <div className="mivo-error-box" role="alert">
+                  <strong style={{ color: "#f87171" }}>⚠️ Videos लोड करने में समस्या आई</strong>
+                  <span style={{ fontSize: 13 }}>{loadError}</span>
+                  <button
+                    type="button"
+                    style={{ ...button, margin: 0, padding: "8px 16px" }}
+                    onClick={loadVideos}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {loading && (
+                <div className="mivo-loading-row">
+                  <span className="mivo-spinner" aria-hidden="true" />
+                  <span>Loading videos...</span>
+                </div>
+              )}
+
               <div className="feed">
-                {rows}
+                {loading
+                  ? [0, 1, 2, 3].map(n => (
+                      <div key={"skel-" + n} className="skel-card" aria-hidden="true">
+                        <div className="skel-box skel-thumb" />
+                        <div className="skel-row">
+                          <div className="skel-box skel-avatar" />
+                          <div className="skel-lines">
+                            <div className="skel-box skel-line" style={{ width: "80%" }} />
+                            <div className="skel-box skel-line" style={{ width: "52%" }} />
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  : rows}
               </div>
 
-              {loading && <p className="pad">Loading videos...</p>}
-
-              {!loading && filteredVideos.length === 0 &&
+              {!loading && !loadError && filteredVideos.length === 0 &&
                 active !== "Live" && active !== "Series" && (
-                <p className="pad" style={{ color: "#aaa" }}>
-                  अभी कोई वीडियो नहीं है।
-                </p>
+                <div className="pad" style={{ color: "#aaa", textAlign: "center" }}>
+                  <p style={{ margin: "0 0 10px" }}>
+                    {searchQuery || category !== "All"
+                      ? "इस search/category के लिए कोई वीडियो नहीं मिला।"
+                      : active === "Your Channel"
+                        ? "आपने अभी कोई वीडियो अपलोड नहीं किया है।"
+                        : "अभी कोई वीडियो नहीं है।"}
+                  </p>
+                  {(searchQuery || category !== "All") && (
+                    <button
+                      type="button"
+                      className="mivo-clear-btn"
+                      onClick={() => {
+                        setSearch("");
+                        setCategory("All");
+                      }}
+                    >
+                      Show all videos
+                    </button>
+                  )}
+                </div>
               )}
             </>
           )}
 
           {message && (
-            <p className="pad" style={{ color: "#fbbf24" }}>{message}</p>
+            <div className="mivo-toast" role="status">
+              <span style={{ color: "#fbbf24" }}>{message}</span>
+              <button
+                type="button"
+                aria-label="Dismiss message"
+                style={{ background: "none", border: 0, color: "#a1a1aa", fontSize: 16 }}
+                onClick={() => setMessage("")}
+              >
+                ✕
+              </button>
+            </div>
           )}
         </main>
       </div>
@@ -2304,21 +3409,50 @@ export default function App() {
         </div>
       )}
 
-      <nav className="bottomnav">
-        <button className={active === "Home" && !shortsOpen ? "on" : ""}
-          aria-label="Home" onClick={() => go("Home")}>
-          <Ic d={P.home} />
+      <nav className="bottomnav" aria-label="Bottom navigation">
+        <button
+          type="button"
+          className={active === "Home" && !shortsOpen && !showUpload ? "on" : ""}
+          aria-label="Home"
+          onClick={() => go("Home")}
+        >
+          <Ic d={P.home} size={22} />
+          <span className="bn-label">Home</span>
         </button>
-        <button className={shortsOpen ? "on" : ""}
-          aria-label="Shorts" onClick={() => go("Shorts")}>
-          <ShortsIcon />
+        <button
+          type="button"
+          className={shortsOpen ? "on" : ""}
+          aria-label="Shorts"
+          onClick={() => go("Shorts")}
+        >
+          <ShortsIcon size={22} />
+          <span className="bn-label">Shorts</span>
         </button>
-        <button aria-label="Create" onClick={openUpload}>
-          <span className="plusbtn"><Ic d={P.plus} /></span>
+        <button
+          type="button"
+          className={showUpload ? "on" : ""}
+          aria-label="Upload"
+          onClick={openUpload}
+        >
+          <span className="plusbtn"><Ic d={P.plus} size={22} /></span>
         </button>
-        <button className={active === "Your Channel" ? "on" : ""}
-          aria-label="Profile" onClick={() => go("Your Channel")}>
-          {userId ? <Avatar id={userId} size={26} /> : <Ic d={P.user} />}
+        <button
+          type="button"
+          className={active === "Subscriptions" && !shortsOpen && !showUpload ? "on" : ""}
+          aria-label="Subscriptions"
+          onClick={() => go("Subscriptions")}
+        >
+          <Ic d={P.subs} size={22} />
+          <span className="bn-label">Subs</span>
+        </button>
+        <button
+          type="button"
+          className={active === "Your Channel" && !shortsOpen && !showUpload ? "on" : ""}
+          aria-label="Profile"
+          onClick={() => go("Your Channel")}
+        >
+          {userId ? <Avatar id={userId} size={22} /> : <Ic d={P.user} size={22} />}
+          <span className="bn-label">Profile</span>
         </button>
       </nav>
     </div>
