@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "./lib/supabase";
+import {
+  generateChapters,
+  generateHashtags,
+  generateTakeaways,
+  readDuration,
+  fmtStamp,
+  saveAIPack,
+  loadAIPack,
+  type AIPack
+} from "./lib/aiAssist";
 
 type Video = {
   id: string;
@@ -545,6 +555,12 @@ export default function App() {
 
   const [showPlaylists, setShowPlaylists] = useState(false);
 
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiPack, setAiPack] = useState<AIPack | null>(null);
+  const [aiNote, setAiNote] = useState("");
+  const [aiOpen, setAiOpen] = useState(false);
+  const playerRef = useRef<HTMLVideoElement>(null);
+
   const loadVideos = async () => {
     if (!supabase) {
       setLoading(false);
@@ -769,6 +785,85 @@ export default function App() {
     setSubscribed(false);
   };
 
+  const runUploadAI = async () => {
+    if (!file || !title.trim()) {
+      setAiNote("पहले वीडियो चुनें और नाम लिखें, फिर AI चलाएँ।");
+      return;
+    }
+
+    setAiBusy(true);
+    setAiNote("");
+    try {
+      const duration = await readDuration(file);
+      const pack: AIPack = {
+        chapters: generateChapters(duration),
+        hashtags: generateHashtags(title, uploadCategory),
+        takeaways: []
+      };
+      if (!pack.chapters.length) {
+        setAiNote("वीडियो की अवधि पढ़ नहीं पाए। फिर भी hashtags नीचे हैं।");
+      }
+      setAiPack(pack);
+    } catch {
+      setAiPack({
+        chapters: [],
+        hashtags: generateHashtags(title, uploadCategory),
+        takeaways: []
+      });
+      setAiNote("वीडियो की अवधि पढ़ नहीं पाए — केवल hashtags बनाए।");
+    }
+    setAiBusy(false);
+  };
+
+  const applyAIHashtags = () => {
+    if (!aiPack) return;
+    setTitle(t => {
+      const base = t.replace(/#[\p{L}\p{N}_]+/gu, "").trimEnd();
+      return (base + " " + aiPack.hashtags.join(" ")).trim();
+    });
+  };
+
+  const openWatchAI = () => {
+    if (!playing) return;
+    if (aiOpen) {
+      setAiOpen(false);
+      return;
+    }
+    const existing = loadAIPack(playing.title);
+    if (existing) {
+      setAiPack(existing);
+      setAiOpen(true);
+      return;
+    }
+    const pack: AIPack = {
+      chapters: generateChapters(
+        playerRef.current?.duration || 0
+      ),
+      hashtags: generateHashtags(playing.title, playing.category || ""),
+      takeaways: generateTakeaways(
+        playing.title,
+        playing.category || "",
+        playerRef.current?.duration || 0
+      )
+    };
+    setAiPack(pack);
+    setAiOpen(true);
+  };
+
+  const saveWatchAI = () => {
+    if (aiPack && playing) {
+      saveAIPack(playing.title, aiPack);
+      setAiNote("AI Key Moments सेव हो गए — अगली बार यहीं दिखेंगे।");
+    }
+  };
+
+  const jumpTo = (time: number) => {
+    const v = playerRef.current;
+    if (!v) return;
+    v.currentTime = time;
+    v.play().catch(() => {});
+  };
+
   const loadVideoActions = async (video: Video) => {
     if (!supabase) return;
 
@@ -830,6 +925,10 @@ export default function App() {
     resetActions();
     setMessage("");
     window.scrollTo(0, 0);
+
+    setAiOpen(false);
+    setAiNote("");
+    setAiPack(loadAIPack(video.title));
 
     registerView(video);
     await loadVideoActions(video);
@@ -1338,6 +1437,26 @@ export default function App() {
           text-decoration:none; white-space:nowrap;
         }
         .pillbtn.danger { background:#3a1d1d; color:#f87171; }
+        .pillbtn.ai {
+          background:#2a1f45;
+          border:1px solid #8b5cf6;
+          color:#d8c9ff;
+        }
+        .aikeys {
+          margin:0 16px 14px; padding:14px;
+          background:#1c1630; border:1px solid #4c3a80;
+          border-radius:12px;
+        }
+        .keychip {
+          display:inline-flex; align-items:center; gap:7px;
+          background:#272727; color:#fff; border:1px solid #3a3a3a;
+          border-radius:16px; padding:6px 12px; font-size:13px;
+        }
+        .keychip .stamp {
+          background:#8b5cf6; color:#fff;
+          border-radius:10px; padding:1px 7px;
+          font-size:11.5px; font-weight:700;
+        }
         .pillgroup {
           flex:none; display:inline-flex; align-items:stretch;
           background:#272727; border-radius:20px; overflow:hidden;
@@ -1623,11 +1742,74 @@ export default function App() {
 
                 {file && <p>{file.name}</p>}
 
-                <input style={input}
-                  placeholder="Video Title"
-                  value={title}
-                  onChange={e => setTitle(e.target.value)}
-                />
+                <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <input style={{ ...input, marginTop: 0, flex: 1 }}
+                    placeholder="Video Title"
+                    value={title}
+                    onChange={e => setTitle(e.target.value)}
+                  />
+                  <button
+                    style={{
+                      ...button, margin: 0, whiteSpace: "nowrap",
+                      background: "#30303d", border: "1px solid #8b5cf6",
+                      opacity: aiBusy ? 0.6 : 1
+                    }}
+                    disabled={aiBusy}
+                    onClick={runUploadAI}>
+                    {aiBusy ? "✨ ..." : "✨ AI Auto-Chapters & Tags"}
+                  </button>
+                </div>
+
+                {aiPack && (
+                  <div style={{
+                    marginTop: 10, padding: 12, borderRadius: 10,
+                    background: "#1c1630", border: "1px solid #4c3a80",
+                    fontSize: 13
+                  }}>
+                    {aiPack.chapters.length > 0 && (
+                      <div style={{ marginBottom: 8 }}>
+                        <strong>Chapters</strong>
+                        <div style={{
+                          display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6
+                        }}>
+                          {aiPack.chapters.map(c => (
+                            <span key={c.time} style={{
+                              background: "#272727", borderRadius: 14,
+                              padding: "4px 10px", color: "#ddd"
+                            }}>
+                              {fmtStamp(c.time)} · {c.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <strong>Hashtags</strong>
+                      <div style={{
+                        display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6
+                      }}>
+                        {aiPack.hashtags.map(tag => (
+                          <span key={tag} style={{
+                            background: "#272727", borderRadius: 14,
+                            padding: "4px 10px", color: "#c4b5fd"
+                          }}>
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                      <button
+                        style={{ ...button, marginTop: 10, padding: "8px 14px" }}
+                        onClick={applyAIHashtags}>
+                        Title में जोड़ें
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {aiNote && (
+                  <p style={{ color: "#fbbf24", fontSize: 13, marginTop: 8 }}>{aiNote}</p>
+                )}
 
                 <select style={input} value={uploadCategory}
                   onChange={e => setUploadCategory(e.target.value)}>
@@ -1670,6 +1852,7 @@ export default function App() {
             <section style={{ maxWidth: 850, margin: "auto" }}>
               <video
                 key={playing.id}
+                ref={playerRef}
                 src={playing.video_url}
                 poster={playing.thumbnail_url || undefined}
                 controls playsInline
@@ -1741,6 +1924,10 @@ export default function App() {
                     <Ic d={P.save} size={18} /> Save
                   </button>
 
+                  <button className="pillbtn ai" onClick={openWatchAI}>
+                    ✨ AI Key Moments
+                  </button>
+
                   <button className="pillbtn" onClick={openReport}>
                     <Ic d={P.flag} size={18} /> Report
                   </button>
@@ -1751,6 +1938,81 @@ export default function App() {
                     </button>
                   )}
                 </div>
+
+                {aiOpen && aiPack && (
+                  <div className="aikeys">
+                    <div style={{
+                      display: "flex", justifyContent: "space-between",
+                      alignItems: "center"
+                    }}>
+                      <strong>✨ AI Key Moments</strong>
+                      <button
+                        style={{
+                          background: "none", border: 0,
+                          color: "#fff", fontSize: 18
+                        }}
+                        onClick={() => setAiOpen(false)}>
+                        ✕
+                      </button>
+                    </div>
+
+                    {aiPack.chapters.length > 0 && (
+                      <div style={{ marginTop: 10 }}>
+                        <div style={{
+                          fontSize: 12, color: "#aaa", marginBottom: 6
+                        }}>Chapters — टैप करके उसी पल पर जाएँ</div>
+                        <div style={{
+                          display: "flex", flexWrap: "wrap", gap: 6
+                        }}>
+                          {aiPack.chapters.map(c => (
+                            <button
+                              key={c.time}
+                              className="keychip"
+                              onClick={() => jumpTo(c.time)}>
+                              <span className="stamp">{fmtStamp(c.time)}</span>
+                              {c.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {aiPack.takeaways.length > 0 && (
+                      <div style={{ marginTop: 12 }}>
+                        <div style={{
+                          fontSize: 12, color: "#aaa", marginBottom: 6
+                        }}>Key Takeaways</div>
+                        <ul style={{
+                          margin: 0, paddingLeft: 18,
+                          color: "#ddd", fontSize: 13.5,
+                          lineHeight: 1.6
+                        }}>
+                          {aiPack.takeaways.map((t, i) => (
+                            <li key={i}>{t}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div style={{
+                      display: "flex", gap: 8, marginTop: 14
+                    }}>
+                      <button
+                        style={{ ...button, margin: 0, padding: "8px 14px" }}
+                        onClick={saveWatchAI}>
+                        सेव करें
+                      </button>
+                      <button
+                        style={{
+                          ...button, margin: 0, padding: "8px 14px",
+                          background: "#30303d"
+                        }}
+                        onClick={openWatchAI}>
+                        फिर से बनाएँ
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <h3>Comments ({comments.length})</h3>
 
