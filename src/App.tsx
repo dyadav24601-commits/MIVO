@@ -10,6 +10,13 @@ import {
   loadAIPack,
   type AIPack
 } from "./lib/aiAssist";
+import YTVideoPlayer, {
+  QUALITY_OPTIONS,
+  SPEED_OPTIONS,
+  type QualityOption,
+  type SpeedOption
+} from "./components/VideoPlayer";
+import ChannelProfile from "./components/ChannelProfile";
 
 type Video = {
   id: string;
@@ -233,8 +240,12 @@ const Avatar = ({ id, name, size = 36 }:
 };
 
 /* ---------- Home feed: long video card (manual play only) ---------- */
-function FeedCard({ video, onOpen }:
-  { video: Video; onOpen: (v: Video) => void }) {
+function FeedCard({ video, onOpen, onChannel, onMore }: {
+  video: Video;
+  onOpen: (v: Video) => void;
+  onChannel: (v: Video) => void;
+  onMore: (v: Video) => void;
+}) {
   const [dur, setDur] = useState(0);
 
   return (
@@ -258,26 +269,51 @@ function FeedCard({ video, onOpen }:
       </div>
 
       <div className="feedrow">
-        <Avatar id={video.user_id} name={video.channel_name} size={36} />
+        <button
+          type="button"
+          className="avatar-btn"
+          aria-label={`Open ${channelNameOf(video)}`}
+          onClick={e => { e.stopPropagation(); onChannel(video); }}
+        >
+          <Avatar id={video.user_id} name={video.channel_name} size={36} />
+        </button>
         <div className="feedtext" onClick={() => onOpen(video)}>
           <div className="feedtitle">{video.title}</div>
           <div className="feedmeta">
-            {channelNameOf(video)} · {fmt(video.views || 0)} views · {timeAgo(video.created_at)}
+            <span
+              className="ch-link"
+              onClick={e => { e.stopPropagation(); onChannel(video); }}
+            >
+              {channelNameOf(video)}
+            </span>
+            {" · "}{fmt(video.views || 0)} views · {timeAgo(video.created_at)}
           </div>
         </div>
+        <button
+          type="button"
+          className="card-more"
+          aria-label="More options"
+          onClick={e => { e.stopPropagation(); onMore(video); }}
+        >
+          ⋮
+        </button>
       </div>
     </article>
   );
 }
 
 /* ---------- Shorts 2-column grid inside Home ---------- */
-function Shelf({ shorts, onOpen, onViewAll }:
-  { shorts: Video[]; onOpen: (v: Video) => void; onViewAll?: () => void }) {
+function Shelf({ shorts, onOpen, onViewAll, onMore }: {
+  shorts: Video[];
+  onOpen: (v: Video) => void;
+  onViewAll?: () => void;
+  onMore: (v: Video) => void;
+}) {
   return (
     <section className="shelf">
       <div className="shelfhead">
         <div className="shelfhead-title">
-          <span style={{ color: "#f43f5e", display: "flex" }}><ShortsIcon /></span>
+          <span style={{ color: "#a78bfa", display: "flex" }}><ShortsIcon /></span>
           <span>Shorts</span>
         </div>
         {onViewAll && (
@@ -301,6 +337,14 @@ function Shelf({ shorts, onOpen, onViewAll }:
                 preload="metadata" muted playsInline
               />
             )}
+            <button
+              type="button"
+              className="shelf-more"
+              aria-label="More options"
+              onClick={e => { e.stopPropagation(); onMore(v); }}
+            >
+              ⋮
+            </button>
             <div className="shelftitle">
               <div className="shelftitle-text">{v.title}</div>
               <div className="shelftitle-views">
@@ -509,19 +553,24 @@ type ShortActions = {
   onReport: () => void;
   onSub: () => void;
   onDelete: () => void;
+  onChannel: (v: Video) => void;
+  onMenu: () => void;
 };
 
-function ShortItem({ video, active, preloadMode, muted, ui, actions }: {
+function ShortItem({ video, active, preloadMode, muted, playbackRate, ui, actions }: {
   video: Video;
   active: boolean;
   preloadMode: "auto" | "metadata";
   muted: boolean;
+  playbackRate: SpeedOption;
   ui: ShortUI;
   actions: ShortActions;
 }) {
   const vid = useRef<HTMLVideoElement>(null);
+  const pulseTimer = useRef<number | null>(null);
   const [pct, setPct] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [pulseIcon, setPulseIcon] = useState<"play" | "pause" | null>(null);
 
   useEffect(() => {
     const v = vid.current;
@@ -529,6 +578,7 @@ function ShortItem({ video, active, preloadMode, muted, ui, actions }: {
     if (active) {
       v.currentTime = 0;
       v.muted = muted;
+      v.playbackRate = playbackRate;
       setPaused(false);
       v.play().catch(() => {
         v.muted = true;
@@ -543,15 +593,33 @@ function ShortItem({ video, active, preloadMode, muted, ui, actions }: {
     if (vid.current) vid.current.muted = muted;
   }, [muted]);
 
+  useEffect(() => {
+    if (vid.current) vid.current.playbackRate = playbackRate;
+  }, [playbackRate]);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
+    };
+  }, []);
+
+  const triggerPulse = (kind: "play" | "pause") => {
+    setPulseIcon(kind);
+    if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
+    pulseTimer.current = window.setTimeout(() => setPulseIcon(null), 550);
+  };
+
   const tap = () => {
     const v = vid.current;
     if (!v) return;
     if (v.paused) {
       v.play().catch(() => {});
       setPaused(false);
+      triggerPulse("play");
     } else {
       v.pause();
       setPaused(true);
+      triggerPulse("pause");
     }
   };
 
@@ -569,74 +637,74 @@ function ShortItem({ video, active, preloadMode, muted, ui, actions }: {
             if (v.duration) setPct((v.currentTime / v.duration) * 100);
           }}
         />
-        {paused && <div className="pauseicon">▶</div>}
+        <div className="short-scrim" />
+
+        {(pulseIcon || paused) && (
+          <div className={`short-pulse${pulseIcon ? " anim" : ""}`}>
+            {pulseIcon === "play" ? (
+              <svg viewBox="0 0 24 24" width="38" height="38" fill="currentColor">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">
+                <rect x="6" y="4" width="4" height="16" rx="1" />
+                <rect x="14" y="4" width="4" height="16" rx="1" />
+              </svg>
+            )}
+          </div>
+        )}
 
         <div className="rail">
           <button onClick={actions.onLike} aria-label="Like">
-            <Ic d={P.like} size={26} fill={ui.liked ? "#fff" : "none"} />
+            <span className={`rail-ico${ui.liked ? " active" : ""}`}>
+              <Ic d={P.like} size={24} fill={ui.liked ? "#a78bfa" : "none"} />
+            </span>
             <span>{fmt(ui.likeCount)}</span>
           </button>
           <button onClick={actions.onDislike} aria-label="Dislike">
-            <Ic d={P.dislike} size={26} fill={ui.disliked ? "#fff" : "none"} />
+            <span className={`rail-ico${ui.disliked ? " active" : ""}`}>
+              <Ic d={P.dislike} size={24} fill={ui.disliked ? "#a78bfa" : "none"} />
+            </span>
             <span>{ui.dislikeCount > 0 ? fmt(ui.dislikeCount) : "Dislike"}</span>
           </button>
           <button onClick={actions.onComment} aria-label="Comments">
-            <Ic d={P.comment} size={26} />
+            <span className="rail-ico">
+              <Ic d={P.comment} size={24} />
+            </span>
             <span>{ui.commentCount > 0 ? fmt(ui.commentCount) : "Comment"}</span>
           </button>
-          <button onClick={actions.onSave} aria-label="Save to playlist">
-            <Ic d={P.save} size={26} />
-            <span>Save</span>
-          </button>
           <button onClick={actions.onShare} aria-label="Share">
-            <Ic d={P.share} size={26} />
+            <span className="rail-ico">
+              <Ic d={P.share} size={24} />
+            </span>
             <span>Share</span>
           </button>
-          {video.allow_download === true && (
-            <a
-              href={downloadUrlOf(video.video_url)}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Download"
-              style={{
-                color: "#fff", textDecoration: "none",
-                display: "flex", flexDirection: "column",
-                alignItems: "center", gap: 4, fontSize: 12,
-                textShadow: "0 1px 3px rgba(0,0,0,.8)"
-              }}
-            >
-              <Ic d={P.download} size={26} />
-              <span>Download</span>
-            </a>
-          )}
-          <button onClick={actions.onReport} aria-label="Report">
-            <Ic d={P.flag} size={24} />
-            <span>Report</span>
+          <button onClick={actions.onMenu} aria-label="More options">
+            <span className="rail-ico">
+              <span style={{ fontSize: 22, lineHeight: 1 }}>⋮</span>
+            </span>
           </button>
-          {ui.isMine && (
-            <button onClick={actions.onDelete} aria-label="Delete">
-              <span style={{ fontSize: 22 }}>🗑</span>
-              <span>Delete</span>
-            </button>
-          )}
         </div>
 
         <div className="shortinfo">
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Avatar id={video.user_id} name={video.channel_name} size={36} />
-            <span style={{ fontSize: 15, fontWeight: 600 }}>
-              {channelNameOf(video)}
-            </span>
+          <div className="short-ch-row">
+            <button
+              type="button"
+              className="short-ch-btn"
+              onClick={e => { e.stopPropagation(); actions.onChannel(video); }}
+            >
+              <Avatar id={video.user_id} name={video.channel_name} size={34} />
+              <span className="short-ch-name">{channelNameOf(video)}</span>
+            </button>
             {!ui.isMine && (
-              <button className="subbtn" onClick={actions.onSub}>
+              <button className={`subbtn${ui.subscribed ? " is-sub" : ""}`} onClick={actions.onSub}>
                 {ui.subscribed ? "Subscribed" : "Subscribe"}
               </button>
             )}
           </div>
           <div className="shorttitle">
             {video.title}{" "}
-            <span style={{ color: "#ddd" }}>
+            <span style={{ color: "#d8b4fe" }}>
               {video.category ? `#${video.category.toLowerCase()} ` : ""}#shorts
             </span>
           </div>
@@ -662,6 +730,12 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
   const [idx, setIdx] = useState(safeStart);
   const idxRef = useRef(safeStart);
   const [muted, setMuted] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuTab, setMenuTab] = useState<"main" | "quality" | "speed">("main");
+  const [quality, setQuality] = useState<QualityOption>("Auto");
+  const [speed, setSpeed] = useState<SpeedOption>(1);
+
+  const activeVideo = list[idx];
 
   useEffect(() => {
     idxRef.current = idx;
@@ -714,12 +788,13 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
         e.preventDefault();
         el.scrollTo({ top: (idxRef.current - 1) * el.clientHeight, behavior: "smooth" });
       } else if (e.key === "Escape") {
-        onClose();
+        if (menuOpen) setMenuOpen(false);
+        else onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [list.length, onClose]);
+  }, [list.length, onClose, menuOpen]);
 
   const onScroll = () => {
     if (rafRef.current !== null) return;
@@ -733,13 +808,25 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
     });
   };
 
+  const wrappedActions: ShortActions = {
+    ...actions,
+    onMenu: () => {
+      setMenuTab("main");
+      setMenuOpen(true);
+    }
+  };
+
   return (
     <div className="shortsview">
       <div className="shorttop">
-        <button onClick={onClose} aria-label="Close shorts"><Ic d={P.back} size={26} /></button>
-        <button onClick={() => setMuted(m => !m)} aria-label={muted ? "Unmute" : "Mute"}>
-          {muted ? "🔇" : "🔊"}
-        </button>
+        <button onClick={onClose} aria-label="Close shorts"><Ic d={P.back} size={24} /></button>
+        <div className="shorttop-right">
+          {speed !== 1 && <span className="yt-mini-badge">{speed}x</span>}
+          {quality !== "Auto" && <span className="yt-mini-badge">{quality}</span>}
+          <button onClick={() => setMuted(m => !m)} aria-label={muted ? "Unmute" : "Mute"}>
+            {muted ? "🔇" : "🔊"}
+          </button>
+        </div>
       </div>
 
       <div className="shortscroll" ref={sc} onScroll={onScroll}>
@@ -750,15 +837,123 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
             active={i === idx}
             preloadMode={Math.abs(i - idx) <= 1 ? "auto" : "metadata"}
             muted={muted}
+            playbackRate={speed}
             ui={i === idx ? ui : {
               liked: false, likeCount: 0,
               disliked: false, dislikeCount: 0,
               commentCount: 0, subscribed: false, isMine: false
             }}
-            actions={actions}
+            actions={wrappedActions}
           />
         ))}
       </div>
+
+      {menuOpen && (
+        <div
+          className="sheet-backdrop"
+          onClick={() => { setMenuOpen(false); setMenuTab("main"); }}
+        >
+          <div className="yt-sheet" onClick={e => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            {menuTab === "main" && (
+              <>
+                <button type="button" className="yt-sheet-row" onClick={() => setMenuTab("quality")}>
+                  <span className="yt-sheet-ico">⚙</span>
+                  <span className="yt-sheet-label">Quality</span>
+                  <span className="yt-sheet-val">{quality} ›</span>
+                </button>
+                <button type="button" className="yt-sheet-row" onClick={() => setMenuTab("speed")}>
+                  <span className="yt-sheet-ico">⏱</span>
+                  <span className="yt-sheet-label">Playback speed</span>
+                  <span className="yt-sheet-val">{speed === 1 ? "Normal" : `${speed}x`} ›</span>
+                </button>
+                <button
+                  type="button"
+                  className="yt-sheet-row"
+                  onClick={() => { setMenuOpen(false); actions.onSave(); }}
+                >
+                  <span className="yt-sheet-ico"><Ic d={P.save} size={20} /></span>
+                  <span className="yt-sheet-label">Save to playlist</span>
+                </button>
+                {activeVideo?.allow_download === true && (
+                  <a
+                    className="yt-sheet-row"
+                    href={downloadUrlOf(activeVideo.video_url)}
+                    download
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMenuOpen(false)}
+                    style={{ textDecoration: "none" }}
+                  >
+                    <span className="yt-sheet-ico"><Ic d={P.download} size={20} /></span>
+                    <span className="yt-sheet-label">Download</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="yt-sheet-row"
+                  onClick={() => { setMenuOpen(false); actions.onReport(); }}
+                >
+                  <span className="yt-sheet-ico"><Ic d={P.flag} size={20} /></span>
+                  <span className="yt-sheet-label">Report</span>
+                </button>
+                {ui.isMine && (
+                  <button
+                    type="button"
+                    className="yt-sheet-row danger"
+                    onClick={() => { setMenuOpen(false); actions.onDelete(); }}
+                  >
+                    <span className="yt-sheet-ico"><Ic d={P.trash} size={20} /></span>
+                    <span className="yt-sheet-label">Delete Short</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {menuTab === "quality" && (
+              <>
+                <div className="yt-sheet-header">
+                  <button type="button" className="yt-sheet-back" onClick={() => setMenuTab("main")}>
+                    ‹ Quality
+                  </button>
+                </div>
+                {QUALITY_OPTIONS.map(q => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => { setQuality(q); setMenuOpen(false); setMenuTab("main"); }}
+                  >
+                    <span className="yt-sheet-check">{quality === q ? "✓" : ""}</span>
+                    <span className="yt-sheet-label">{q === "Auto" ? "Auto (recommended)" : q}</span>
+                  </button>
+                ))}
+              </>
+            )}
+
+            {menuTab === "speed" && (
+              <>
+                <div className="yt-sheet-header">
+                  <button type="button" className="yt-sheet-back" onClick={() => setMenuTab("main")}>
+                    ‹ Playback speed
+                  </button>
+                </div>
+                {SPEED_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => { setSpeed(opt.value); setMenuOpen(false); setMenuTab("main"); }}
+                  >
+                    <span className="yt-sheet-check">{speed === opt.value ? "✓" : ""}</span>
+                    <span className="yt-sheet-label">{opt.label}</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -823,6 +1018,11 @@ export default function App() {
   const [shortsStart, setShortsStart] = useState(0);
   const [curShort, setCurShort] = useState<Video | null>(null);
   const [showComments, setShowComments] = useState(false);
+  const [selectedChannel, setSelectedChannel] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [moreVideo, setMoreVideo] = useState<Video | null>(null);
 
   const viewed = useRef<Set<string>>(new Set());
   const deepLinked = useRef(false);
@@ -1412,6 +1612,8 @@ export default function App() {
     setShowAuth(false);
     setShowPlaylists(false);
     setShowReport(false);
+    setSelectedChannel(null);
+    setMoreVideo(null);
     resetActions();
     setMessage("");
     window.scrollTo(0, 0);
@@ -1422,6 +1624,32 @@ export default function App() {
 
     registerView(video);
     await loadVideoActions(video);
+  };
+
+  const openChannel = (v: Pick<Video, "user_id" | "channel_name">) => {
+    setSelectedChannel({ id: v.user_id, name: channelNameOf(v) });
+    setPlaying(null);
+    setShortsOpen(false);
+    setShowComments(false);
+    setShowUpload(false);
+    setShowAuth(false);
+    setShowPlaylists(false);
+    setShowReport(false);
+    setMoreVideo(null);
+    setMessage("");
+    window.scrollTo(0, 0);
+  };
+
+  const shareAnyVideo = async (v: Video) => {
+    const url = window.location.origin + "/?video=" + v.id;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: v.title, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        alert("Video link copied!");
+      }
+    } catch {}
   };
 
   const openShorts = (start?: Video, source?: Video[]) => {
@@ -1438,6 +1666,8 @@ export default function App() {
     setMessage("");
     setShortsList(list);
     setShortsStart(i);
+    setSelectedChannel(null);
+    setMoreVideo(null);
     setCurShort(null);
     setPlaying(null);
     setShowUpload(false);
@@ -1819,6 +2049,8 @@ export default function App() {
     setShowAuth(false);
     setShowPlaylists(false);
     setShowNotifs(false);
+    setSelectedChannel(null);
+    setMoreVideo(null);
     setMessage("");
 
     if (tab === "Shorts") {
@@ -1829,6 +2061,15 @@ export default function App() {
     if (tab === "Your Channel" || tab === "Playlists" ||
         tab === "Subscriptions") {
       if (!requireLogin()) return;
+    }
+
+    if (tab === "Your Channel" && userId) {
+      setSelectedChannel({
+        id: userId,
+        name: userEmail ? userEmail.split("@")[0] : handleOf(userId)
+      });
+      loadMySubCount(userId);
+      return;
     }
 
     if (tab === "Playlists") loadPlaylists();
@@ -1875,23 +2116,36 @@ export default function App() {
     ? [...filteredVideos].sort((a, b) => (b.views || 0) - (a.views || 0))
     : filteredVideos;
 
-  const showFeed = !playing && !showAuth && !showUpload &&
+  const showFeed = !playing && !selectedChannel && !showAuth && !showUpload &&
     !showPlaylists && !shortsOpen;
 
   const isHome = active === "Home" || active === "Explore";
   const longs = feedVideos.filter(v => !v.is_short);
   const shortsF = feedVideos.filter(v => v.is_short);
 
+  const relatedVideos = playing
+    ? videos.filter(v => v.id !== playing.id && !v.is_short)
+    : [];
+
   const rows: React.ReactNode[] = [];
   if (isHome) {
     longs.forEach((v, i) => {
-      rows.push(<FeedCard key={v.id} video={v} onOpen={x => openVideo(x)} />);
+      rows.push(
+        <FeedCard
+          key={v.id}
+          video={v}
+          onOpen={x => openVideo(x)}
+          onChannel={x => openChannel(x)}
+          onMore={x => setMoreVideo(x)}
+        />
+      );
       if ((i + 1) % 4 === 0 && shortsF.length) {
         rows.push(
           <Shelf key={"shelf" + i}
             shorts={rotate(shortsF, (i + 1) / 4 - 1)}
             onOpen={x => openShorts(x)}
-            onViewAll={() => openShorts()} />
+            onViewAll={() => openShorts()}
+            onMore={x => setMoreVideo(x)} />
         );
       }
     });
@@ -1899,12 +2153,21 @@ export default function App() {
       rows.push(
         <Shelf key="shelf-end" shorts={shortsF}
           onOpen={x => openShorts(x)}
-          onViewAll={() => openShorts()} />
+          onViewAll={() => openShorts()}
+          onMore={x => setMoreVideo(x)} />
       );
     }
   } else {
     filteredVideos.forEach(v => {
-      rows.push(<FeedCard key={v.id} video={v} onOpen={x => openVideo(x)} />);
+      rows.push(
+        <FeedCard
+          key={v.id}
+          video={v}
+          onOpen={x => openVideo(x)}
+          onChannel={x => openChannel(x)}
+          onMore={x => setMoreVideo(x)}
+        />
+      );
     });
   }
 
@@ -1926,7 +2189,9 @@ export default function App() {
     onShare: shareVideo,
     onReport: openReport,
     onSub: toggleSubscribe,
-    onDelete: () => { if (curShort) deleteVideo(curShort); }
+    onDelete: () => { if (curShort) deleteVideo(curShort); },
+    onChannel: v => openChannel(v),
+    onMenu: () => {}
   };
 
   if (!supabase) {
@@ -2416,6 +2681,303 @@ export default function App() {
           }
           .mivo-player video { max-height:56vh; }
         }
+        .avatar-btn {
+          background:none; border:0; padding:0; flex:none; cursor:pointer;
+          display:flex; align-items:center;
+        }
+        .ch-link { cursor:pointer; }
+        .ch-link:hover { color:#fff; }
+        .card-more {
+          background:none; border:0; color:#aaa;
+          width:32px; height:32px; flex:none;
+          border-radius:50%; font-size:20px; line-height:1;
+          display:flex; align-items:center; justify-content:center;
+          padding:0;
+        }
+        .card-more:hover { background:#272727; color:#fff; }
+        .shelf-more {
+          position:absolute; top:6px; right:6px;
+          width:30px; height:30px; border-radius:50%;
+          background:rgba(0,0,0,0.45); border:0; color:#fff;
+          font-size:18px; display:flex; align-items:center; justify-content:center;
+        }
+        .actionrow {
+          display:flex; gap:8px; overflow-x:auto;
+          flex-wrap:nowrap; -webkit-overflow-scrolling:touch;
+          padding:4px 0 14px; scrollbar-width:none;
+        }
+        .actionrow::-webkit-scrollbar { display:none; }
+        .pillbtn.active { color:#a78bfa; }
+        .pillgroup {
+          flex:none; display:inline-flex; align-items:stretch;
+          background:#272727; border-radius:20px; overflow:hidden;
+        }
+        .pillgroup .pillbtn { background:none; border-radius:0; padding:9px 14px; border:0; }
+        .pilldiv { width:1px; background:#454552; margin:8px 0; flex:none; }
+
+        .short-scrim {
+          position:absolute; left:0; right:0; bottom:0; height:42%;
+          background:linear-gradient(transparent, rgba(0,0,0,0.78));
+          pointer-events:none; z-index:1;
+        }
+        .shorttop-right { display:flex; align-items:center; gap:8px; }
+        .short-pulse {
+          position:absolute; top:50%; left:50%;
+          transform:translate(-50%,-50%);
+          width:68px; height:68px; border-radius:50%;
+          background:rgba(0,0,0,0.55); color:#fff;
+          display:flex; align-items:center; justify-content:center;
+          pointer-events:none; z-index:4;
+        }
+        .short-pulse.anim { animation:shortPulse 0.52s ease-out forwards; }
+        @keyframes shortPulse {
+          0% { transform:translate(-50%,-50%) scale(0.82); opacity:0; }
+          30% { transform:translate(-50%,-50%) scale(1.05); opacity:1; }
+          100% { transform:translate(-50%,-50%) scale(1.22); opacity:0; }
+        }
+        .rail {
+          position:absolute; right:10px; bottom:24px;
+          display:flex; flex-direction:column;
+          align-items:center; gap:14px; z-index:3;
+        }
+        .rail-ico {
+          width:44px; height:44px; border-radius:50%;
+          background:rgba(0,0,0,0.42);
+          display:flex; align-items:center; justify-content:center;
+          backdrop-filter:blur(4px);
+        }
+        .rail-ico.active { background:rgba(139,92,246,0.35); color:#a78bfa; }
+        .shortinfo {
+          position:absolute; left:14px; right:76px; bottom:22px;
+          z-index:3; text-shadow:0 1px 4px rgba(0,0,0,.9);
+        }
+        .short-ch-row { display:flex; align-items:center; gap:10px; flex-wrap:nowrap; }
+        .short-ch-btn {
+          display:inline-flex; align-items:center; gap:8px;
+          background:none; border:0; color:#fff; padding:0;
+          min-width:0; cursor:pointer;
+        }
+        .short-ch-name {
+          font-size:14.5px; font-weight:700;
+          white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+          max-width:150px;
+        }
+        .subbtn.is-sub {
+          background:rgba(255,255,255,0.18); color:#fff;
+          border:1px solid rgba(255,255,255,0.25);
+        }
+        .shortbar { background:#a78bfa; }
+        .shortsview {
+          height:calc(100dvh - var(--nav, 0px));
+        }
+        @media(max-width:700px) {
+          .shortsview { --nav:calc(56px + env(safe-area-inset-bottom, 0px)); }
+        }
+
+        /* Custom YouTube-style Video Player */
+        .yt-player {
+          position:relative; width:100%; aspect-ratio:16/9;
+          background:#000; overflow:hidden; user-select:none;
+          -webkit-tap-highlight-color:transparent;
+        }
+        .yt-player.is-fs { aspect-ratio:auto; width:100vw; height:100dvh; }
+        .yt-player video { width:100%; height:100%; display:block; background:#000; }
+        .yt-controls {
+          position:absolute; inset:0;
+          display:flex; flex-direction:column; justify-content:space-between;
+          background:linear-gradient(
+            rgba(0,0,0,0.6) 0%,
+            rgba(0,0,0,0.12) 28%,
+            rgba(0,0,0,0.12) 65%,
+            rgba(0,0,0,0.78) 100%
+          );
+          opacity:0; pointer-events:none;
+          transition:opacity 0.22s ease; z-index:3;
+        }
+        .yt-controls.show { opacity:1; pointer-events:auto; }
+        .yt-top-bar {
+          display:flex; align-items:center; justify-content:space-between;
+          padding:8px 10px 0; gap:8px;
+        }
+        .yt-top-title {
+          font-size:14px; font-weight:600; color:#fff;
+          white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-left:4px;
+        }
+        .yt-top-actions { display:flex; align-items:center; gap:4px; }
+        .yt-icon-btn {
+          width:38px; height:38px; border-radius:50%;
+          background:rgba(0,0,0,0.28); border:0; color:#fff;
+          display:flex; align-items:center; justify-content:center;
+        }
+        .yt-icon-btn.sm { width:32px; height:32px; background:none; }
+        .yt-icon-btn:hover { background:rgba(139,92,246,0.35); }
+        .yt-center-controls {
+          display:flex; align-items:center; justify-content:center;
+          flex:1; pointer-events:none;
+        }
+        .yt-center-play {
+          pointer-events:auto; width:58px; height:58px; border-radius:50%;
+          background:rgba(0,0,0,0.52); border:1px solid rgba(255,255,255,0.22);
+          color:#fff; display:flex; align-items:center; justify-content:center;
+          backdrop-filter:blur(4px);
+        }
+        .yt-bottom-bar { padding:0 12px 8px; }
+        .yt-time-row { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
+        .yt-time { font-size:12px; font-weight:600; color:#fff; font-variant-numeric:tabular-nums; }
+        .yt-time-dim { color:#d4d4d8; font-weight:400; }
+        .yt-bottom-right { display:flex; align-items:center; gap:6px; }
+        .yt-mini-badge {
+          background:rgba(139,92,246,0.85); color:#fff;
+          border-radius:10px; padding:2px 7px; font-size:10.5px; font-weight:700;
+        }
+        .yt-seek-wrap { position:relative; height:22px; display:flex; align-items:center; }
+        .yt-seek-track {
+          position:relative; width:100%; height:4px;
+          background:rgba(255,255,255,0.28); border-radius:4px; overflow:hidden;
+        }
+        .yt-seek-buf { position:absolute; left:0; top:0; bottom:0; background:rgba(255,255,255,0.45); }
+        .yt-seek-fill { position:absolute; left:0; top:0; bottom:0; background:#a78bfa; }
+        .yt-seek-input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+        .yt-slim-progress {
+          position:absolute; left:0; right:0; bottom:0; height:2.5px;
+          background:rgba(255,255,255,0.2); z-index:2; pointer-events:none;
+        }
+        .yt-slim-progress > div { height:100%; background:#a78bfa; }
+        .yt-ripple {
+          position:absolute; top:0; bottom:0; width:44%;
+          display:flex; align-items:center; justify-content:center;
+          pointer-events:none; z-index:4;
+          background:rgba(167,139,250,0.22);
+          animation:ytRipple 0.65s ease-out forwards;
+        }
+        .yt-ripple.left { left:0; border-radius:0 50% 50% 0; }
+        .yt-ripple.right { right:0; border-radius:50% 0 0 50%; }
+        .yt-ripple-inner {
+          display:flex; flex-direction:column; align-items:center; gap:2px;
+          color:#fff; font-size:12px; font-weight:700; text-shadow:0 1px 4px rgba(0,0,0,0.8);
+        }
+        .yt-ripple-arrows { font-size:26px; line-height:1; }
+        @keyframes ytRipple {
+          0% { opacity:0; transform:scale(0.85); }
+          30% { opacity:1; transform:scale(1); }
+          100% { opacity:0; transform:scale(1.06); }
+        }
+        .yt-zoom-toast {
+          position:absolute; top:14px; left:50%; transform:translateX(-50%);
+          background:rgba(0,0,0,0.72); color:#fff; padding:5px 14px;
+          border-radius:16px; font-size:12px; font-weight:600; z-index:5; pointer-events:none;
+        }
+
+        /* Bottom sheets */
+        .sheet-backdrop {
+          position:fixed; inset:0; z-index:55;
+          background:rgba(0,0,0,0.62);
+          display:flex; align-items:flex-end; justify-content:center;
+        }
+        .yt-sheet {
+          width:100%; max-width:520px; background:#1c1c24;
+          border-radius:18px 18px 0 0;
+          padding:8px 0 calc(16px + env(safe-area-inset-bottom, 0px));
+          border-top:1px solid #303042; max-height:75vh; overflow-y:auto;
+        }
+        .sheet-handle { width:40px; height:4px; border-radius:4px; background:#4b4b5c; margin:4px auto 10px; }
+        .yt-sheet-header {
+          display:flex; align-items:center; justify-content:space-between;
+          padding:6px 16px 10px; border-bottom:1px solid #2b2b38;
+        }
+        .yt-sheet-back { background:none; border:0; color:#fff; font-size:16px; font-weight:700; padding:0; }
+        .yt-sheet-hint { font-size:12px; color:#9ca3af; }
+        .yt-sheet-row {
+          width:100%; display:flex; align-items:center; gap:14px;
+          background:none; border:0; color:#fff; padding:13px 18px; font-size:15px; text-align:left;
+        }
+        .yt-sheet-row:hover { background:#272734; }
+        .yt-sheet-row.danger { color:#f87171; }
+        .yt-sheet-ico { width:24px; display:flex; align-items:center; justify-content:center; color:#d4d4d8; font-size:18px; }
+        .yt-sheet-label { flex:1; }
+        .yt-sheet-val { color:#a78bfa; font-size:13.5px; font-weight:600; }
+        .yt-sheet-check { width:22px; color:#a78bfa; font-weight:700; }
+
+        /* Comments preview & Up Next */
+        .comments-preview {
+          width:100%; text-align:left; background:#1c1c24;
+          border:1px solid #2d2d3b; border-radius:14px;
+          padding:12px 14px; color:#fff; cursor:pointer; margin-top:4px;
+        }
+        .comments-preview:hover { background:#232330; }
+        .comments-preview-head {
+          display:flex; align-items:center; justify-content:space-between;
+          font-size:14px; font-weight:700; margin-bottom:8px;
+        }
+        .comments-preview-count { color:#a78bfa; font-weight:600; margin-left:6px; font-size:13px; }
+        .comments-preview-body { display:flex; align-items:center; gap:10px; font-size:13px; color:#d4d4d8; }
+        .comments-preview-text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; }
+        .upnext-wrap { margin-top:18px; }
+        .upnext-header { font-size:15px; font-weight:700; color:#fff; padding:0 12px 10px; }
+        .upnext-list { display:flex; flex-direction:column; gap:18px; }
+        @media(min-width:701px) { .upnext-header { padding:0 0 10px; } }
+
+        /* Channel Profile Page */
+        .ch-page { max-width:960px; margin:0 auto; padding-bottom:24px; }
+        .ch-topbar { display:flex; align-items:center; gap:8px; padding:8px 10px; }
+        .ch-topbar-name { font-size:16px; font-weight:700; }
+        .ch-banner { position:relative; height:120px; width:100%; overflow:hidden; }
+        @media(min-width:701px) { .ch-banner { height:170px; border-radius:14px; } }
+        .ch-banner-glow { position:absolute; inset:0; background:radial-gradient(circle at 80% 20%, rgba(167,139,250,0.35), transparent 55%); }
+        .ch-header { display:flex; align-items:center; gap:14px; padding:0 16px; margin-top:-24px; position:relative; z-index:2; }
+        .ch-avatar-wrap { padding:3px; border-radius:50%; background:#0f0f0f; flex:none; }
+        .ch-avatar {
+          width:72px; height:72px; border-radius:50%;
+          display:flex; align-items:center; justify-content:center;
+          font-size:30px; font-weight:800; color:#fff;
+        }
+        .ch-info { min-width:0; padding-top:24px; }
+        .ch-name { margin:0; font-size:21px; font-weight:800; line-height:1.2; }
+        .ch-meta { display:flex; flex-wrap:wrap; gap:6px; font-size:12.5px; color:#a1a1aa; margin-top:4px; }
+        .ch-email { font-size:12px; color:#9ca3af; margin-top:2px; }
+        .ch-actions { padding:14px 16px 8px; }
+        .ch-sub-btn {
+          width:100%; max-width:260px; background:#8b5cf6; color:#fff;
+          border:0; border-radius:22px; padding:10px 18px; font-size:14px; font-weight:700;
+        }
+        .ch-sub-btn.is-sub { background:#272732; color:#e4e4e7; border:1px solid #3c3c4d; }
+        .ch-tabs { display:flex; gap:4px; border-bottom:1px solid #272732; padding:0 12px; margin-top:6px; }
+        .ch-tabs button {
+          background:none; border:0; color:#a1a1aa; padding:12px 16px;
+          font-size:14px; font-weight:700; border-bottom:2px solid transparent;
+        }
+        .ch-tabs button.on { color:#fff; border-bottom-color:#a78bfa; }
+        .ch-videos-list { display:grid; grid-template-columns:1fr; gap:16px; padding:14px 0; }
+        @media(min-width:701px) {
+          .ch-videos-list { grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); padding:16px 12px; }
+        }
+        .ch-vcard { min-width:0; }
+        .ch-vthumb { position:relative; aspect-ratio:16/9; background:#1c1c24; overflow:hidden; cursor:pointer; }
+        @media(min-width:701px) { .ch-vthumb { border-radius:12px; } }
+        .ch-vthumb video { width:100%; height:100%; object-fit:cover; display:block; }
+        .ch-vmeta { display:flex; align-items:flex-start; gap:8px; padding:10px 12px 2px; }
+        .ch-vtext { flex:1; min-width:0; cursor:pointer; }
+        .ch-vtitle {
+          font-size:14.5px; font-weight:600; line-height:1.3;
+          display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+        }
+        .ch-vsub { font-size:12px; color:#a1a1aa; margin-top:3px; }
+        .ch-shorts-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; padding:14px 12px; }
+        @media(min-width:701px) {
+          .ch-shorts-grid { grid-template-columns:repeat(auto-fill, minmax(175px, 1fr)); gap:12px; }
+        }
+        .ch-empty { color:#9ca3af; font-size:14px; padding:24px 16px; }
+        .shelf-name { font-size:13px; font-weight:600; line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+        .shelf-views { font-size:11px; color:#d4d4d8; margin-top:3px; }
+        .sheet {
+          position:fixed; left:0; right:0; bottom:0;
+          height:68vh; max-height:600px;
+          background:#1c1c24; z-index:50;
+          border-radius:18px 18px 0 0;
+          padding:8px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+          display:flex; flex-direction:column;
+          border-top:1px solid #303042;
+        }
       `}</style>
 
       <header className="mivo-header">
@@ -2833,14 +3395,19 @@ export default function App() {
 
           {playing && (
             <section style={{ maxWidth: 900, margin: "auto" }}>
-              <VideoPlayer video={playing} videoRef={playerRef} />
+              <YTVideoPlayer
+                ref={playerRef}
+                src={playing.video_url}
+                poster={playing.thumbnail_url || undefined}
+                title={playing.title}
+              />
 
               <div className="pad">
-                <h2 style={{ margin: "0 0 6px", fontSize: 19 }}>
+                <h2 style={{ margin: "0 0 6px", fontSize: 18, lineHeight: 1.3 }}>
                   {playing.title}
                 </h2>
 
-                <p style={{ color: "#aaa", margin: "0 0 12px", fontSize: 13 }}>
+                <p style={{ color: "#aaa", margin: "0 0 12px", fontSize: 12.5 }}>
                   {fmt(playing.views || 0)} views · {timeAgo(playing.created_at)}
                   {playing.category ? ` · ${playing.category}` : ""}
                 </p>
@@ -2849,8 +3416,18 @@ export default function App() {
                   display: "flex", alignItems: "center", gap: 10,
                   marginBottom: 12
                 }}>
-                  <Avatar id={playing.user_id} name={playing.channel_name} size={40} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  <button
+                    type="button"
+                    className="avatar-btn"
+                    onClick={() => openChannel(playing)}
+                    aria-label={`Open ${channelNameOf(playing)}`}
+                  >
+                    <Avatar id={playing.user_id} name={playing.channel_name} size={40} />
+                  </button>
+                  <div
+                    style={{ flex: 1, minWidth: 0, cursor: "pointer" }}
+                    onClick={() => openChannel(playing)}
+                  >
                     <div style={{ fontWeight: 600, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {channelNameOf(playing)}
                     </div>
@@ -2860,9 +3437,8 @@ export default function App() {
                   </div>
                   {playing.user_id !== userId && (
                     <button
-                      className="subbtn"
+                      className={`subbtn${subscribed ? " is-sub" : ""}`}
                       onClick={toggleSubscribe}
-                      style={subscribed ? { background: "#272727", color: "#fff" } : undefined}
                     >
                       {subscribed ? "Subscribed" : "Subscribe"}
                     </button>
@@ -2877,14 +3453,22 @@ export default function App() {
 
                 <div className="actionrow">
                   <div className="pillgroup">
-                    <button className="pillbtn" onClick={toggleLike}>
-                      <Ic d={P.like} size={18} fill={liked ? "#fff" : "none"} />
-                      {fmt(likeCount)}
+                    <button
+                      className={`pillbtn${liked ? " active" : ""}`}
+                      onClick={toggleLike}
+                      aria-label="Like"
+                    >
+                      <Ic d={P.like} size={18} fill={liked ? "#a78bfa" : "none"} />
+                      <span>{fmt(likeCount)}</span>
                     </button>
                     <span className="pilldiv" />
-                    <button className="pillbtn" onClick={toggleDislike}>
-                      <Ic d={P.dislike} size={18} fill={disliked ? "#fff" : "none"} />
-                      {dislikeCount > 0 ? fmt(dislikeCount) : ""}
+                    <button
+                      className={`pillbtn${disliked ? " active" : ""}`}
+                      onClick={toggleDislike}
+                      aria-label="Dislike"
+                    >
+                      <Ic d={P.dislike} size={18} fill={disliked ? "#a78bfa" : "none"} />
+                      {dislikeCount > 0 && <span>{fmt(dislikeCount)}</span>}
                     </button>
                   </div>
 
@@ -2998,51 +3582,79 @@ export default function App() {
                   </div>
                 )}
 
-                <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span>Comments ({comments.length})</span>
-                  {actionsLoading && <span className="mivo-spinner" aria-label="Loading comments" />}
-                </h3>
-
-                <div style={{ display: "flex", gap: 8 }}>
-                  <input
-                    style={input}
-                    placeholder="Write a comment..."
-                    value={commentText}
-                    onChange={e => setCommentText(e.target.value)}
-                  />
-
-                  <button style={button} onClick={addComment}>
-                    Post
-                  </button>
-                </div>
-
-                {comments.map(comment => (
-                  <div key={comment.id}
-                    style={{
-                      padding: 12, marginTop: 10,
-                      background: "#1c1c1c", borderRadius: 9
-                    }}>
-                    <p style={{ margin: "0 0 5px" }}>{comment.content}</p>
-                    <small style={{ color: "#aaa" }}>
-                      {timeAgo(comment.created_at)}
-                    </small>
-
-                    {comment.user_id === userId && (
-                      <button
-                        style={{ ...button, background: "#991b1b", padding: 6 }}
-                        onClick={() => deleteComment(comment.id)}>
-                        Delete
-                      </button>
+                {/* Compact YouTube-style Comments preview card */}
+                <button
+                  type="button"
+                  className="comments-preview"
+                  onClick={() => setShowComments(true)}
+                >
+                  <div className="comments-preview-head">
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span>Comments</span>
+                      <span className="comments-preview-count">{comments.length}</span>
+                      {actionsLoading && <span className="mivo-spinner" aria-label="Loading comments" />}
+                    </span>
+                    <span style={{ color: "#9ca3af", fontSize: 13 }}>Tap to open ›</span>
+                  </div>
+                  <div className="comments-preview-body">
+                    {comments.length > 0 ? (
+                      <>
+                        <Avatar id={comments[0].user_id} size={24} />
+                        <span className="comments-preview-text">{comments[0].content}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Avatar id={userId || "guest"} size={24} />
+                        <span className="comments-preview-text" style={{ color: "#9ca3af" }}>
+                          Add a comment...
+                        </span>
+                      </>
                     )}
                   </div>
-                ))}
-
-                <button style={{ ...button, background: "#30303d" }}
-                  onClick={() => setPlaying(null)}>
-                  ← Back
                 </button>
               </div>
+
+              {/* Related / Up Next vertical feed */}
+              {relatedVideos.length > 0 && (
+                <div className="upnext-wrap">
+                  <div className="upnext-header">Up next</div>
+                  <div className="upnext-list">
+                    {relatedVideos.map(rv => (
+                      <FeedCard
+                        key={rv.id}
+                        video={rv}
+                        onOpen={x => openVideo(x)}
+                        onChannel={x => openChannel(x)}
+                        onMore={x => setMoreVideo(x)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
+          )}
+
+          {selectedChannel && (
+            <ChannelProfile
+              channelId={selectedChannel.id}
+              channelName={selectedChannel.name}
+              handle={handleOf(selectedChannel.id)}
+              color={colorOf(selectedChannel.id)}
+              avatarLetter={selectedChannel.name.charAt(0).toUpperCase()}
+              videos={videos}
+              isOwner={selectedChannel.id === userId}
+              currentUserId={userId}
+              userEmail={userEmail}
+              fmt={fmt}
+              timeAgo={timeAgo}
+              fmtTime={fmtTime}
+              onBack={() => setSelectedChannel(null)}
+              onOpenVideo={v => playVideo(v)}
+              onOpenShort={(v, list) => openShorts(v, list)}
+              onMoreVideo={v => setMoreVideo(v)}
+              onRequireLogin={requireLogin}
+              onLogout={logOut}
+            />
           )}
 
           {showPlaylists && (
@@ -3301,51 +3913,145 @@ export default function App() {
         />
       )}
 
-      {shortsOpen && showComments && (
-        <div className="sheet">
-          <div style={{
-            display: "flex", justifyContent: "space-between",
-            alignItems: "center", marginBottom: 8
-          }}>
-            <strong>Comments ({comments.length})</strong>
-            <button
-              style={{ background: "none", border: 0, color: "#fff", fontSize: 22 }}
-              onClick={() => setShowComments(false)}>
-              ✕
-            </button>
-          </div>
+      {showComments && (playing || shortsOpen) && (
+        <div className="sheet-backdrop" onClick={() => setShowComments(false)}>
+          <div className="sheet" onClick={e => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div style={{
+              display: "flex", justifyContent: "space-between",
+              alignItems: "center", paddingBottom: 10,
+              borderBottom: "1px solid #2b2b38"
+            }}>
+              <strong style={{ fontSize: 16 }}>
+                Comments <span style={{ color: "#a78bfa", fontSize: 14 }}>{comments.length}</span>
+              </strong>
+              <button
+                style={{ background: "none", border: 0, color: "#fff", fontSize: 22 }}
+                onClick={() => setShowComments(false)}>
+                ✕
+              </button>
+            </div>
 
-          <div style={{ flex: 1, overflowY: "auto" }}>
-            {comments.length === 0 && (
-              <p style={{ color: "#aaa" }}>अभी कोई Comment नहीं है।</p>
-            )}
-            {comments.map(comment => (
-              <div key={comment.id} style={{
-                padding: "10px 0", borderBottom: "1px solid #2a2a2a"
-              }}>
-                <div style={{ fontSize: 12, color: "#aaa" }}>
-                  {handleOf(comment.user_id)} · {timeAgo(comment.created_at)}
-                </div>
-                <div style={{ margin: "4px 0" }}>{comment.content}</div>
-                {comment.user_id === userId && (
+            <div style={{ flex: 1, overflowY: "auto", paddingTop: 6 }}>
+              {comments.length === 0 && (
+                <p style={{ color: "#9ca3af", fontSize: 14, textAlign: "center", paddingTop: 24 }}>
+                  अभी कोई Comment नहीं है। पहला Comment लिखें!
+                </p>
+              )}
+              {comments.map(comment => (
+                <div key={comment.id} style={{
+                  display: "flex", gap: 10, padding: "10px 0",
+                  borderBottom: "1px solid #252532"
+                }}>
                   <button
-                    style={{ background: "none", border: 0, color: "#f87171", padding: 0 }}
-                    onClick={() => deleteComment(comment.id)}>
-                    Delete
+                    type="button"
+                    className="avatar-btn"
+                    style={{ alignSelf: "flex-start", marginTop: 2 }}
+                    onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
+                  >
+                    <Avatar id={comment.user_id} size={32} />
                   </button>
-                )}
-              </div>
-            ))}
-          </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, color: "#a1a1aa" }}>
+                      <span
+                        className="ch-link"
+                        onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
+                      >
+                        {handleOf(comment.user_id)}
+                      </span>
+                      {" · "}{timeAgo(comment.created_at)}
+                    </div>
+                    <div style={{ margin: "4px 0", fontSize: 14, lineHeight: 1.4 }}>
+                      {comment.content}
+                    </div>
+                    {comment.user_id === userId && (
+                      <button
+                        style={{ background: "none", border: 0, color: "#f87171", padding: 0, fontSize: 12.5 }}
+                        onClick={() => deleteComment(comment.id)}>
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
 
-          <div style={{ display: "flex", gap: 8, paddingTop: 8 }}>
-            <input
-              style={{ ...input, marginTop: 0, background: "#272727" }}
-              placeholder="Write a comment..."
-              value={commentText}
-              onChange={e => setCommentText(e.target.value)}
-            />
-            <button style={button} onClick={addComment}>Post</button>
+            <div style={{
+              display: "flex", gap: 8, paddingTop: 10,
+              borderTop: "1px solid #2b2b38"
+            }}>
+              <input
+                style={{ ...input, marginTop: 0, background: "#272734", borderRadius: 22, padding: "10px 14px" }}
+                placeholder="Add a comment..."
+                value={commentText}
+                onChange={e => setCommentText(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") addComment(); }}
+              />
+              <button
+                style={{ ...button, margin: 0, borderRadius: 22, padding: "0 18px" }}
+                onClick={addComment}
+              >
+                Post
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {moreVideo && (
+        <div className="sheet-backdrop" onClick={() => setMoreVideo(null)}>
+          <div className="yt-sheet" onClick={e => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div style={{ padding: "2px 18px 10px", borderBottom: "1px solid #2b2b38" }}>
+              <div style={{ fontSize: 14, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {moreVideo.title}
+              </div>
+              <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
+                {channelNameOf(moreVideo)}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => { const v = moreVideo; setMoreVideo(null); openChannel(v); }}
+            >
+              <span className="yt-sheet-ico"><Ic d={P.user} size={20} /></span>
+              <span className="yt-sheet-label">View channel</span>
+            </button>
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => { const v = moreVideo; setMoreVideo(null); shareAnyVideo(v); }}
+            >
+              <span className="yt-sheet-ico"><Ic d={P.share} size={20} /></span>
+              <span className="yt-sheet-label">Share</span>
+            </button>
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => { setMoreVideo(null); loadPlaylists(); }}
+            >
+              <span className="yt-sheet-ico"><Ic d={P.save} size={20} /></span>
+              <span className="yt-sheet-label">Save to playlist</span>
+            </button>
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => { setMoreVideo(null); setPlaying(prev => prev || moreVideo); openReport(); }}
+            >
+              <span className="yt-sheet-ico"><Ic d={P.flag} size={20} /></span>
+              <span className="yt-sheet-label">Report</span>
+            </button>
+            {moreVideo.user_id === userId && (
+              <button
+                type="button"
+                className="yt-sheet-row danger"
+                onClick={() => { const v = moreVideo; setMoreVideo(null); deleteVideo(v); }}
+              >
+                <span className="yt-sheet-ico"><Ic d={P.trash} size={20} /></span>
+                <span className="yt-sheet-label">Delete video</span>
+              </button>
+            )}
           </div>
         </div>
       )}
