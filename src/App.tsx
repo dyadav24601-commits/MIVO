@@ -1,26 +1,33 @@
 import React, { useEffect, useRef, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
-
-const supabase = createClient(
-  import.meta.env.VITE_SUPABASE_URL as string,
-  import.meta.env.VITE_SUPABASE_ANON_KEY as string
-);
+import { supabase } from "./lib/supabase";
 
 type Video = {
   id: string;
   user_id: string;
   title: string;
-  category: string;
-  kind: string;
+  description: string | null;
+  category: string | null;
+  channel_name: string | null;
+  is_short: boolean;
   video_url: string;
+  thumbnail_url: string | null;
   views: number;
   created_at: string;
+  is_premium: boolean | null;
+  price_inr: number | null;
 };
 
 type Comment = {
   id: string;
   user_id: string;
   content: string;
+  created_at: string;
+};
+
+type Playlist = {
+  id: string;
+  user_id: string;
+  name: string;
   created_at: string;
 };
 
@@ -89,6 +96,9 @@ const hash = (s: string) => {
 const handleOf = (id: string) =>
   "@user" + String(10000 + (hash(id) % 90000));
 
+const channelNameOf = (v: Pick<Video, "channel_name" | "user_id">) =>
+  v.channel_name?.trim() || handleOf(v.user_id);
+
 const colorOf = (id: string) =>
   ["#8b5cf6", "#ef4444", "#10b981", "#f59e0b", "#3b82f6", "#ec4899"][
     hash(id) % 6
@@ -131,16 +141,20 @@ const ShortsIcon = ({ size = 24 }: { size?: number }) => (
   </svg>
 );
 
-const Avatar = ({ id, size = 36 }: { id: string; size?: number }) => (
-  <div style={{
-    width: size, height: size, borderRadius: "50%",
-    background: colorOf(id), flex: "none",
-    display: "flex", alignItems: "center", justifyContent: "center",
-    fontWeight: 700, fontSize: size * 0.42
-  }}>
-    {handleOf(id).charAt(1).toUpperCase()}
-  </div>
-);
+const Avatar = ({ id, name, size = 36 }:
+  { id: string; name?: string | null; size?: number }) => {
+  const label = (name?.trim() || handleOf(id).slice(1)).charAt(0).toUpperCase();
+  return (
+    <div style={{
+      width: size, height: size, borderRadius: "50%",
+      background: colorOf(id), flex: "none",
+      display: "flex", alignItems: "center", justifyContent: "center",
+      fontWeight: 700, fontSize: size * 0.42
+    }}>
+      {label}
+    </div>
+  );
+};
 
 /* ---------- Home feed: long video card (autoplay muted preview) ---------- */
 function FeedCard({ video, onOpen }:
@@ -175,6 +189,7 @@ function FeedCard({ video, onOpen }:
         <video
           ref={vid}
           src={`${video.video_url}#t=0.5`}
+          poster={video.thumbnail_url || undefined}
           preload="metadata"
           muted loop playsInline
           onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
@@ -192,13 +207,13 @@ function FeedCard({ video, onOpen }:
       </div>
 
       <div className="feedmeta">
-        <Avatar id={video.user_id} size={40} />
+        <Avatar id={video.user_id} name={video.channel_name} size={40} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 14, color: "#ddd" }}>
-            {handleOf(video.user_id)}
+            {channelNameOf(video)}
           </div>
           <div style={{ fontSize: 12, color: "#aaa" }}>
-            ▷ {fmt(video.views)} · {timeAgo(video.created_at)}
+            ▷ {fmt(video.views || 0)} · {timeAgo(video.created_at)}
           </div>
         </div>
         <button className="iconbtn" onClick={() => onOpen(video)}>
@@ -234,12 +249,13 @@ function Shelf({ shorts, onOpen }:
           <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
             <video
               src={`${v.video_url}#t=0.5`}
+              poster={v.thumbnail_url || undefined}
               preload="metadata" muted playsInline
             />
             <div className="shelftitle">
               <div style={{ fontSize: 13, fontWeight: 600 }}>{v.title}</div>
               <div style={{ fontSize: 11, color: "#ddd" }}>
-                {fmt(v.views)} views
+                {fmt(v.views || 0)} views
               </div>
             </div>
           </div>
@@ -316,7 +332,8 @@ function ShortItem({ video, active, muted, ui, actions }: {
         <video
           ref={vid}
           src={video.video_url}
-          loop playsInline preload="auto"
+          poster={video.thumbnail_url || undefined}
+          loop playsInline preload="metadata"
           onClick={tap}
           onTimeUpdate={e => {
             const v = e.currentTarget;
@@ -352,9 +369,9 @@ function ShortItem({ video, active, muted, ui, actions }: {
 
         <div className="shortinfo">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Avatar id={video.user_id} size={36} />
+            <Avatar id={video.user_id} name={video.channel_name} size={36} />
             <span style={{ fontSize: 15, fontWeight: 600 }}>
-              {handleOf(video.user_id)}
+              {channelNameOf(video)}
             </span>
             {!ui.isMine && (
               <button className="subbtn" onClick={actions.onSub}>
@@ -363,7 +380,10 @@ function ShortItem({ video, active, muted, ui, actions }: {
             )}
           </div>
           <div style={{ marginTop: 10, fontSize: 14 }}>
-            {video.title} <span style={{ color: "#ddd" }}>#{video.category.toLowerCase()} #shorts</span>
+            {video.title}{" "}
+            <span style={{ color: "#ddd" }}>
+              {video.category ? `#${video.category.toLowerCase()} ` : ""}#shorts
+            </span>
           </div>
         </div>
 
@@ -464,7 +484,7 @@ export default function App() {
   const [subscribed, setSubscribed] = useState(false);
   const [subIds, setSubIds] = useState<string[]>([]);
   const [playlistName, setPlaylistName] = useState("");
-  const [playlists, setPlaylists] = useState<any[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [message, setMessage] = useState("");
 
   const [shortsOpen, setShortsOpen] = useState(false);
@@ -487,6 +507,11 @@ export default function App() {
   const [showPlaylists, setShowPlaylists] = useState(false);
 
   const loadVideos = async () => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
     const { data, error } = await supabase
       .from("videos")
       .select("*")
@@ -495,19 +520,29 @@ export default function App() {
     if (error) {
       setMessage("Videos load error: " + error.message);
     } else if (data) {
-      setVideos(data as Video[]);
+      const list = (data as Video[]).map(v => ({
+        ...v,
+        is_short: Boolean(v.is_short),
+        views: Number(v.views || 0)
+      }));
+      setVideos(list);
 
       if (!deepLinked.current) {
         deepLinked.current = true;
         const id = new URLSearchParams(window.location.search).get("video");
-        const found = (data as Video[]).find(v => v.id === id);
-        if (found) openVideo(found, data as Video[]);
+        const found = list.find(v => v.id === id);
+        if (found) openVideo(found, list);
       }
     }
     setLoading(false);
   };
 
   useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
     supabase.auth.getSession().then(({ data }) => {
       setUserId(data.session?.user.id ?? null);
       setUserEmail(data.session?.user.email ?? "");
@@ -535,6 +570,7 @@ export default function App() {
   };
 
   const signUp = async () => {
+    if (!supabase) return;
     if (!email || password.length < 6) {
       setAuthMsg("Email और कम से कम 6 अक्षर का Password डालें।");
       return;
@@ -550,6 +586,7 @@ export default function App() {
   };
 
   const logIn = async () => {
+    if (!supabase) return;
     setBusy(true);
     const { error } = await supabase.auth.signInWithPassword({
       email,
@@ -568,9 +605,16 @@ export default function App() {
   };
 
   const logOut = async () => {
+    if (!supabase) return;
     await supabase.auth.signOut();
     setPlaying(null);
     setShortsOpen(false);
+    setShowComments(false);
+    setShowPlaylists(false);
+    setSubIds([]);
+    setPlaylists([]);
+    setCommentText("");
+    setMessage("");
     setActive("Home");
   };
 
@@ -607,6 +651,8 @@ export default function App() {
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
     const path = `${userId}/${Date.now()}-${safeName}`;
 
+    if (!supabase) return;
+
     const { error: uploadError } = await supabase.storage
       .from("videos")
       .upload(path, file);
@@ -625,7 +671,7 @@ export default function App() {
       user_id: userId,
       title: title.trim(),
       category: uploadCategory,
-      kind: uploadKind,
+      is_short: uploadKind === "short",
       video_url: publicData.publicUrl
     });
 
@@ -657,11 +703,22 @@ export default function App() {
       return updated;
     });
 
-    await supabase.rpc("increment_views", { vid: video.id });
+    if (!supabase) return;
+
+    const { error } = await supabase.rpc("increment_views", { vid: video.id });
+    if (error) {
+      console.warn("increment_views RPC error:", error.message);
+      return;
+    }
 
     setVideos(prev => prev.map(v =>
-      v.id === video.id ? { ...v, views: v.views + 1 } : v
+      v.id === video.id ? { ...v, views: (v.views || 0) + 1 } : v
     ));
+    setPlaying(prev =>
+      prev && prev.id === video.id
+        ? { ...prev, views: (prev.views || 0) + 1 }
+        : prev
+    );
   };
 
   const resetActions = () => {
@@ -672,10 +729,13 @@ export default function App() {
   };
 
   const loadVideoActions = async (video: Video) => {
+    if (!supabase) return;
+
     const [likesResult, commentsResult] = await Promise.all([
       supabase.from("likes")
-        .select("*", { count: "exact", head: true })
-        .eq("video_id", video.id),
+        .select("user_id", { count: "exact", head: true })
+        .eq("video_id", video.id)
+        .eq("value", 1),
 
       supabase.from("comments")
         .select("*")
@@ -694,19 +754,19 @@ export default function App() {
 
     const [myLike, subscriptionResult] = await Promise.all([
       supabase.from("likes")
-        .select("id")
+        .select("value")
         .eq("video_id", video.id)
         .eq("user_id", userId)
         .maybeSingle(),
 
       supabase.from("subscriptions")
-        .select("id")
-        .eq("subscriber_id", userId)
+        .select("channel_id")
+        .eq("user_id", userId)
         .eq("channel_id", video.user_id)
         .maybeSingle()
     ]);
 
-    setLiked(!!myLike.data);
+    setLiked(myLike.data?.value === 1);
     setSubscribed(!!subscriptionResult.data);
   };
 
@@ -716,6 +776,7 @@ export default function App() {
     setShowComments(false);
     setShowUpload(false);
     setShowAuth(false);
+    setShowPlaylists(false);
     resetActions();
     setMessage("");
     window.scrollTo(0, 0);
@@ -725,7 +786,7 @@ export default function App() {
   };
 
   const openShorts = (start?: Video, source?: Video[]) => {
-    const list = (source || videos).filter(v => v.kind === "short");
+    const list = (source || videos).filter(v => v.is_short);
 
     if (list.length === 0) {
       setMessage("अभी कोई Short वीडियो नहीं है। Upload में Short Video चुनकर डालें।");
@@ -748,7 +809,7 @@ export default function App() {
   };
 
   const openVideo = (video: Video, source?: Video[]) => {
-    if (video.kind === "short") openShorts(video, source);
+    if (video.is_short) openShorts(video, source);
     else playVideo(video);
   };
 
@@ -778,6 +839,7 @@ export default function App() {
   const target = () => (shortsOpen ? curShort : playing);
 
   const toggleLike = async () => {
+    if (!supabase) return;
     const t = target();
     if (!t || !requireLogin()) return;
 
@@ -792,9 +854,10 @@ export default function App() {
       setLiked(false);
       setLikeCount(n => Math.max(0, n - 1));
     } else {
-      const { error } = await supabase.from("likes").insert({
+      const { error } = await supabase.from("likes").upsert({
         video_id: t.id,
-        user_id: userId
+        user_id: userId,
+        value: 1
       });
 
       if (error) return alert(error.message);
@@ -805,6 +868,7 @@ export default function App() {
   };
 
   const addComment = async () => {
+    if (!supabase) return;
     const t = target();
     if (!t || !requireLogin()) return;
     if (!commentText.trim()) return;
@@ -825,7 +889,7 @@ export default function App() {
   };
 
   const deleteComment = async (commentId: string) => {
-    if (!requireLogin()) return;
+    if (!supabase || !requireLogin()) return;
 
     const { error } = await supabase.from("comments")
       .delete()
@@ -860,6 +924,7 @@ export default function App() {
   };
 
   const toggleSubscribe = async () => {
+    if (!supabase) return;
     const t = target();
     if (!t || !requireLogin()) return;
 
@@ -871,14 +936,14 @@ export default function App() {
     if (subscribed) {
       const { error } = await supabase.from("subscriptions")
         .delete()
-        .eq("subscriber_id", userId)
+        .eq("user_id", userId)
         .eq("channel_id", t.user_id);
 
       if (error) return alert(error.message);
       setSubscribed(false);
     } else {
       const { error } = await supabase.from("subscriptions").insert({
-        subscriber_id: userId,
+        user_id: userId,
         channel_id: t.user_id
       });
 
@@ -888,9 +953,9 @@ export default function App() {
   };
 
   const loadPlaylists = async () => {
-    if (!requireLogin()) return;
+    if (!supabase || !requireLogin()) return;
 
-    const { data, error } = await supabase.from("playlists")
+    const { data, error } = await supabase.from("video_playlists")
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false });
@@ -900,15 +965,15 @@ export default function App() {
       return;
     }
 
-    setPlaylists(data || []);
+    setPlaylists((data || []) as Playlist[]);
     setShowPlaylists(true);
   };
 
   const createPlaylist = async () => {
-    if (!requireLogin()) return;
+    if (!supabase || !requireLogin()) return;
     if (!playlistName.trim()) return;
 
-    const { error } = await supabase.from("playlists").insert({
+    const { error } = await supabase.from("video_playlists").insert({
       user_id: userId,
       name: playlistName.trim()
     });
@@ -920,6 +985,7 @@ export default function App() {
   };
 
   const saveToPlaylist = async (playlistId: string) => {
+    if (!supabase) return;
     const t = target();
     if (!t) return;
 
@@ -938,7 +1004,7 @@ export default function App() {
   };
 
   const deleteVideo = async (video: Video) => {
-    if (!requireLogin()) return;
+    if (!supabase || !requireLogin()) return;
     if (video.user_id !== userId) return;
 
     if (!window.confirm("क्या आप यह वीडियो हटाना चाहते हैं?")) return;
@@ -957,11 +1023,11 @@ export default function App() {
   };
 
   const loadSubs = async () => {
-    if (!userId) return;
+    if (!supabase || !userId) return;
     const { data } = await supabase.from("subscriptions")
       .select("channel_id")
-      .eq("subscriber_id", userId);
-    setSubIds((data || []).map((r: any) => r.channel_id as string));
+      .eq("user_id", userId);
+    setSubIds((data || []).map((r: { channel_id: string }) => r.channel_id));
   };
 
   const go = (tab: string) => {
@@ -1029,8 +1095,8 @@ export default function App() {
     !showPlaylists && !shortsOpen;
 
   const isHome = active === "Home" || active === "Explore";
-  const longs = filteredVideos.filter(v => v.kind !== "short");
-  const shortsF = filteredVideos.filter(v => v.kind === "short");
+  const longs = filteredVideos.filter(v => !v.is_short);
+  const shortsF = filteredVideos.filter(v => v.is_short);
 
   const rows: React.ReactNode[] = [];
   if (isHome) {
@@ -1072,6 +1138,28 @@ export default function App() {
     onSub: toggleSubscribe,
     onDelete: () => { if (curShort) deleteVideo(curShort); }
   };
+
+  if (!supabase) {
+    return (
+      <div style={{
+        minHeight: "100vh", background: "#0f0f0f", color: "#fff",
+        display: "grid", placeItems: "center", padding: 24,
+        fontFamily: "Roboto,Arial,sans-serif"
+      }}>
+        <div style={{
+          maxWidth: 520, background: "#171722", padding: 24,
+          borderRadius: 14, border: "1px solid #39394b"
+        }}>
+          <h2 style={{ color: "#a78bfa", marginTop: 0 }}>MIVO Setup अधूरा है</h2>
+          <p style={{ color: "#ddd", lineHeight: 1.6 }}>
+            <code>VITE_SUPABASE_URL</code> और <code>VITE_SUPABASE_ANON_KEY</code>{" "}
+            environment variables सेट नहीं हैं। कृपया Vercel या लोकल <code>.env.local</code>{" "}
+            में इन्हें जोड़कर ऐप को दोबारा चालू करें।
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{
@@ -1416,6 +1504,7 @@ export default function App() {
               <video
                 key={playing.id}
                 src={playing.video_url}
+                poster={playing.thumbnail_url || undefined}
                 controls playsInline
                 style={{
                   width: "100%", maxHeight: "70vh",
@@ -1429,21 +1518,28 @@ export default function App() {
                 </h2>
 
                 <p style={{ color: "#aaa", margin: "0 0 12px", fontSize: 13 }}>
-                  {fmt(playing.views)} views · {timeAgo(playing.created_at)} · {playing.category}
+                  {fmt(playing.views || 0)} views · {timeAgo(playing.created_at)}
+                  {playing.category ? ` · ${playing.category}` : ""}
                 </p>
 
                 <div style={{
                   display: "flex", alignItems: "center", gap: 10,
                   marginBottom: 12
                 }}>
-                  <Avatar id={playing.user_id} size={40} />
-                  <span style={{ flex: 1 }}>{handleOf(playing.user_id)}</span>
+                  <Avatar id={playing.user_id} name={playing.channel_name} size={40} />
+                  <span style={{ flex: 1 }}>{channelNameOf(playing)}</span>
                   {playing.user_id !== userId && (
                     <button className="subbtn" onClick={toggleSubscribe}>
                       {subscribed ? "Subscribed" : "Subscribe"}
                     </button>
                   )}
                 </div>
+
+                {playing.description && (
+                  <p style={{ color: "#d4d4d8", fontSize: 14, lineHeight: 1.5, margin: "0 0 12px" }}>
+                    {playing.description}
+                  </p>
+                )}
 
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
                   <button style={button} onClick={toggleLike}>
@@ -1512,7 +1608,14 @@ export default function App() {
           )}
 
           {showPlaylists && (
-            <section className="pad">
+            <section
+              className="pad"
+              style={shortsOpen ? {
+                position: "fixed", inset: 0, zIndex: 45,
+                background: "rgba(0,0,0,0.8)", overflowY: "auto",
+                display: "grid", placeItems: "center"
+              } : undefined}
+            >
               <div style={{ maxWidth: 550, background: "#171722", padding: 20, borderRadius: 14 }}>
                 <h2>My Playlists</h2>
 
