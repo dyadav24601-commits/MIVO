@@ -15,6 +15,7 @@ type Video = {
   created_at: string;
   is_premium: boolean | null;
   price_inr: number | null;
+  allow_download?: boolean | null;
 };
 
 type Comment = {
@@ -99,6 +100,16 @@ const handleOf = (id: string) =>
 const channelNameOf = (v: Pick<Video, "channel_name" | "user_id">) =>
   v.channel_name?.trim() || handleOf(v.user_id);
 
+const downloadUrlOf = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("download", "");
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+};
+
 const colorOf = (id: string) =>
   ["#8b5cf6", "#ef4444", "#10b981", "#f59e0b", "#3b82f6", "#ec4899"][
     hash(id) % 6
@@ -122,9 +133,12 @@ const Ic = ({ d, size = 24, fill = "none" }:
 const P = {
   home: "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
   like: "M7 11v9H4v-9h3zm0 0l4-8c1.5 0 2.5 1.2 2 3l-.7 3H19a2 2 0 0 1 2 2.4l-1.3 6A2 2 0 0 1 17.7 20H7",
+  dislike: "M17 13V4h3v9h-3zm0 0l-4 8c-1.5 0-2.5-1.2-2-3l.7-3H5a2 2 0 0 1-2-2.4l1.3-6A2 2 0 0 1 6.3 4H17",
   comment: "M4 4h16v12H8l-4 4z",
   save: "M6 3h12v18l-6-4-6 4z",
   share: "M4 12v7h16v-7M12 3v12M7 8l5-5 5 5",
+  download: "M12 3v12m0 0l-4-4m4 4l4-4M4 19h16",
+  flag: "M5 21V4m0 0h11l-2 4 2 4H5",
   more: "M12 5v.01M12 12v.01M12 19v.01",
   back: "M15 5l-7 7 7 7",
   plus: "M12 5v14M5 12h14",
@@ -269,6 +283,8 @@ function Shelf({ shorts, onOpen }:
 type ShortUI = {
   liked: boolean;
   likeCount: number;
+  disliked: boolean;
+  dislikeCount: number;
   commentCount: number;
   subscribed: boolean;
   isMine: boolean;
@@ -276,9 +292,11 @@ type ShortUI = {
 
 type ShortActions = {
   onLike: () => void;
+  onDislike: () => void;
   onComment: () => void;
   onSave: () => void;
   onShare: () => void;
+  onReport: () => void;
   onSub: () => void;
   onDelete: () => void;
 };
@@ -343,25 +361,51 @@ function ShortItem({ video, active, muted, ui, actions }: {
         {paused && <div className="pauseicon">▶</div>}
 
         <div className="rail">
-          <button onClick={actions.onLike}>
-            <Ic d={P.like} size={28} fill={ui.liked ? "#fff" : "none"} />
+          <button onClick={actions.onLike} aria-label="Like">
+            <Ic d={P.like} size={26} fill={ui.liked ? "#fff" : "none"} />
             <span>{fmt(ui.likeCount)}</span>
           </button>
-          <button onClick={actions.onComment}>
-            <Ic d={P.comment} size={28} />
+          <button onClick={actions.onDislike} aria-label="Dislike">
+            <Ic d={P.dislike} size={26} fill={ui.disliked ? "#fff" : "none"} />
+            <span>{ui.dislikeCount > 0 ? fmt(ui.dislikeCount) : "Dislike"}</span>
+          </button>
+          <button onClick={actions.onComment} aria-label="Comments">
+            <Ic d={P.comment} size={26} />
             <span>{ui.commentCount > 0 ? fmt(ui.commentCount) : "Comment"}</span>
           </button>
-          <button onClick={actions.onSave}>
-            <Ic d={P.save} size={28} />
+          <button onClick={actions.onSave} aria-label="Save to playlist">
+            <Ic d={P.save} size={26} />
             <span>Save</span>
           </button>
-          <button onClick={actions.onShare}>
-            <Ic d={P.share} size={28} />
+          <button onClick={actions.onShare} aria-label="Share">
+            <Ic d={P.share} size={26} />
             <span>Share</span>
           </button>
+          {video.allow_download === true && (
+            <a
+              href={downloadUrlOf(video.video_url)}
+              download
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Download"
+              style={{
+                color: "#fff", textDecoration: "none",
+                display: "flex", flexDirection: "column",
+                alignItems: "center", gap: 4, fontSize: 12,
+                textShadow: "0 1px 3px rgba(0,0,0,.8)"
+              }}
+            >
+              <Ic d={P.download} size={26} />
+              <span>Download</span>
+            </a>
+          )}
+          <button onClick={actions.onReport} aria-label="Report">
+            <Ic d={P.flag} size={24} />
+            <span>Report</span>
+          </button>
           {ui.isMine && (
-            <button onClick={actions.onDelete}>
-              <span style={{ fontSize: 24 }}>🗑</span>
+            <button onClick={actions.onDelete} aria-label="Delete">
+              <span style={{ fontSize: 22 }}>🗑</span>
               <span>Delete</span>
             </button>
           )}
@@ -424,8 +468,8 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
   return (
     <div className="shortsview">
       <div className="shorttop">
-        <button onClick={onClose}><Ic d={P.back} size={26} /></button>
-        <button onClick={() => setMuted(m => !m)}>
+        <button onClick={onClose} aria-label="Close shorts"><Ic d={P.back} size={26} /></button>
+        <button onClick={() => setMuted(m => !m)} aria-label={muted ? "Unmute" : "Mute"}>
           {muted ? "🔇" : "🔊"}
         </button>
       </div>
@@ -438,8 +482,9 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
             active={i === idx}
             muted={muted}
             ui={i === idx ? ui : {
-              liked: false, likeCount: 0, commentCount: 0,
-              subscribed: false, isMine: false
+              liked: false, likeCount: 0,
+              disliked: false, dislikeCount: 0,
+              commentCount: 0, subscribed: false, isMine: false
             }}
             actions={actions}
           />
@@ -478,6 +523,8 @@ export default function App() {
 
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(0);
+  const [disliked, setDisliked] = useState(false);
+  const [dislikeCount, setDislikeCount] = useState(0);
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentText, setCommentText] = useState("");
 
@@ -486,6 +533,11 @@ export default function App() {
   const [playlistName, setPlaylistName] = useState("");
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [message, setMessage] = useState("");
+
+  const [showReport, setShowReport] = useState(false);
+  const [reportReason, setReportReason] = useState("spam");
+  const [reportNote, setReportNote] = useState("");
+  const [reportMsg, setReportMsg] = useState("");
 
   const [shortsOpen, setShortsOpen] = useState(false);
   const [shortsList, setShortsList] = useState<Video[]>([]);
@@ -725,17 +777,24 @@ export default function App() {
     setComments([]);
     setLiked(false);
     setLikeCount(0);
+    setDisliked(false);
+    setDislikeCount(0);
     setSubscribed(false);
   };
 
   const loadVideoActions = async (video: Video) => {
     if (!supabase) return;
 
-    const [likesResult, commentsResult] = await Promise.all([
+    const [likesResult, dislikesResult, commentsResult] = await Promise.all([
       supabase.from("likes")
         .select("user_id", { count: "exact", head: true })
         .eq("video_id", video.id)
         .eq("value", 1),
+
+      supabase.from("likes")
+        .select("user_id", { count: "exact", head: true })
+        .eq("video_id", video.id)
+        .eq("value", -1),
 
       supabase.from("comments")
         .select("*")
@@ -744,10 +803,12 @@ export default function App() {
     ]);
 
     setLikeCount(likesResult.count || 0);
+    setDislikeCount(dislikesResult.count || 0);
     setComments((commentsResult.data || []) as Comment[]);
 
     if (!userId) {
       setLiked(false);
+      setDisliked(false);
       setSubscribed(false);
       return;
     }
@@ -767,6 +828,7 @@ export default function App() {
     ]);
 
     setLiked(myLike.data?.value === 1);
+    setDisliked(myLike.data?.value === -1);
     setSubscribed(!!subscriptionResult.data);
   };
 
@@ -777,6 +839,7 @@ export default function App() {
     setShowUpload(false);
     setShowAuth(false);
     setShowPlaylists(false);
+    setShowReport(false);
     resetActions();
     setMessage("");
     window.scrollTo(0, 0);
@@ -804,6 +867,7 @@ export default function App() {
     setShowUpload(false);
     setShowAuth(false);
     setShowPlaylists(false);
+    setShowReport(false);
     setShowComments(false);
     setShortsOpen(true);
   };
@@ -816,6 +880,7 @@ export default function App() {
   const closeShorts = () => {
     setShortsOpen(false);
     setShowComments(false);
+    setShowReport(false);
     setCurShort(null);
     setActive("Home");
   };
@@ -838,12 +903,14 @@ export default function App() {
 
   const target = () => (shortsOpen ? curShort : playing);
 
-  const toggleLike = async () => {
+  const setReaction = async (val: 1 | -1) => {
     if (!supabase) return;
     const t = target();
     if (!t || !requireLogin()) return;
 
-    if (liked) {
+    const current = liked ? 1 : disliked ? -1 : 0;
+
+    if (current === val) {
       const { error } = await supabase.from("likes")
         .delete()
         .eq("video_id", t.id)
@@ -851,20 +918,57 @@ export default function App() {
 
       if (error) return alert(error.message);
 
-      setLiked(false);
-      setLikeCount(n => Math.max(0, n - 1));
+      if (val === 1) {
+        setLiked(false);
+        setLikeCount(n => Math.max(0, n - 1));
+      } else {
+        setDisliked(false);
+        setDislikeCount(n => Math.max(0, n - 1));
+      }
     } else {
       const { error } = await supabase.from("likes").upsert({
         video_id: t.id,
         user_id: userId,
-        value: 1
+        value: val
       });
 
       if (error) return alert(error.message);
 
-      setLiked(true);
-      setLikeCount(n => n + 1);
+      if (val === 1) {
+        setLiked(true);
+        setLikeCount(n => n + 1);
+        if (current === -1) {
+          setDisliked(false);
+          setDislikeCount(n => Math.max(0, n - 1));
+        }
+      } else {
+        setDisliked(true);
+        setDislikeCount(n => n + 1);
+        if (current === 1) {
+          setLiked(false);
+          setLikeCount(n => Math.max(0, n - 1));
+        }
+      }
     }
+  };
+
+  const toggleLike = () => setReaction(1);
+  const toggleDislike = () => setReaction(-1);
+
+  const openReport = () => {
+    const t = target();
+    if (!t) return;
+    setReportReason("spam");
+    setReportNote("");
+    setReportMsg("");
+    setShowReport(true);
+  };
+
+  const submitReport = (e: React.FormEvent) => {
+    e.preventDefault();
+    setReportMsg(
+      "अभी डेटाबेस में reports table नहीं बना है, इसलिए रिपोर्ट सेव नहीं की गई। SQL मंज़ूरी के बाद यहाँ से सीधे रिपोर्ट सेव होगी।"
+    );
   };
 
   const addComment = async () => {
@@ -1125,6 +1229,8 @@ export default function App() {
   const shortUI: ShortUI = {
     liked,
     likeCount,
+    disliked,
+    dislikeCount,
     commentCount: comments.length,
     subscribed,
     isMine: !!curShort && curShort.user_id === userId
@@ -1132,9 +1238,11 @@ export default function App() {
 
   const shortActions: ShortActions = {
     onLike: toggleLike,
+    onDislike: toggleDislike,
     onComment: () => setShowComments(true),
     onSave: loadPlaylists,
     onShare: shareVideo,
+    onReport: openReport,
     onSub: toggleSubscribe,
     onDelete: () => { if (curShort) deleteVideo(curShort); }
   };
@@ -1485,6 +1593,16 @@ export default function App() {
                   <option value="short">Short Video</option>
                 </select>
 
+                <label style={{
+                  display: "flex", alignItems: "center", gap: 8,
+                  marginTop: 12, color: "#a1a1aa", fontSize: 13
+                }}>
+                  <input type="checkbox" disabled checked={false} />
+                  <span>
+                    Allow Download (डेटाबेस में <code>allow_download</code> कॉलम जोड़ने की मंज़ूरी के बाद चालू होगा)
+                  </span>
+                </label>
+
                 {uploadMsg && <p>{uploadMsg}</p>}
 
                 <button style={button} disabled={busy} onClick={uploadVideo}>
@@ -1546,12 +1664,40 @@ export default function App() {
                     {liked ? "❤️ Liked" : "🤍 Like"} {fmt(likeCount)}
                   </button>
 
+                  <button
+                    style={{ ...button, background: disliked ? "#6d28d9" : "#30303d" }}
+                    onClick={toggleDislike}>
+                    👎 {disliked ? "Disliked" : "Dislike"}{dislikeCount > 0 ? ` ${fmt(dislikeCount)}` : ""}
+                  </button>
+
                   <button style={button} onClick={shareVideo}>
                     ↗ Share
                   </button>
 
+                  {playing.allow_download === true && (
+                    <a
+                      href={downloadUrlOf(playing.video_url)}
+                      download
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        ...button, background: "#30303d",
+                        textDecoration: "none", display: "inline-flex",
+                        alignItems: "center", gap: 5
+                      }}
+                    >
+                      ⬇ Download
+                    </a>
+                  )}
+
                   <button style={button} onClick={loadPlaylists}>
                     ▣ Save
+                  </button>
+
+                  <button
+                    style={{ ...button, background: "#30303d" }}
+                    onClick={openReport}>
+                    ⚑ Report
                   </button>
 
                   {playing.user_id === userId && (
@@ -1754,6 +1900,65 @@ export default function App() {
             />
             <button style={button} onClick={addComment}>Post</button>
           </div>
+        </div>
+      )}
+
+      {showReport && target() && (
+        <div style={{
+          position: "fixed", inset: 0, zIndex: 50,
+          background: "rgba(0,0,0,0.8)",
+          display: "grid", placeItems: "center", padding: 16
+        }}>
+          <form
+            onSubmit={submitReport}
+            style={{
+              width: "100%", maxWidth: 440,
+              background: "#171722", border: "1px solid #39394b",
+              borderRadius: 14, padding: 20, color: "#fff"
+            }}
+          >
+            <h3 style={{ margin: "0 0 8px" }}>⚑ Report Video</h3>
+            <p style={{ margin: "0 0 10px", fontSize: 13, color: "#a1a1aa" }}>
+              {target()?.title}
+            </p>
+
+            <label style={{ fontSize: 13, color: "#d4d4d8" }}>कारण चुनें:</label>
+            <select
+              style={input}
+              value={reportReason}
+              onChange={e => setReportReason(e.target.value)}
+            >
+              <option value="spam">Spam या भ्रामक</option>
+              <option value="inappropriate">अनुचित सामग्री</option>
+              <option value="harassment">परेशान करना / Hate</option>
+              <option value="copyright">Copyright समस्या</option>
+              <option value="other">अन्य</option>
+            </select>
+
+            <textarea
+              style={{ ...input, minHeight: 80, resize: "vertical" }}
+              placeholder="अतिरिक्त जानकारी (वैकल्पिक)"
+              value={reportNote}
+              onChange={e => setReportNote(e.target.value)}
+            />
+
+            {reportMsg && (
+              <p style={{ color: "#fbbf24", fontSize: 13, lineHeight: 1.5, marginTop: 10 }}>
+                {reportMsg}
+              </p>
+            )}
+
+            <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+              <button type="submit" style={button}>Report भेजें</button>
+              <button
+                type="button"
+                style={{ ...button, background: "#30303d" }}
+                onClick={() => setShowReport(false)}
+              >
+                बंद करें
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
