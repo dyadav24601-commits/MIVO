@@ -33,13 +33,13 @@ type Playlist = {
 };
 
 const categories = [
-  "All", "Comedy", "Music", "Gaming", "Sports",
-  "Travel", "Nature", "Family"
+  "Comedy", "Music", "Gaming", "Sports", "Travel",
+  "Nature", "Family", "News", "Entertainment", "Tech"
 ];
 
 const topTabs = [
-  "Home", "Subs", "Music", "Live", "Gaming",
-  "Comedy", "Sports", "Travel", "Nature", "Family"
+  "All", "Trending", "News", "Entertainment", "Music",
+  "Live", "Comedy", "Sports", "Tech", "Gaming"
 ];
 
 const navigation = [
@@ -143,7 +143,9 @@ const P = {
   back: "M15 5l-7 7 7 7",
   plus: "M12 5v14M5 12h14",
   subs: "M4 6h16M6 3h12M4 9h16v11H4z",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
+  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
+  user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8"
 };
 
 const ShortsIcon = ({ size = 24 }: { size?: number }) => (
@@ -506,6 +508,8 @@ export default function App() {
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
+  const [showSearch, setShowSearch] = useState(false);
+  const [showNotifs, setShowNotifs] = useState(false);
 
   const [showAuth, setShowAuth] = useState(false);
   const [email, setEmail] = useState("");
@@ -1142,6 +1146,7 @@ export default function App() {
     setShowUpload(false);
     setShowAuth(false);
     setShowPlaylists(false);
+    setShowNotifs(false);
     setMessage("");
 
     if (tab === "Shorts") {
@@ -1159,23 +1164,11 @@ export default function App() {
   };
 
   const pickTab = (t: string) => {
-    if (t === "Home") {
-      go("Home");
-      setCategory("All");
-    } else if (t === "Subs") {
-      go("Subscriptions");
-    } else if (t === "Live") {
-      go("Live");
-    } else {
-      go("Home");
-      setCategory(t);
-    }
+    go("Home");
+    setCategory(t);
   };
 
   const tabSelected = (t: string) =>
-    t === "Home" ? active === "Home" && category === "All" :
-    t === "Subs" ? active === "Subscriptions" :
-    t === "Live" ? active === "Live" :
     active === "Home" && category === t;
 
   const filteredVideos = videos.filter(video => {
@@ -1190,17 +1183,22 @@ export default function App() {
       video.title.toLowerCase().includes(search.toLowerCase());
 
     const matchesCategory =
-      category === "All" || video.category === category;
+      category === "All" || category === "Trending" ||
+      video.category === category;
 
     return matchesTab && matchesSearch && matchesCategory;
   });
+
+  const feedVideos = category === "Trending"
+    ? [...filteredVideos].sort((a, b) => (b.views || 0) - (a.views || 0))
+    : filteredVideos;
 
   const showFeed = !playing && !showAuth && !showUpload &&
     !showPlaylists && !shortsOpen;
 
   const isHome = active === "Home" || active === "Explore";
-  const longs = filteredVideos.filter(v => !v.is_short);
-  const shortsF = filteredVideos.filter(v => v.is_short);
+  const longs = feedVideos.filter(v => !v.is_short);
+  const shortsF = feedVideos.filter(v => v.is_short);
 
   const rows: React.ReactNode[] = [];
   if (isHome) {
@@ -1286,20 +1284,30 @@ export default function App() {
         }
         .main { flex:1; min-width:0; padding:0 0 16px; }
         .pad { padding:16px; }
+        .topicon {
+          background:none; border:0; color:#fff;
+          width:40px; height:40px; border-radius:50%;
+          display:flex; align-items:center; justify-content:center;
+        }
+        .topicon:hover { background:#272727; }
         .tabs {
           position:sticky; top:56px; z-index:4;
-          background:#0f0f0f; display:flex; gap:22px;
-          overflow-x:auto; padding:0 14px;
+          background:#0f0f0f; display:flex; gap:8px;
+          overflow-x:auto; padding:8px 12px;
           scrollbar-width:none; border-bottom:1px solid #222;
         }
         .tabs::-webkit-scrollbar { display:none; }
         .tabs button {
-          background:none; border:0; color:#aaa;
-          font-size:15px; font-weight:600;
-          padding:12px 0 9px; white-space:nowrap;
-          border-bottom:3px solid transparent;
+          background:#272727; border:0; color:#eee;
+          font-size:13px; font-weight:600;
+          padding:7px 14px; white-space:nowrap;
+          border-radius:17px; border:1px solid #3a3a3a;
+          flex:none;
         }
-        .tabs button.on { color:#fff; border-bottom-color:#f00; }
+        .tabs button.pluspill {
+          background:#8b5cf6; border-color:#8b5cf6; color:#fff;
+        }
+        .tabs button.on { background:#fff; color:#000; border-color:#fff; }
         .feed {
           display:grid;
           grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
@@ -1369,11 +1377,11 @@ export default function App() {
           z-index:30;
         }
         .bottomnav button {
-          background:none; border:0; color:#aaa;
-          font-size:10px; display:flex; flex-direction:column;
-          align-items:center; gap:3px; flex:1;
+          background:none; border:0; color:#fff;
+          display:flex; align-items:center;
+          justify-content:center; flex:1; height:100%;
         }
-        .bottomnav button.on { color:#fff; }
+        .bottomnav button.on { color:#a78bfa; }
         .plusbtn {
           width:40px; height:40px; border-radius:50%;
           border:2px solid #fff; display:flex;
@@ -1473,30 +1481,58 @@ export default function App() {
           MIVO
         </strong>
 
-        <input
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder="Search videos..."
-          style={{
-            ...input, flex: 1, width: "auto", maxWidth: 480,
-            margin: 0, borderRadius: 20, padding: "9px 14px",
-            background: "#1c1c1c"
-          }}
-        />
-
         <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
-          {userId ?
-            <button style={{ ...button, padding: "8px 12px" }}
-              onClick={logOut}>Logout</button> :
-            <button style={{ ...button, padding: "8px 12px" }}
-              onClick={() => setShowAuth(true)}>Login</button>
-          }
-          <span className="hidem">
-            <button style={{ ...button, padding: "8px 12px" }}
-              onClick={openUpload}>+ Upload</button>
-          </span>
+          <button className="topicon" aria-label="Search"
+            onClick={() => { setShowSearch(s => !s); setShowNotifs(false); }}>
+            <Ic d={P.search} />
+          </button>
+          <button className="topicon" aria-label="Notifications"
+            onClick={() => { setShowNotifs(n => !n); setShowSearch(false); }}>
+            <Ic d={P.bell} />
+          </button>
         </div>
       </header>
+
+      {showSearch && (
+        <div style={{
+          position: "sticky", top: 56, zIndex: 4,
+          background: "#0f0f0f", padding: "8px 12px",
+          borderBottom: "1px solid #272727"
+        }}>
+          <input
+            autoFocus
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search videos..."
+            style={{
+              ...input, margin: 0, borderRadius: 20,
+              padding: "9px 14px", background: "#1c1c1c"
+            }}
+          />
+        </div>
+      )}
+
+      {showNotifs && (
+        <div style={{
+          position: "fixed", top: 60, right: 10, zIndex: 50,
+          width: 280, maxWidth: "calc(100vw - 20px)",
+          background: "#171722", border: "1px solid #39394b",
+          borderRadius: 12, padding: 14
+        }}>
+          <div style={{
+            display: "flex", justifyContent: "space-between",
+            alignItems: "center", marginBottom: 6
+          }}>
+            <strong>Notifications</strong>
+            <button style={{
+              background: "none", border: 0, color: "#fff", fontSize: 18
+            }} onClick={() => setShowNotifs(false)}>✕</button>
+          </div>
+          <p style={{ color: "#aaa", fontSize: 13, margin: 0 }}>
+            अभी कोई नई सूचना नहीं है।
+          </p>
+        </div>
+      )}
 
       <div className="layout">
         <aside className="side">
@@ -1515,7 +1551,8 @@ export default function App() {
 
           {showFeed && (
             <div className="tabs">
-              <button onClick={openUpload} style={{ color: "#fff" }}>＋</button>
+              <button onClick={openUpload} aria-label="Upload"
+                style={{ color: "#fff", fontSize: 18 }} className="pluspill">＋</button>
               {topTabs.map(t => (
                 <button key={t}
                   className={tabSelected(t) ? "on" : ""}
@@ -1803,6 +1840,43 @@ export default function App() {
                 <h2 style={{ padding: "16px 16px 0", margin: 0 }}>{active}</h2>
               )}
 
+              {active === "Your Channel" && (
+                <div className="pad">
+                  <div style={{
+                    display: "flex", alignItems: "center", gap: 12,
+                    background: "#1c1c1c", padding: 14, borderRadius: 12
+                  }}>
+                    {userId ? (
+                      <>
+                        <Avatar id={userId} size={48} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 600 }}>{userEmail}</div>
+                          <div style={{ fontSize: 12, color: "#aaa" }}>
+                            {handleOf(userId)}
+                          </div>
+                        </div>
+                        <button
+                          style={{ ...button, background: "#30303d", padding: "8px 14px" }}
+                          onClick={logOut}>
+                          Logout
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ flex: 1, color: "#aaa", fontSize: 14 }}>
+                          प्रोफ़ाइल देखने के लिए Login करें।
+                        </div>
+                        <button
+                          style={{ ...button, padding: "8px 14px" }}
+                          onClick={() => setShowAuth(true)}>
+                          Login
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {active === "Series" && (
                 <p className="pad" style={{ color: "#aaa" }}>
                   Series के लिए अलग Series और Episodes database की जरूरत है।
@@ -1964,24 +2038,19 @@ export default function App() {
 
       <nav className="bottomnav">
         <button className={active === "Home" && !shortsOpen ? "on" : ""}
-          onClick={() => go("Home")}>
-          <Ic d={P.home} /> Home
+          aria-label="Home" onClick={() => go("Home")}>
+          <Ic d={P.home} />
         </button>
         <button className={shortsOpen ? "on" : ""}
-          onClick={() => go("Shorts")}>
-          <ShortsIcon /> Shorts
+          aria-label="Shorts" onClick={() => go("Shorts")}>
+          <ShortsIcon />
         </button>
-        <button onClick={openUpload}>
+        <button aria-label="Create" onClick={openUpload}>
           <span className="plusbtn"><Ic d={P.plus} /></span>
         </button>
-        <button className={active === "Subscriptions" ? "on" : ""}
-          onClick={() => go("Subscriptions")}>
-          <Ic d={P.subs} /> Subscriptions
-        </button>
         <button className={active === "Your Channel" ? "on" : ""}
-          onClick={() => go("Your Channel")}>
-          {userId ? <Avatar id={userId} size={26} /> : <Ic d={P.search} />}
-          You
+          aria-label="Profile" onClick={() => go("Your Channel")}>
+          {userId ? <Avatar id={userId} size={26} /> : <Ic d={P.user} />}
         </button>
       </nav>
     </div>
