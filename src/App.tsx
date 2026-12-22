@@ -1539,27 +1539,37 @@ export default function App() {
   };
 
   const hideShort = (video: Video) => {
-    setHiddenShorts(prev => {
-      const next = [...new Set([...prev, video.id])];
-      try {
-        localStorage.setItem("mivo_hidden_shorts", JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-    setShortsList(prev => prev.filter(v => v.id !== video.id));
-    setMessage("यह Short अब feed में नहीं दिखाया जाएगा।");
+    const nextHidden = [...new Set([...hiddenShorts, video.id])];
+    setHiddenShorts(nextHidden);
+    try {
+      localStorage.setItem("mivo_hidden_shorts", JSON.stringify(nextHidden));
+    } catch {}
+    const remaining = shortsList.filter(v => v.id !== video.id);
+    if (remaining.length === 0) {
+      closeShorts();
+      setMessage("अब कोई और Short उपलब्ध नहीं है।");
+    } else {
+      setShortsList(remaining);
+      setShortsStart(s => Math.min(s, remaining.length - 1));
+      setMessage("यह Short अब feed में नहीं दिखाया जाएगा।");
+    }
   };
 
   const blockChannelShorts = (video: Video) => {
-    setBlockedChannels(prev => {
-      const next = [...new Set([...prev, video.user_id])];
-      try {
-        localStorage.setItem("mivo_blocked_channels", JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-    setShortsList(prev => prev.filter(v => v.user_id !== video.user_id));
-    setMessage(`${channelNameOf(video)} के Shorts अब recommend नहीं होंगे।`);
+    const nextBlocked = [...new Set([...blockedChannels, video.user_id])];
+    setBlockedChannels(nextBlocked);
+    try {
+      localStorage.setItem("mivo_blocked_channels", JSON.stringify(nextBlocked));
+    } catch {}
+    const remaining = shortsList.filter(v => v.user_id !== video.user_id);
+    if (remaining.length === 0) {
+      closeShorts();
+      setMessage(`${channelNameOf(video)} के Shorts अब recommend नहीं होंगे।`);
+    } else {
+      setShortsList(remaining);
+      setShortsStart(s => Math.min(s, remaining.length - 1));
+      setMessage(`${channelNameOf(video)} के Shorts अब recommend नहीं होंगे।`);
+    }
   };
 
   const logIn = async () => {
@@ -2641,7 +2651,6 @@ export default function App() {
     onComment: () => setShowComments(true),
     onSave: () => {
       if (curShort) toggleWatchLater(curShort.id);
-      loadPlaylists();
     },
     onShare: shareVideo,
     onReport: openReport,
@@ -4968,7 +4977,7 @@ export default function App() {
 
       {showReport && target() && (
         <div style={{
-          position: "fixed", inset: 0, zIndex: 50,
+          position: "fixed", inset: 0, zIndex: 85,
           background: "rgba(0,0,0,0.8)",
           display: "grid", placeItems: "center", padding: 16
         }}>

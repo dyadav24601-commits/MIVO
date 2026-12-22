@@ -203,10 +203,13 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   }
 
   const baseUrl = supabaseUrl.replace(/\/+$/, "");
-  const headers = {
+  // Supabase's new sb_secret_* keys are NOT JWTs and must be sent on the `apikey` header only.
+  // Legacy JWT service_role keys (eyJ...) still accept Authorization: Bearer.
+  const isLegacyJwt = serviceKey.startsWith("eyJ");
+  const headers: Record<string, string> = {
     apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    "Content-Type": "application/json"
+    "Content-Type": "application/json",
+    ...(isLegacyJwt ? { Authorization: `Bearer ${serviceKey}` } : {})
   };
 
   try {
