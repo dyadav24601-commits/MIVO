@@ -166,6 +166,7 @@ export default function ChannelProfile({
   const [tab, setTab] = useState<TabId>("videos");
   const [subCount, setSubCount] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
+  const [subError, setSubError] = useState("");
 
   const channelVideos = videos.filter(v => v.user_id === channelId);
   const longVideos = channelVideos.filter(v => !v.is_short);
@@ -181,8 +182,7 @@ export default function ChannelProfile({
     .filter((v): v is ChannelVideo => Boolean(v));
 
   const topVideos = [...channelVideos]
-    .sort((a, b) => Number(b.views || 0) - Number(a.views || 0))
-    .slice(0, 5);
+    .sort((a, b) => Number(b.views || 0) - Number(a.views || 0));
 
   useEffect(() => {
     setTab(longVideos.length > 0 || shortVideos.length === 0 ? "videos" : "shorts");
@@ -222,6 +222,7 @@ export default function ChannelProfile({
   const toggleSub = async () => {
     if (!supabase || !onRequireLogin()) return;
     if (currentUserId === channelId) return;
+    setSubError("");
 
     if (subscribed) {
       const { error } = await supabase
@@ -229,7 +230,10 @@ export default function ChannelProfile({
         .delete()
         .eq("user_id", currentUserId)
         .eq("channel_id", channelId);
-      if (error) return alert(error.message);
+      if (error) {
+        setSubError("Unsubscribe error: " + error.message);
+        return;
+      }
       setSubscribed(false);
       setSubCount(c => Math.max(0, c - 1));
     } else {
@@ -237,7 +241,10 @@ export default function ChannelProfile({
         user_id: currentUserId,
         channel_id: channelId
       });
-      if (error) return alert(error.message);
+      if (error) {
+        setSubError("Subscribe error: " + error.message);
+        return;
+      }
       setSubscribed(true);
       setSubCount(c => c + 1);
     }
@@ -342,6 +349,12 @@ export default function ChannelProfile({
         )}
       </div>
 
+      {subError && (
+        <p style={{ color: "#fca5a5", fontSize: 12.5, padding: "0 16px", margin: "4px 0 0" }}>
+          {subError}
+        </p>
+      )}
+
       <div className="ch-tabs" style={{ overflowX: "auto", scrollbarWidth: "none" }}>
         <button
           type="button"
@@ -433,13 +446,21 @@ export default function ChannelProfile({
                 className="shelfcard"
                 onClick={() => onOpenShort(v, shortVideos)}
               >
-                <video
-                  src={`${v.video_url}#t=0.5`}
-                  poster={v.thumbnail_url || undefined}
-                  preload="metadata"
-                  muted
-                  playsInline
-                />
+                {v.thumbnail_url ? (
+                  <img
+                    src={v.thumbnail_url}
+                    alt={v.title}
+                    loading="lazy"
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
+                ) : (
+                  <video
+                    src={`${v.video_url}#t=0.5`}
+                    preload="metadata"
+                    muted
+                    playsInline
+                  />
+                )}
                 <div className="shelftitle">
                   <div className="shelf-name">{v.title}</div>
                   <div className="shelf-views">{fmt(v.views || 0)} views</div>

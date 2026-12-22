@@ -1369,6 +1369,9 @@ export default function App() {
   });
 
   const [showPlaylists, setShowPlaylists] = useState(false);
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
+  const [playlistVideoIds, setPlaylistVideoIds] = useState<string[]>([]);
+  const [playlistBusy, setPlaylistBusy] = useState(false);
 
   const [aiBusy, setAiBusy] = useState(false);
   const [aiPack, setAiPack] = useState<AIPack | null>(null);
@@ -2607,12 +2610,66 @@ export default function App() {
       .order("created_at", { ascending: false });
 
     if (error) {
-      alert(error.message);
+      setMessage("Playlists load error: " + error.message);
       return;
     }
 
     setPlaylists((data || []) as Playlist[]);
+    setActivePlaylistId(null);
+    setPlaylistVideoIds([]);
     setShowPlaylists(true);
+  };
+
+  const openPlaylist = async (playlistId: string) => {
+    if (!supabase || !requireLogin()) return;
+    setActivePlaylistId(playlistId);
+    setPlaylistBusy(true);
+    try {
+      const { data, error } = await supabase.from("playlist_videos")
+        .select("video_id")
+        .eq("playlist_id", playlistId);
+      if (error) {
+        setMessage("Playlist videos load error: " + error.message);
+        setPlaylistVideoIds([]);
+      } else {
+        setPlaylistVideoIds((data || []).map((r: { video_id: string }) => r.video_id));
+      }
+    } finally {
+      setPlaylistBusy(false);
+    }
+  };
+
+  const removeFromPlaylist = async (playlistId: string, videoId: string) => {
+    if (!supabase || !requireLogin()) return;
+    const { error } = await supabase.from("playlist_videos")
+      .delete()
+      .eq("playlist_id", playlistId)
+      .eq("video_id", videoId);
+    if (error) {
+      setMessage("Remove error: " + error.message);
+      return;
+    }
+    setPlaylistVideoIds(prev => prev.filter(id => id !== videoId));
+    setMessage("Video playlist से हटा दिया गया।");
+  };
+
+  const deletePlaylist = async (playlistId: string) => {
+    if (!supabase || !requireLogin()) return;
+    if (!window.confirm("क्या आप यह playlist हटाना चाहते हैं?")) return;
+    const { error } = await supabase.from("video_playlists")
+      .delete()
+      .eq("id", playlistId)
+      .eq("user_id", userId);
+    if (error) {
+      setMessage("Playlist delete error: " + error.message);
+      return;
+    }
+    setPlaylists(prev => prev.filter(p => p.id !== playlistId));
+    if (activePlaylistId === playlistId) {
+      setActivePlaylistId(null);
+      setPlaylistVideoIds([]);
+    }
+    setMessage("Playlist हटा दी गई।");
   };
 
   const createPlaylist = async () => {
@@ -2624,7 +2681,10 @@ export default function App() {
       name: playlistName.trim()
     });
 
-    if (error) return alert(error.message);
+    if (error) {
+      setMessage("Playlist create error: " + error.message);
+      return;
+    }
 
     setPlaylistName("");
     await loadPlaylists();
@@ -2641,12 +2701,12 @@ export default function App() {
     });
 
     if (error) {
-      alert(error.message);
+      setMessage("Save to playlist error: " + error.message);
       return;
     }
 
     setShowPlaylists(false);
-    alert("Video playlist में सेव हो गया।");
+    setMessage("Video playlist में सेव हो गया।");
   };
 
   const deleteVideo = async (video: Video) => {
@@ -5055,37 +5115,160 @@ export default function App() {
                 display: "grid", placeItems: "center"
               } : undefined}
             >
-              <div style={{ maxWidth: 550, background: "#171722", padding: 20, borderRadius: 14 }}>
-                <h2>My Playlists</h2>
+              <div style={{ maxWidth: 550, width: "100%", background: "#171722", padding: 20, borderRadius: 14 }}>
+                {(() => {
+                  const selectedPl = playlists.find(p => p.id === activePlaylistId) || null;
+                  if (selectedPl) {
+                    const plVideos = playlistVideoIds
+                      .map(id => videos.find(v => v.id === id))
+                      .filter((v): v is Video => Boolean(v));
+                    return (
+                      <>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
+                          <h2 style={{ margin: 0 }}>{selectedPl.name}</h2>
+                          <button
+                            style={{ ...button, background: "#30303d", margin: 0, padding: "7px 14px" }}
+                            onClick={() => { setActivePlaylistId(null); setPlaylistVideoIds([]); }}
+                          >
+                            ‹ All Playlists
+                          </button>
+                        </div>
 
-                <input style={input}
-                  placeholder="New Playlist Name"
-                  value={playlistName}
-                  onChange={e => setPlaylistName(e.target.value)}
-                />
+                        {playlistBusy ? (
+                          <p style={{ color: "#aaa", fontSize: 13 }}>Loading videos...</p>
+                        ) : plVideos.length === 0 ? (
+                          <p style={{ color: "#aaa", fontSize: 13 }}>इस playlist में अभी कोई वीडियो नहीं है।</p>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                            {plVideos.map(v => (
+                              <div
+                                key={v.id}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 10,
+                                  padding: 10,
+                                  background: "#252535",
+                                  borderRadius: 10
+                                }}
+                              >
+                                <div
+                                  style={{ minWidth: 0, flex: 1, cursor: "pointer" }}
+                                  onClick={() => {
+                                    setShowPlaylists(false);
+                                    if (v.is_short) openShorts(v, plVideos.filter(x => x.is_short));
+                                    else openVideo(v, plVideos);
+                                  }}
+                                >
+                                  <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                    {v.title}
+                                  </div>
+                                  <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
+                                    {v.is_short ? "Short" : "Video"} · {fmt(v.views || 0)} views
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  style={{ ...button, background: "#3b2230", color: "#fecaca", margin: 0, padding: "6px 10px", fontSize: 12 }}
+                                  onClick={() => removeFromPlaylist(selectedPl.id, v.id)}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
-                <button style={button} onClick={createPlaylist}>
-                  + Create Playlist
-                </button>
+                        <button
+                          style={{ ...button, background: "#30303d", marginTop: 14 }}
+                          onClick={() => setShowPlaylists(false)}
+                        >
+                          Back
+                        </button>
+                      </>
+                    );
+                  }
 
-                {playlists.map(p => (
-                  <div key={p.id}
-                    style={{ padding: 12, background: "#252535", marginTop: 10, borderRadius: 8 }}>
-                    <span>{p.name}</span>
+                  return (
+                    <>
+                      <h2 style={{ marginTop: 0 }}>My Playlists</h2>
 
-                    {(playing || curShort) && (
-                      <button style={button}
-                        onClick={() => saveToPlaylist(p.id)}>
-                        Add Current Video
+                      <input style={input}
+                        placeholder="New Playlist Name"
+                        value={playlistName}
+                        onChange={e => setPlaylistName(e.target.value)}
+                      />
+
+                      <button style={button} onClick={createPlaylist}>
+                        + Create Playlist
                       </button>
-                    )}
-                  </div>
-                ))}
 
-                <button style={{ ...button, background: "#30303d" }}
-                  onClick={() => setShowPlaylists(false)}>
-                  Back
-                </button>
+                      {playlists.length === 0 ? (
+                        <p style={{ color: "#aaa", fontSize: 13, marginTop: 12 }}>
+                          अभी कोई playlist नहीं है। ऊपर नया नाम लिखकर बनाएँ।
+                        </p>
+                      ) : (
+                        playlists.map(p => (
+                          <div
+                            key={p.id}
+                            style={{
+                              padding: 12,
+                              background: "#252535",
+                              marginTop: 10,
+                              borderRadius: 10,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              flexWrap: "wrap"
+                            }}
+                          >
+                            <span
+                              style={{ fontWeight: 600, cursor: "pointer", flex: 1, minWidth: 120 }}
+                              onClick={() => openPlaylist(p.id)}
+                            >
+                              {p.name}
+                            </span>
+
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                style={{ ...button, background: "#36364a", margin: 0, padding: "6px 12px", fontSize: 12 }}
+                                onClick={() => openPlaylist(p.id)}
+                              >
+                                Open
+                              </button>
+
+                              {(playing || curShort) && (
+                                <button
+                                  type="button"
+                                  style={{ ...button, margin: 0, padding: "6px 12px", fontSize: 12 }}
+                                  onClick={() => saveToPlaylist(p.id)}
+                                >
+                                  + Add Current
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                style={{ ...button, background: "#3b2230", color: "#fecaca", margin: 0, padding: "6px 10px", fontSize: 12 }}
+                                onClick={() => deletePlaylist(p.id)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+
+                      <button style={{ ...button, background: "#30303d", marginTop: 14 }}
+                        onClick={() => setShowPlaylists(false)}>
+                        Back
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             </section>
           )}
