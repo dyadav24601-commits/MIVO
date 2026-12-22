@@ -1119,13 +1119,19 @@ export default function App() {
     }
   });
 
+  const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [videoPreview, setVideoPreview] = useState("");
   const [thumbFile, setThumbFile] = useState<File | null>(null);
   const [thumbPreview, setThumbPreview] = useState("");
   const [title, setTitle] = useState("");
+  const [uploadDescription, setUploadDescription] = useState("");
+  const [uploadVisibility, setUploadVisibility] = useState<"public" | "unlisted" | "private">("public");
+  const [allowDownload, setAllowDownload] = useState(false);
   const [uploadCategory, setUploadCategory] = useState("Comedy");
   const [uploadKind, setUploadKind] = useState("long");
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadMsg, setUploadMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1653,23 +1659,127 @@ export default function App() {
     } catch {}
   };
 
-  const resetUploadForm = () => {
+  const clearVideo = () => {
+    if (videoPreview) {
+      try { URL.revokeObjectURL(videoPreview); } catch {}
+    }
     setFile(null);
-    clearThumb();
-    setTitle("");
-    setAiPack(null);
-    setAiNote("");
-    setUploadMsg("");
+    setVideoPreview("");
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  const openUpload = () => {
+  const onPickVideo = (selected: File | null) => {
+    clearVideo();
+    if (!selected) return;
+    if (!selected.type.startsWith("video/")) {
+      setUploadMsg("सही वीडियो फाइल चुनें (MP4 / WebM / MOV)।");
+      return;
+    }
+    if (selected.size > 50 * 1024 * 1024) {
+      setUploadMsg("वीडियो 50 MB से छोटा होना चाहिए।");
+      return;
+    }
+    setUploadMsg("");
+    setFile(selected);
+    try {
+      setVideoPreview(URL.createObjectURL(selected));
+    } catch {}
+  };
+
+  const resetUploadForm = () => {
+    clearVideo();
+    clearThumb();
+    setTitle("");
+    setUploadDescription("");
+    setUploadVisibility("public");
+    setAllowDownload(false);
+    setUploadProgress(0);
+    setAiPack(null);
+    setAiNote("");
+    setUploadMsg("");
+  };
+
+  const openCreateSheet = () => {
     if (!requireLogin()) return;
+    setShowCreateSheet(true);
+  };
+
+  const openUploadWithKind = (kind: "long" | "short") => {
+    setShowCreateSheet(false);
+    if (!requireLogin()) return;
+    setUploadKind(kind);
     setPlaying(null);
     setShortsOpen(false);
     setShowComments(false);
     setShowUpload(true);
     setShowAuth(false);
+  };
+
+  const openUpload = () => {
+    openCreateSheet();
+  };
+
+  // Upload file to Supabase Storage with real-time XHR progress (falls back cleanly to SDK upload)
+  const uploadToStorageWithProgress = async (
+    bucket: string,
+    path: string,
+    blob: File,
+    contentType: string,
+    onProgress: (pct: number) => void
+  ): Promise<{ error: { message: string } | null }> => {
+    const sb = supabase;
+    if (!sb) return { error: { message: "Supabase configured नहीं है।" } };
+    const sbUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/+$/, "");
+    const sbKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+
+    if (sbUrl && sbKey) {
+      try {
+        const { data: sessionData } = await sb.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (token) {
+          const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+          const endpoint = `${sbUrl}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`;
+          const xhrResult = await new Promise<{ ok: boolean; status: number; message: string }>(resolve => {
+            const xhr = new XMLHttpRequest();
+            xhr.open("POST", endpoint, true);
+            xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+            xhr.setRequestHeader("apikey", sbKey);
+            xhr.setRequestHeader("x-upsert", "false");
+            xhr.setRequestHeader("Content-Type", contentType);
+            xhr.upload.onprogress = evt => {
+              if (evt.lengthComputable && evt.total > 0) {
+                onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+              }
+            };
+            xhr.onload = () => {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                onProgress(100);
+                resolve({ ok: true, status: xhr.status, message: "" });
+              } else {
+                let msg = `Upload failed (${xhr.status})`;
+                try {
+                  const parsed = JSON.parse(xhr.responseText);
+                  msg = parsed?.message || parsed?.error || msg;
+                } catch {}
+                resolve({ ok: false, status: xhr.status, message: msg });
+              }
+            };
+            xhr.onerror = () => resolve({ ok: false, status: 0, message: "Network error during upload." });
+            xhr.send(blob);
+          });
+          if (xhrResult.ok) return { error: null };
+          return { error: { message: xhrResult.message } };
+        }
+      } catch {
+        // Fall through to standard SDK upload
+      }
+    }
+
+    const { error } = await sb.storage
+      .from(bucket)
+      .upload(path, blob, { contentType, upsert: false });
+    if (!error) onProgress(100);
+    return { error: error ? { message: error.message } : null };
   };
 
   const uploadVideo = async () => {
@@ -1703,6 +1813,7 @@ export default function App() {
     }
 
     setBusy(true);
+    setUploadProgress(2);
     setUploadMsg("Uploading video...");
 
     let uploadedVideoPath: string | null = null;
@@ -1713,14 +1824,16 @@ export default function App() {
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
       const videoPath = `${userId}/${folder}/${Date.now()}-${safeName}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from("videos")
-        .upload(videoPath, file, {
-          contentType: file.type || "video/mp4",
-          upsert: false
-        });
+      const { error: uploadError } = await uploadToStorageWithProgress(
+        "videos",
+        videoPath,
+        file,
+        file.type || "video/mp4",
+        pct => setUploadProgress(Math.max(2, Math.round(pct * (thumbFile ? 0.8 : 0.92))))
+      );
 
       if (uploadError) {
+        setUploadProgress(0);
         setUploadMsg("Video upload error: " + uploadError.message);
         return;
       }
@@ -1736,17 +1849,19 @@ export default function App() {
         const safeThumbName = thumbFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const thumbPath = `${userId}/thumbnails/${Date.now()}-${safeThumbName}`;
 
-        const { error: thumbError } = await supabase.storage
-          .from("videos")
-          .upload(thumbPath, thumbFile, {
-            contentType: thumbFile.type || "image/jpeg",
-            upsert: false
-          });
+        const { error: thumbError } = await uploadToStorageWithProgress(
+          "videos",
+          thumbPath,
+          thumbFile,
+          thumbFile.type || "image/jpeg",
+          pct => setUploadProgress(80 + Math.round(pct * 0.14))
+        );
 
         if (thumbError) {
           if (uploadedVideoPath) {
             await supabase.storage.from("videos").remove([uploadedVideoPath]).catch(() => {});
           }
+          setUploadProgress(0);
           setUploadMsg("Thumbnail upload error: " + thumbError.message);
           return;
         }
@@ -1758,26 +1873,46 @@ export default function App() {
         thumbnailUrl = thumbPublicData.publicUrl;
       }
 
+      setUploadProgress(96);
       setUploadMsg("Saving video...");
 
-      const { error } = await supabase.from("videos").insert({
+      const basePayload = {
         user_id: userId,
         title: title.trim(),
+        description: uploadDescription.trim() || null,
         category: uploadCategory,
         is_short: uploadKind === "short",
         video_url: videoPublicData.publicUrl,
-        thumbnail_url: thumbnailUrl
+        thumbnail_url: thumbnailUrl,
+        allow_download: allowDownload
+      };
+
+      let { error } = await supabase.from("videos").insert({
+        ...basePayload,
+        visibility: uploadVisibility
       });
+
+      // Safe fallback if public.videos does not yet have a `visibility` column
+      if (
+        error &&
+        /visibility/i.test(error.message) &&
+        /(column|schema cache|does not exist)/i.test(error.message)
+      ) {
+        const retry = await supabase.from("videos").insert(basePayload);
+        error = retry.error;
+      }
 
       if (error) {
         const toRemove = [uploadedVideoPath, uploadedThumbPath].filter((p): p is string => Boolean(p));
         if (toRemove.length > 0) {
           await supabase.storage.from("videos").remove(toRemove).catch(() => {});
         }
+        setUploadProgress(0);
         setUploadMsg("Save error: " + error.message);
         return;
       }
 
+      setUploadProgress(100);
       resetUploadForm();
       setShowUpload(false);
       setActive("Home");
@@ -1785,6 +1920,7 @@ export default function App() {
       await loadVideos();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Upload failed.";
+      setUploadProgress(0);
       setUploadMsg("Upload error: " + msg);
     } finally {
       setBusy(false);
@@ -4443,10 +4579,97 @@ export default function App() {
                   e.preventDefault();
                   if (!busy) uploadVideo();
                 }}
-                style={{ maxWidth: 560, background: "#171722", padding: 20, borderRadius: 14 }}
+                style={{
+                  maxWidth: 560,
+                  margin: "0 auto",
+                  background: "#171722",
+                  border: "1px solid #2e2e3d",
+                  padding: 18,
+                  borderRadius: 16
+                }}
               >
-                <h2 style={{ marginTop: 0 }}>Upload Video</h2>
-                <p style={{ color: "#a1a1aa", fontSize: 13, marginTop: 0 }}>{userEmail}</p>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <h2 style={{ margin: 0, fontSize: 19 }}>
+                      {uploadKind === "short" ? "Create a Short" : "Upload a Video"}
+                    </h2>
+                    <p style={{ color: "#a1a1aa", fontSize: 12.5, margin: "3px 0 0" }}>
+                      {uploadKind === "short" ? "9:16 Vertical Short" : "16:9 Long Video"} · {userEmail}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close upload"
+                    disabled={busy}
+                    onClick={() => {
+                      resetUploadForm();
+                      setShowUpload(false);
+                    }}
+                    style={{
+                      background: "#252535",
+                      color: "#fff",
+                      border: 0,
+                      borderRadius: "50%",
+                      width: 34,
+                      height: 34,
+                      cursor: "pointer",
+                      fontSize: 16,
+                      flex: "none"
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {/* Live Video Preview Player at top */}
+                {videoPreview && (
+                  <div style={{
+                    position: "relative",
+                    marginBottom: 14,
+                    background: "#09090f",
+                    borderRadius: 12,
+                    overflow: "hidden",
+                    border: "1px solid #39394b",
+                    display: "flex",
+                    justifyContent: "center"
+                  }}>
+                    <video
+                      src={videoPreview}
+                      poster={thumbPreview || undefined}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      style={{
+                        width: "100%",
+                        maxWidth: uploadKind === "short" ? 240 : "100%",
+                        maxHeight: uploadKind === "short" ? 360 : 300,
+                        aspectRatio: uploadKind === "short" ? "9 / 16" : "16 / 9",
+                        objectFit: "contain",
+                        display: "block",
+                        background: "#000"
+                      }}
+                    />
+                    {!busy && (
+                      <button
+                        type="button"
+                        onClick={clearVideo}
+                        aria-label="Remove video"
+                        style={{
+                          ...button,
+                          margin: 0,
+                          padding: "4px 10px",
+                          fontSize: 12,
+                          background: "rgba(15,15,20,0.82)",
+                          position: "absolute",
+                          top: 8,
+                          right: 8
+                        }}
+                      >
+                        ✕ Change
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 6 }}>
                   Video File (MP4 / WebM / MOV, max 50 MB)
@@ -4455,8 +4678,9 @@ export default function App() {
                   ref={fileRef}
                   type="file"
                   accept="video/*"
+                  disabled={busy}
                   style={{ width: "100%", color: "#ddd", fontSize: 13 }}
-                  onChange={e => setFile(e.target.files?.[0] || null)}
+                  onChange={e => onPickVideo(e.target.files?.[0] || null)}
                 />
                 {file && (
                   <p style={{ color: "#c4b5fd", fontSize: 12, margin: "6px 0 0" }}>
@@ -4471,6 +4695,7 @@ export default function App() {
                   ref={thumbRef}
                   type="file"
                   accept="image/*"
+                  disabled={busy}
                   style={{ width: "100%", color: "#ddd", fontSize: 13 }}
                   onChange={e => onPickThumb(e.target.files?.[0] || null)}
                 />
@@ -4511,8 +4736,9 @@ export default function App() {
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "stretch", marginTop: 14 }}>
                   <input
                     style={{ ...input, marginTop: 0, flex: "1 1 220px" }}
-                    placeholder="Video Title"
+                    placeholder={uploadKind === "short" ? "Short Title" : "Video Title"}
                     value={title}
+                    disabled={busy}
                     onChange={e => setTitle(e.target.value)}
                   />
                   <button
@@ -4522,7 +4748,7 @@ export default function App() {
                       background: "#30303d", border: "1px solid #8b5cf6",
                       opacity: aiBusy ? 0.6 : 1
                     }}
-                    disabled={aiBusy}
+                    disabled={aiBusy || busy}
                     onClick={runUploadAI}>
                     {aiBusy ? "✨ ..." : "✨ AI Auto-Chapters & Tags"}
                   </button>
@@ -4580,30 +4806,105 @@ export default function App() {
                   <p style={{ color: "#fbbf24", fontSize: 13, marginTop: 8 }}>{aiNote}</p>
                 )}
 
-                <select style={input} value={uploadCategory}
-                  onChange={e => setUploadCategory(e.target.value)}>
-                  {categories.filter(c => c !== "All").map(c =>
-                    <option key={c}>{c}</option>
-                  )}
-                </select>
-
-                <select style={input} value={uploadKind}
-                  onChange={e => setUploadKind(e.target.value)}>
-                  <option value="long">Long Video (16:9)</option>
-                  <option value="short">Short Video (9:16)</option>
-                </select>
-
-                <label style={{
-                  display: "flex", alignItems: "center", gap: 8,
-                  marginTop: 12, color: "#a1a1aa", fontSize: 13
-                }}>
-                  <input type="checkbox" disabled checked={false} />
-                  <span>
-                    Allow Download (डेटाबेस में <code>allow_download</code> कॉलम जोड़ने की मंज़ूरी के बाद चालू होगा)
-                  </span>
+                <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 12 }}>
+                  Description
+                  <textarea
+                    style={{
+                      ...input,
+                      marginTop: 6,
+                      minHeight: 82,
+                      resize: "vertical",
+                      fontFamily: "inherit"
+                    }}
+                    placeholder="Add description..."
+                    value={uploadDescription}
+                    disabled={busy}
+                    maxLength={2000}
+                    onChange={e => setUploadDescription(e.target.value)}
+                  />
                 </label>
 
-                {uploadMsg && (
+                <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 10 }}>
+                  Visibility
+                  <select
+                    style={{ ...input, marginTop: 6 }}
+                    value={uploadVisibility}
+                    disabled={busy}
+                    onChange={e => setUploadVisibility(e.target.value as "public" | "unlisted" | "private")}
+                  >
+                    <option value="public">Public</option>
+                    <option value="unlisted">Unlisted</option>
+                    <option value="private">Private</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 10 }}>
+                  Category
+                  <select
+                    style={{ ...input, marginTop: 6 }}
+                    value={uploadCategory}
+                    disabled={busy}
+                    onChange={e => setUploadCategory(e.target.value)}
+                  >
+                    {categories.filter(c => c !== "All").map(c =>
+                      <option key={c}>{c}</option>
+                    )}
+                  </select>
+                </label>
+
+                <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 10 }}>
+                  Format
+                  <select
+                    style={{ ...input, marginTop: 6 }}
+                    value={uploadKind}
+                    disabled={busy}
+                    onChange={e => setUploadKind(e.target.value)}
+                  >
+                    <option value="long">Long Video (16:9)</option>
+                    <option value="short">Short Video (9:16)</option>
+                  </select>
+                </label>
+
+                <label style={{
+                  display: "flex", alignItems: "center", gap: 10,
+                  marginTop: 14, color: "#e4e4e7", fontSize: 13.5, cursor: "pointer"
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={allowDownload}
+                    disabled={busy}
+                    onChange={e => setAllowDownload(e.target.checked)}
+                    style={{ width: 17, height: 17, accentColor: "#8b5cf6" }}
+                  />
+                  <span>Allow Download</span>
+                </label>
+
+                {/* Real Upload Progress Bar */}
+                {(busy || uploadProgress > 0) && (
+                  <div style={{ marginTop: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: "#c4b5fd", marginBottom: 6 }}>
+                      <span>{uploadMsg || "Uploading..."}</span>
+                      <strong>{uploadProgress}%</strong>
+                    </div>
+                    <div style={{
+                      width: "100%",
+                      height: 8,
+                      borderRadius: 999,
+                      background: "#262637",
+                      overflow: "hidden"
+                    }}>
+                      <div style={{
+                        width: `${Math.max(0, Math.min(100, uploadProgress))}%`,
+                        height: "100%",
+                        borderRadius: 999,
+                        background: "linear-gradient(90deg, #7c3aed, #a78bfa)",
+                        transition: "width 180ms ease"
+                      }} />
+                    </div>
+                  </div>
+                )}
+
+                {!busy && uploadMsg && uploadProgress === 0 && (
                   <p style={{
                     fontSize: 13,
                     marginTop: 10,
@@ -4613,14 +4914,32 @@ export default function App() {
                   </p>
                 )}
 
-                <div style={{ marginTop: 10 }}>
-                  <button type="submit" style={button} disabled={busy}>
-                    {busy ? "Uploading..." : "Publish Video"}
+                <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
+                  <button
+                    type="submit"
+                    style={{
+                      ...button,
+                      flex: 1,
+                      margin: 0,
+                      borderRadius: 22,
+                      padding: "11px 18px",
+                      fontWeight: 700,
+                      opacity: busy ? 0.7 : 1
+                    }}
+                    disabled={busy}
+                  >
+                    {busy ? `Uploading ${uploadProgress}%...` : uploadKind === "short" ? "Upload Short" : "Publish Video"}
                   </button>
 
                   <button
                     type="button"
-                    style={{ ...button, background: "#30303d" }}
+                    style={{
+                      ...button,
+                      background: "#30303d",
+                      margin: 0,
+                      borderRadius: 22,
+                      padding: "11px 18px"
+                    }}
                     disabled={busy}
                     onClick={() => {
                       resetUploadForm();
@@ -5515,6 +5834,60 @@ export default function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {showCreateSheet && (
+        <div
+          className="sheet-backdrop"
+          onClick={() => setShowCreateSheet(false)}
+          style={{ zIndex: 80 }}
+        >
+          <div className="yt-sheet" onClick={e => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="yt-sheet-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 18px 12px" }}>
+              <span style={{ fontSize: 17, fontWeight: 700, color: "#fff" }}>Create</span>
+              <button
+                type="button"
+                aria-label="Close create menu"
+                onClick={() => setShowCreateSheet(false)}
+                style={{ background: "none", border: 0, color: "#fff", fontSize: 19, cursor: "pointer", padding: 4 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => openUploadWithKind("short")}
+            >
+              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#c4b5fd" }}>
+                <ShortsIcon size={20} />
+              </span>
+              <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+                <span style={{ fontWeight: 600 }}>Create a Short</span>
+                <span style={{ fontSize: 12, color: "#a1a1aa" }}>9:16 vertical short video</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => openUploadWithKind("long")}
+            >
+              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#c4b5fd" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 16V4m0 0l-4 4m4-4l4 4" />
+                  <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+                <span style={{ fontWeight: 600 }}>Upload a Video</span>
+                <span style={{ fontSize: 12, color: "#a1a1aa" }}>16:9 long video</span>
+              </span>
+            </button>
+          </div>
         </div>
       )}
 
