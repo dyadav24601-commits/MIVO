@@ -19,6 +19,7 @@ import YTVideoPlayer, {
 import ChannelProfile from "./components/ChannelProfile";
 import AIStudioPanel from "./components/AIStudioPanel";
 import VideoAnalyticsModal from "./components/VideoAnalyticsModal";
+import EditProfileModal, { type EditableProfile } from "./components/EditProfileModal";
 import {
   trackImpression,
   trackViewStart,
@@ -237,15 +238,33 @@ const ShortsIcon = ({ size = 24 }: { size?: number }) => (
   </svg>
 );
 
-const Avatar = ({ id, name, size = 36 }:
-  { id: string; name?: string | null; size?: number }) => {
-  const label = (name?.trim() || handleOf(id).slice(1)).charAt(0).toUpperCase();
+const initialOf = (name?: string | null, id = "u") => {
+  const cleaned = (name || "").trim().replace(/^@+/, "");
+  if (cleaned) return cleaned.charAt(0).toUpperCase();
+  return handleOf(id).replace(/^@+/, "").charAt(0).toUpperCase() || "U";
+};
+
+const Avatar = ({ id, name, avatarUrl, size = 36 }:
+  { id: string; name?: string | null; avatarUrl?: string | null; size?: number }) => {
+  const label = initialOf(name, id);
+  if (avatarUrl) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name || label}
+        style={{
+          width: size, height: size, borderRadius: "50%",
+          objectFit: "cover", flex: "none", display: "block"
+        }}
+      />
+    );
+  }
   return (
     <div style={{
       width: size, height: size, borderRadius: "50%",
       background: colorOf(id), flex: "none",
       display: "flex", alignItems: "center", justifyContent: "center",
-      fontWeight: 700, fontSize: size * 0.42
+      fontWeight: 700, fontSize: size * 0.42, color: "#fff"
     }}>
       {label}
     </div>
@@ -253,7 +272,7 @@ const Avatar = ({ id, name, size = 36 }:
 };
 
 /* ---------- Home feed: long video card (1.5s thumbnail -> autoplay with sound or muted fallback) ---------- */
-function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, alwaysReadDuration }: {
+function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, alwaysReadDuration, displayName, avatarUrl }: {
   video: Video;
   onOpen: (v: Video) => void;
   onChannel: (v: Video) => void;
@@ -261,6 +280,8 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
   onAnalytics?: (v: Video) => void;
   autoPreview?: boolean;
   alwaysReadDuration?: boolean;
+  displayName?: string;
+  avatarUrl?: string;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const vidRef = useRef<HTMLVideoElement>(null);
@@ -407,10 +428,15 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
         <button
           type="button"
           className="avatar-btn"
-          aria-label={`Open ${channelNameOf(video)}`}
+          aria-label={`Open ${displayName || channelNameOf(video)}`}
           onClick={e => { e.stopPropagation(); onChannel(video); }}
         >
-          <Avatar id={video.user_id} name={video.channel_name} size={36} />
+          <Avatar
+            id={video.user_id}
+            name={displayName || video.channel_name}
+            avatarUrl={avatarUrl || undefined}
+            size={36}
+          />
         </button>
         <div className="feedtext" onClick={() => onOpen(video)}>
           <div className="feedtitle">{video.title}</div>
@@ -419,7 +445,7 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
               className="ch-link"
               onClick={e => { e.stopPropagation(); onChannel(video); }}
             >
-              {channelNameOf(video)}
+              {displayName || channelNameOf(video)}
             </span>
             {" · "}{fmt(video.views || 0)} views · {timeAgo(video.created_at)}
           </div>
@@ -1212,6 +1238,12 @@ export default function App() {
   const [userEmail, setUserEmail] = useState("");
   const [userDisplayName, setUserDisplayName] = useState("");
   const [userAvatarUrl, setUserAvatarUrl] = useState("");
+  const [userUsername, setUserUsername] = useState("");
+  const [userAbout, setUserAbout] = useState("");
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [profilesMap, setProfilesMap] = useState<
+    Record<string, { full_name?: string | null; username?: string | null; about?: string | null; avatar_url?: string | null }>
+  >({});
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
@@ -1386,11 +1418,15 @@ export default function App() {
           console.warn("Session restore warning:", error.message);
           return;
         }
-        const meta = data.session?.user.user_metadata as { full_name?: string; name?: string; avatar_url?: string } | undefined;
+        const meta = data.session?.user.user_metadata as
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | undefined;
         setUserId(data.session?.user.id ?? null);
         setUserEmail(data.session?.user.email ?? "");
         setUserDisplayName(meta?.full_name || meta?.name || "");
         setUserAvatarUrl(meta?.avatar_url || "");
+        setUserUsername(meta?.username || "");
+        setUserAbout(meta?.about || "");
       })
       .catch(err => {
         console.warn("Session restore error:", err);
@@ -1399,15 +1435,33 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
         if (!mounted) return;
-        const meta = session?.user.user_metadata as { full_name?: string; name?: string; avatar_url?: string } | undefined;
+        const meta = session?.user.user_metadata as
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | undefined;
         setUserId(session?.user.id ?? null);
         setUserEmail(session?.user.email ?? "");
         setUserDisplayName(meta?.full_name || meta?.name || "");
         setUserAvatarUrl(meta?.avatar_url || "");
+        setUserUsername(meta?.username || "");
+        setUserAbout(meta?.about || "");
       }
     );
 
+    const loadProfiles = async () => {
+      if (!supabase) return;
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, full_name, username, about, avatar_url");
+      if (error || !data || !mounted) return;
+      const next: Record<string, { full_name?: string | null; username?: string | null; about?: string | null; avatar_url?: string | null }> = {};
+      for (const row of data as { id: string; full_name?: string | null; username?: string | null; about?: string | null; avatar_url?: string | null }[]) {
+        next[row.id] = row;
+      }
+      setProfilesMap(next);
+    };
+
     loadVideos();
+    loadProfiles();
 
     return () => {
       mounted = false;
@@ -1599,8 +1653,20 @@ export default function App() {
       }
 
       if (data.session?.user) {
-        setUserId(data.session.user.id);
-        setUserEmail(data.session.user.email ?? cleanEmail);
+        const u = data.session.user;
+        const meta = u.user_metadata as
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | undefined;
+        const displayName = meta?.full_name || meta?.name || (u.email ? u.email.split("@")[0] : handleOf(u.id));
+        setUserId(u.id);
+        setUserEmail(u.email ?? cleanEmail);
+        setUserDisplayName(meta?.full_name || meta?.name || "");
+        setUserAvatarUrl(meta?.avatar_url || "");
+        setUserUsername(meta?.username || "");
+        setUserAbout(meta?.about || "");
+        setActive("Your Channel");
+        setSelectedChannel({ id: u.id, name: displayName });
+        loadMySubCount(u.id);
       }
       setShowAuth(false);
       setAuthMsg("");
@@ -2543,6 +2609,22 @@ export default function App() {
     setCategory(t);
   };
 
+  const profileInfoOf = (uid: string, fallbackName?: string | null) => {
+    const p = profilesMap[uid];
+    const isMe = Boolean(userId && uid === userId);
+    const name =
+      (isMe ? userDisplayName : "") ||
+      p?.full_name?.trim() ||
+      fallbackName?.trim() ||
+      (isMe && userEmail ? userEmail.split("@")[0] : "") ||
+      handleOf(uid);
+    const uname = (isMe ? userUsername : "") || p?.username?.trim() || "";
+    const handle = uname ? `@${uname.replace(/^@+/, "")}` : handleOf(uid);
+    const avatarUrl = (isMe ? userAvatarUrl : "") || p?.avatar_url?.trim() || "";
+    const about = (isMe ? userAbout : "") || p?.about?.trim() || "";
+    return { name, handle, avatarUrl, about };
+  };
+
   const tabSelected = (t: string) =>
     active === "Home" && category === t;
 
@@ -2598,6 +2680,8 @@ export default function App() {
           autoPreview={!playing}
           onOpen={x => openVideo(x)}
           onChannel={x => openChannel(x)}
+          displayName={profileInfoOf(v.user_id, v.channel_name).name}
+          avatarUrl={profileInfoOf(v.user_id, v.channel_name).avatarUrl}
           onMore={x => setMoreVideo(x)}
           onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
         />
@@ -2628,6 +2712,8 @@ export default function App() {
           video={v}
           onOpen={x => openVideo(x)}
           onChannel={x => openChannel(x)}
+          displayName={profileInfoOf(v.user_id, v.channel_name).name}
+          avatarUrl={profileInfoOf(v.user_id, v.channel_name).avatarUrl}
           onMore={x => setMoreVideo(x)}
           onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
         />
@@ -4366,8 +4452,13 @@ export default function App() {
                           background: "none", border: 0, color: "#fff", padding: 0, fontWeight: 600, fontSize: 13
                         }}
                       >
-                        <Avatar id={playing.user_id} name={playing.channel_name} size={26} />
-                        <span>{channelNameOf(playing)}</span>
+                        <Avatar
+                          id={playing.user_id}
+                          name={profileInfoOf(playing.user_id, playing.channel_name).name}
+                          avatarUrl={profileInfoOf(playing.user_id, playing.channel_name).avatarUrl}
+                          size={26}
+                        />
+                        <span>{profileInfoOf(playing.user_id, playing.channel_name).name}</span>
                       </button>
                       <button
                         type="button"
@@ -4538,43 +4629,39 @@ export default function App() {
             </section>
           )}
 
-          {selectedChannel && (
-            <ChannelProfile
-              channelId={selectedChannel.id}
-              channelName={
-                selectedChannel.id === userId && userDisplayName
-                  ? userDisplayName
-                  : selectedChannel.name
-              }
-              handle={handleOf(selectedChannel.id)}
-              color={colorOf(selectedChannel.id)}
-              avatarLetter={
-                (selectedChannel.id === userId && userDisplayName
-                  ? userDisplayName
-                  : selectedChannel.name
-                ).charAt(0).toUpperCase()
-              }
-              avatarUrl={selectedChannel.id === userId ? userAvatarUrl || undefined : undefined}
-              videos={videos}
-              isOwner={selectedChannel.id === userId}
-              currentUserId={userId}
-              userEmail={userEmail}
-              historyIds={history}
-              watchLaterIds={watchLater}
-              onRemoveWatchLater={toggleWatchLater}
-              onOpenPlaylists={loadPlaylists}
-              onAnalytics={v => setAnalyticsVideo(v as Video)}
-              fmt={fmt}
-              timeAgo={timeAgo}
-              fmtTime={fmtTime}
-              onBack={() => setSelectedChannel(null)}
-              onOpenVideo={v => playVideo(v)}
-              onOpenShort={(v, list) => openShorts(v, list)}
-              onMoreVideo={v => setMoreVideo(v)}
-              onRequireLogin={requireLogin}
-              onLogout={logOut}
-            />
-          )}
+          {selectedChannel && (() => {
+            const pInfo = profileInfoOf(selectedChannel.id, selectedChannel.name);
+            return (
+              <ChannelProfile
+                channelId={selectedChannel.id}
+                channelName={pInfo.name}
+                handle={pInfo.handle}
+                color={colorOf(selectedChannel.id)}
+                avatarLetter={initialOf(pInfo.name, selectedChannel.id)}
+                avatarUrl={pInfo.avatarUrl || undefined}
+                about={pInfo.about || undefined}
+                videos={videos}
+                isOwner={selectedChannel.id === userId}
+                currentUserId={userId}
+                userEmail={userEmail}
+                historyIds={history}
+                watchLaterIds={watchLater}
+                onRemoveWatchLater={toggleWatchLater}
+                onOpenPlaylists={loadPlaylists}
+                onEditProfile={() => setEditProfileOpen(true)}
+                onAnalytics={v => setAnalyticsVideo(v as Video)}
+                fmt={fmt}
+                timeAgo={timeAgo}
+                fmtTime={fmtTime}
+                onBack={() => setSelectedChannel(null)}
+                onOpenVideo={v => playVideo(v)}
+                onOpenShort={(v, list) => openShorts(v, list)}
+                onMoreVideo={v => setMoreVideo(v)}
+                onRequireLogin={requireLogin}
+                onLogout={logOut}
+              />
+            );
+          })()}
 
           {showPlaylists && (
             <section
@@ -4868,7 +4955,12 @@ export default function App() {
                     style={{ alignSelf: "flex-start", marginTop: 2 }}
                     onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
                   >
-                    <Avatar id={comment.user_id} size={32} />
+                    <Avatar
+                      id={comment.user_id}
+                      name={profileInfoOf(comment.user_id).name}
+                      avatarUrl={profileInfoOf(comment.user_id).avatarUrl}
+                      size={32}
+                    />
                   </button>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 12, color: "#a1a1aa" }}>
@@ -4876,7 +4968,7 @@ export default function App() {
                         className="ch-link"
                         onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
                       >
-                        {handleOf(comment.user_id)}
+                        {profileInfoOf(comment.user_id).name}
                       </span>
                       {" · "}{timeAgo(comment.created_at)}
                     </div>
@@ -5076,7 +5168,16 @@ export default function App() {
           aria-label="Profile"
           onClick={() => go("Your Channel")}
         >
-          {userId ? <Avatar id={userId} size={22} /> : <Ic d={P.user} size={22} />}
+          {userId ? (
+            <Avatar
+              id={userId}
+              name={userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))}
+              avatarUrl={userAvatarUrl || undefined}
+              size={22}
+            />
+          ) : (
+            <Ic d={P.user} size={22} />
+          )}
           <span className="bn-label">Profile</span>
         </button>
       </nav>
@@ -5087,6 +5188,39 @@ export default function App() {
           currentUserId={userId}
           fmt={fmt}
           onClose={() => setAnalyticsVideo(null)}
+        />
+      )}
+
+      {editProfileOpen && userId && (
+        <EditProfileModal
+          userId={userId}
+          color={colorOf(userId)}
+          initial={{
+            fullName: userDisplayName || (userEmail ? userEmail.split("@")[0] : ""),
+            username: userUsername || "",
+            about: userAbout || "",
+            avatarUrl: userAvatarUrl || ""
+          }}
+          onSaved={(updated: EditableProfile) => {
+            setUserDisplayName(updated.fullName);
+            setUserUsername(updated.username);
+            setUserAbout(updated.about);
+            setUserAvatarUrl(updated.avatarUrl);
+            setProfilesMap(prev => ({
+              ...prev,
+              [userId]: {
+                full_name: updated.fullName,
+                username: updated.username,
+                about: updated.about,
+                avatar_url: updated.avatarUrl
+              }
+            }));
+            setSelectedChannel(prev =>
+              prev && prev.id === userId ? { ...prev, name: updated.fullName } : prev
+            );
+            setMessage("Profile update हो गया!");
+          }}
+          onClose={() => setEditProfileOpen(false)}
         />
       )}
     </div>

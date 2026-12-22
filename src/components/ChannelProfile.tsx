@@ -25,6 +25,7 @@ type Props = {
   color: string;
   avatarLetter: string;
   avatarUrl?: string;
+  about?: string;
   videos: ChannelVideo[];
   isOwner: boolean;
   currentUserId: string | null;
@@ -33,6 +34,7 @@ type Props = {
   watchLaterIds?: string[];
   onRemoveWatchLater?: (id: string) => void;
   onOpenPlaylists?: () => void;
+  onEditProfile?: () => void;
   fmt: (n: number) => string;
   timeAgo: (d: string) => string;
   fmtTime: (s: number) => string;
@@ -141,6 +143,7 @@ export default function ChannelProfile({
   color,
   avatarLetter,
   avatarUrl,
+  about,
   videos,
   isOwner,
   currentUserId,
@@ -149,6 +152,7 @@ export default function ChannelProfile({
   watchLaterIds = [],
   onRemoveWatchLater,
   onOpenPlaylists,
+  onEditProfile,
   fmt,
   timeAgo,
   fmtTime,
@@ -270,7 +274,7 @@ export default function ChannelProfile({
             />
           ) : (
             <div className="ch-avatar" style={{ background: color }}>
-              {avatarLetter}
+              {(avatarLetter || "U").replace(/^@+/, "").charAt(0).toUpperCase() || "U"}
             </div>
           )}
         </div>
@@ -287,6 +291,11 @@ export default function ChannelProfile({
           {isOwner && userEmail && (
             <div className="ch-email">{userEmail}</div>
           )}
+          {about && (
+            <p style={{ margin: "6px 0 0", fontSize: 13, color: "#d4d4d8", lineHeight: 1.45 }}>
+              {about}
+            </p>
+          )}
         </div>
       </div>
 
@@ -301,9 +310,20 @@ export default function ChannelProfile({
           </button>
         ) : (
           <>
+            {onEditProfile && (
+              <button
+                type="button"
+                className="ch-sub-btn"
+                style={{ width: "auto", padding: "10px 18px" }}
+                onClick={onEditProfile}
+              >
+                Edit profile
+              </button>
+            )}
             <button
               type="button"
-              className="ch-sub-btn"
+              className="ch-sub-btn is-sub"
+              style={{ width: "auto", padding: "10px 18px" }}
               onClick={() => setTab("dashboard")}
             >
               📊 Creator Studio
@@ -312,7 +332,7 @@ export default function ChannelProfile({
               <button
                 type="button"
                 className="ch-sub-btn is-sub"
-                style={{ width: "auto", padding: "10px 20px" }}
+                style={{ width: "auto", padding: "10px 18px" }}
                 onClick={onLogout}
               >
                 Logout
