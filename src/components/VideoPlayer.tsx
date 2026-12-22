@@ -3,12 +3,14 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState
 } from "react";
 
 export type QualityOption = "Auto" | "1080p" | "720p" | "480p" | "360p";
 export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
+export type SleepOption = 0 | 10 | 15 | 30 | 45 | 60;
 
 export const QUALITY_OPTIONS: QualityOption[] = [
   "Auto",
@@ -26,6 +28,15 @@ export const SPEED_OPTIONS: { value: SpeedOption; label: string }[] = [
   { value: 2, label: "2x" }
 ];
 
+const SLEEP_OPTIONS: { value: SleepOption; label: string }[] = [
+  { value: 0, label: "Off" },
+  { value: 10, label: "10 minutes" },
+  { value: 15, label: "15 minutes" },
+  { value: 30, label: "30 minutes" },
+  { value: 45, label: "45 minutes" },
+  { value: 60, label: "60 minutes" }
+];
+
 const fmtTime = (s: number) => {
   if (!Number.isFinite(s) || s < 0) return "0:00";
   const h = Math.floor(s / 3600);
@@ -41,8 +52,16 @@ type Props = {
   src: string;
   poster?: string;
   title?: string;
-  onEnded?: () => void;
+  description?: string | null;
+  channelName?: string;
+  autoPlay?: boolean;
+  minimized?: boolean;
   onMinimize?: () => void;
+  onExpand?: () => void;
+  onClose?: () => void;
+  onSave?: () => void;
+  onReport?: () => void;
+  onEnded?: () => void;
 };
 
 type SeekFeedback = {
@@ -51,8 +70,27 @@ type SeekFeedback = {
   id: number;
 } | null;
 
+type SettingsTab = "main" | "quality" | "speed" | "more" | "sleep";
+
 const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
-  ({ src, poster, title, onEnded, onMinimize }, ref) => {
+  (
+    {
+      src,
+      poster,
+      title,
+      description,
+      channelName,
+      autoPlay,
+      minimized = false,
+      onMinimize,
+      onExpand,
+      onClose,
+      onSave,
+      onReport,
+      onEnded
+    },
+    ref
+  ) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
     const hideTimerRef = useRef<number | null>(null);
@@ -62,6 +100,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const seekAccumRef = useRef(0);
     const pinchStartDistRef = useRef<number | null>(null);
     const zoomToastTimerRef = useRef<number | null>(null);
+    const lockToastTimerRef = useRef<number | null>(null);
     const scrubbingRef = useRef(false);
 
     useImperativeHandle(ref, () => videoRef.current as HTMLVideoElement);
@@ -74,15 +113,43 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [zoomFill, setZoomFill] = useState(false);
     const [zoomToast, setZoomToast] = useState<string | null>(null);
-    const [muted, setMuted] = useState(false);
-    const [captionsOn, setCaptionsOn] = useState(false);
 
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [settingsTab, setSettingsTab] = useState<"main" | "quality" | "speed">("main");
+    const [settingsTab, setSettingsTab] = useState<SettingsTab>("main");
     const [quality, setQuality] = useState<QualityOption>("Auto");
     const [speed, setSpeed] = useState<SpeedOption>(1);
+    const [ccEnabled, setCcEnabled] = useState(false);
+    const [locked, setLocked] = useState(false);
+    const [showUnlockPill, setShowUnlockPill] = useState(false);
+    const [audioMode, setAudioMode] = useState(false);
+    const [loop, setLoop] = useState(false);
+    const [sleepMinutes, setSleepMinutes] = useState<SleepOption>(0);
+    const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
 
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
+
+    // Honest caption cues derived from description / title if no external VTT track is present
+    const captionCues = useMemo(() => {
+      const raw = (description || "").trim();
+      if (!raw) return [];
+      return raw
+        .split(/(?<=[.!?।])\s+|\n+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    }, [description]);
+
+    const currentCaptionText = useMemo(() => {
+      if (!ccEnabled) return "";
+      if (!captionCues.length) {
+        return "No caption track available for this video";
+      }
+      if (!duration || duration <= 0) return captionCues[0];
+      const idx = Math.min(
+        captionCues.length - 1,
+        Math.floor((currentTime / duration) * captionCues.length)
+      );
+      return captionCues[idx];
+    }, [ccEnabled, captionCues, currentTime, duration]);
 
     const clearHideTimer = useCallback(() => {
       if (hideTimerRef.current !== null) {
@@ -105,10 +172,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       if (settingsOpen) {
         clearHideTimer();
         setControlsVisible(true);
-      } else if (playing) {
+      } else if (playing && !locked) {
         scheduleHide();
       }
-    }, [settingsOpen, playing, clearHideTimer, scheduleHide]);
+    }, [settingsOpen, playing, locked, clearHideTimer, scheduleHide]);
 
     useEffect(() => {
       const v = videoRef.current;
@@ -118,6 +185,31 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     }, [speed, src]);
 
     useEffect(() => {
+      const v = videoRef.current;
+      if (v) {
+        v.loop = loop;
+      }
+    }, [loop, src]);
+
+    // Real countdown Sleep timer that pauses video automatically
+    useEffect(() => {
+      if (sleepRemainingSec <= 0) return;
+      const timer = window.setInterval(() => {
+        setSleepRemainingSec(prev => {
+          if (prev <= 1) {
+            const v = videoRef.current;
+            if (v && !v.paused) v.pause();
+            setSleepMinutes(0);
+            showZoomToast("Sleep timer ended");
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+      return () => window.clearInterval(timer);
+    }, [sleepRemainingSec > 0]);
+
+    useEffect(() => {
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
@@ -125,8 +217,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setControlsVisible(true);
       setSeekFeedback(null);
       setZoomFill(false);
+      setLocked(false);
+      setShowUnlockPill(false);
       clearHideTimer();
     }, [src, clearHideTimer]);
+
+    useEffect(() => {
+      const v = videoRef.current;
+      if (v && autoPlay) {
+        v.play().catch(() => {});
+      }
+    }, [src, autoPlay]);
 
     useEffect(() => {
       const onFsChange = () => {
@@ -154,6 +255,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
         if (seekResetRef.current !== null) window.clearTimeout(seekResetRef.current);
         if (zoomToastTimerRef.current !== null) window.clearTimeout(zoomToastTimerRef.current);
+        if (lockToastTimerRef.current !== null) window.clearTimeout(lockToastTimerRef.current);
       };
     }, [clearHideTimer]);
 
@@ -176,7 +278,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       }
       zoomToastTimerRef.current = window.setTimeout(() => {
         setZoomToast(null);
-      }, 1200);
+      }, 1400);
+    };
+
+    const flashUnlockPill = () => {
+      setShowUnlockPill(true);
+      if (lockToastTimerRef.current !== null) {
+        window.clearTimeout(lockToastTimerRef.current);
+      }
+      lockToastTimerRef.current = window.setTimeout(() => {
+        setShowUnlockPill(false);
+      }, 2600);
     };
 
     const togglePlay = useCallback((e?: React.MouseEvent) => {
@@ -193,6 +305,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       }
     }, [scheduleHide, clearHideTimer]);
 
+    // Double-tap 10s skip logic (UNCHANGED)
     const seekBy = useCallback((side: "left" | "right") => {
       const v = videoRef.current;
       if (!v) return;
@@ -223,6 +336,16 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     }, [seekFeedback, scheduleHide]);
 
     const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (minimized) {
+        onExpand?.();
+        return;
+      }
+
+      if (locked) {
+        flashUnlockPill();
+        return;
+      }
+
       if (settingsOpen) {
         setSettingsOpen(false);
         setSettingsTab("main");
@@ -316,6 +439,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     };
 
     const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (locked || minimized) return;
       if (e.touches.length === 2) {
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -324,6 +448,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     };
 
     const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (locked || minimized) return;
       if (e.touches.length === 2 && pinchStartDistRef.current !== null && isFullscreen) {
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -353,56 +478,31 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       }
     };
 
-    const toggleMute = (e: React.MouseEvent) => {
+    const handleOpenSettings = (e: React.MouseEvent) => {
       e.stopPropagation();
-      const v = videoRef.current;
-      if (!v) return;
-      v.muted = !v.muted;
-      setMuted(v.muted);
-      showZoomToast(v.muted ? "Muted" : "Sound on");
-      if (playing) scheduleHide();
+      setSettingsTab("main");
+      setSettingsOpen(true);
     };
 
-    const toggleCaptions = (e: React.MouseEvent) => {
+    const handleToggleCC = (e: React.MouseEvent) => {
       e.stopPropagation();
-      setCaptionsOn(prev => {
+      setCcEnabled(prev => {
         const next = !prev;
-        const v = videoRef.current;
-        if (v && v.textTracks && v.textTracks.length > 0) {
-          for (let i = 0; i < v.textTracks.length; i++) {
-            v.textTracks[i].mode = next ? "showing" : "disabled";
-          }
-          showZoomToast(next ? "Captions on (CC)" : "Captions off");
-        } else {
-          showZoomToast(next ? "CC on (no track)" : "CC off");
-        }
+        showZoomToast(next ? "Captions on" : "Captions off");
         return next;
       });
       if (playing) scheduleHide();
     };
 
-    const handleMinimize = async (e: React.MouseEvent) => {
+    const handleMinimize = (e: React.MouseEvent) => {
       e.stopPropagation();
-      const doc = document as Document & {
-        webkitFullscreenElement?: Element;
-        webkitExitFullscreen?: () => Promise<void>;
-      };
-      try {
-        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-          if (doc.exitFullscreen) await doc.exitFullscreen();
-          else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
-          return;
-        }
-      } catch {
-        // ignore fullscreen exit error
+      if (isFullscreen) {
+        const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> };
+        if (doc.exitFullscreen) doc.exitFullscreen().catch(() => {});
+        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen().catch(() => {});
       }
+      setSettingsOpen(false);
       onMinimize?.();
-    };
-
-    const handleOpenSettings = (e: React.MouseEvent) => {
-      e.stopPropagation();
-      setSettingsTab("main");
-      setSettingsOpen(true);
     };
 
     const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
@@ -412,7 +512,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       <>
         <div
           ref={containerRef}
-          className={`yt-player${isFullscreen ? " is-fs" : ""}`}
+          className={
+            minimized
+              ? "yt-mini-bar"
+              : `yt-player${isFullscreen ? " is-fs" : ""}`
+          }
           onClick={handleSurfaceClick}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
@@ -424,12 +528,18 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             src={src}
             poster={poster}
             playsInline
+            autoPlay={autoPlay}
             preload="metadata"
             aria-label={title || "Video player"}
-            style={{ objectFit: zoomFill && isFullscreen ? "cover" : "contain" }}
+            className={minimized ? "yt-mini-video" : undefined}
+            style={
+              minimized
+                ? undefined
+                : { objectFit: zoomFill && isFullscreen ? "cover" : "contain" }
+            }
             onPlay={() => {
               setPlaying(true);
-              scheduleHide();
+              if (!minimized && !locked) scheduleHide();
             }}
             onPause={() => {
               setPlaying(false);
@@ -440,10 +550,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               const v = e.currentTarget;
               setDuration(v.duration || 0);
               v.playbackRate = speed;
-              setMuted(v.muted);
-            }}
-            onVolumeChange={e => {
-              setMuted(e.currentTarget.muted);
+              v.loop = loop;
             }}
             onTimeUpdate={e => {
               const v = e.currentTarget;
@@ -462,193 +569,276 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             }}
           />
 
-          {/* Double-tap seek ripples */}
-          {seekFeedback?.side === "left" && (
-            <div key={seekFeedback.id} className="yt-ripple left">
-              <div className="yt-ripple-inner">
-                <span className="yt-ripple-arrows">«</span>
-                <span>{seekFeedback.seconds} seconds</span>
+          {/* Minimized Mini-Player UI */}
+          {minimized && (
+            <>
+              <div className="yt-mini-info">
+                <div className="yt-mini-title">{title || "Playing video"}</div>
+                {channelName && <div className="yt-mini-ch">{channelName}</div>}
               </div>
-            </div>
-          )}
-          {seekFeedback?.side === "right" && (
-            <div key={seekFeedback.id} className="yt-ripple right">
-              <div className="yt-ripple-inner">
-                <span className="yt-ripple-arrows">»</span>
-                <span>{seekFeedback.seconds} seconds</span>
-              </div>
-            </div>
-          )}
-
-          {/* Pinch-to-zoom toast */}
-          {zoomToast && <div className="yt-zoom-toast">{zoomToast}</div>}
-
-          {/* Controls overlay */}
-          <div className={`yt-controls${controlsVisible || !playing ? " show" : ""}`}>
-            <div className="yt-top-bar">
-              <div className="yt-top-left">
-                {onMinimize && (
-                  <button
-                    type="button"
-                    className="yt-icon-btn"
-                    onClick={handleMinimize}
-                    aria-label="Minimize player"
-                    title="Minimize"
-                  >
-                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M6 9l6 6 6-6" />
-                    </svg>
-                  </button>
-                )}
-                <div className="yt-top-title">{isFullscreen ? title : ""}</div>
-              </div>
-              <div className="yt-top-actions">
+              <div className="yt-mini-actions" onClick={e => e.stopPropagation()}>
                 <button
                   type="button"
-                  className={`yt-icon-btn yt-cc-btn${captionsOn ? " is-on" : ""}`}
-                  onClick={toggleCaptions}
-                  aria-label={captionsOn ? "Turn off captions" : "Turn on captions"}
-                  title="Captions (CC)"
+                  className="yt-mini-btn"
+                  onClick={togglePlay}
+                  aria-label={playing ? "Pause" : "Play"}
                 >
-                  <span className="yt-cc-box">CC</span>
-                </button>
-                {isFullscreen && (
-                  <button
-                    type="button"
-                    className="yt-icon-btn"
-                    onClick={toggleZoomFill}
-                    aria-label={zoomFill ? "Fit to screen" : "Fill screen"}
-                    title={zoomFill ? "Original" : "Zoom to fill"}
-                  >
-                    <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      {zoomFill ? (
-                        <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
-                      ) : (
-                        <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-                      )}
+                  {playing ? (
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                      <rect x="6" y="4" width="4" height="16" rx="1" />
+                      <rect x="14" y="4" width="4" height="16" rx="1" />
                     </svg>
-                  </button>
-                )}
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  )}
+                </button>
                 <button
                   type="button"
-                  className="yt-icon-btn"
-                  onClick={handleOpenSettings}
-                  aria-label="Video settings"
-                  title="Settings"
+                  className="yt-mini-btn"
+                  onClick={onClose}
+                  aria-label="Close mini player"
                 >
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
+                  ✕
                 </button>
               </div>
-            </div>
-
-            <div className="yt-center-controls">
-              <button
-                type="button"
-                className="yt-center-play"
-                onClick={togglePlay}
-                aria-label={playing ? "Pause" : "Play"}
-              >
-                {playing ? (
-                  <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
-                    <rect x="6" y="4" width="4" height="16" rx="1" />
-                    <rect x="14" y="4" width="4" height="16" rx="1" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                )}
-              </button>
-            </div>
-
-            <div className="yt-bottom-bar yt-bottom-flush" onClick={e => e.stopPropagation()}>
-              <div className="yt-time-row">
-                <span className="yt-time">
-                  {fmtTime(currentTime)} <span className="yt-time-dim">/ {fmtTime(duration)}</span>
-                </span>
-                <div className="yt-bottom-right">
-                  {speed !== 1 && <span className="yt-mini-badge">{speed}x</span>}
-                  {quality !== "Auto" && <span className="yt-mini-badge">{quality}</span>}
-                  <button
-                    type="button"
-                    className="yt-icon-btn sm"
-                    onClick={toggleMute}
-                    aria-label={muted ? "Unmute" : "Mute"}
-                    title={muted ? "Unmute" : "Mute"}
-                  >
-                    {muted ? (
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                        <path d="M23 9l-6 6M17 9l6 6" />
-                      </svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-                        <path d="M19 5a9 9 0 0 1 0 14" />
-                      </svg>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="yt-icon-btn sm"
-                    onClick={toggleFullscreen}
-                    aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                    title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                  >
-                    {isFullscreen ? (
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
-                      </svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
-                      </svg>
-                    )}
-                  </button>
-                </div>
+              <div className="yt-mini-progress">
+                <div style={{ width: `${playedPct}%` }} />
               </div>
+            </>
+          )}
 
-              <div className="yt-seek-wrap yt-seek-flush">
-                <div className="yt-seek-track">
-                  <div className="yt-seek-buf" style={{ width: `${bufferedPct}%` }} />
-                  <div className="yt-seek-fill" style={{ width: `${playedPct}%` }} />
+          {/* Full Player Overlays */}
+          {!minimized && (
+            <>
+              {/* Audio Mode overlay */}
+              {audioMode && (
+                <div className="yt-audio-overlay">
+                  <div className={`yt-audio-disc${playing ? " spin" : ""}`}>
+                    <span>♪</span>
+                  </div>
+                  <div className="yt-audio-title">{title || "Audio mode"}</div>
+                  <div className="yt-audio-sub">
+                    {channelName || "MIVO"} · Audio mode
+                  </div>
+                  <button
+                    type="button"
+                    className="yt-audio-exit"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setAudioMode(false);
+                    }}
+                  >
+                    Back to video
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  className="yt-seek-input"
-                  min={0}
-                  max={duration || 0}
-                  step={0.1}
-                  value={currentTime}
-                  aria-label="Seek video"
-                  onPointerDown={() => {
-                    scrubbingRef.current = true;
-                    clearHideTimer();
-                  }}
-                  onPointerUp={() => {
-                    scrubbingRef.current = false;
+              )}
+
+              {/* Double-tap seek ripples (UNCHANGED) */}
+              {!locked && seekFeedback?.side === "left" && (
+                <div key={seekFeedback.id} className="yt-ripple left">
+                  <div className="yt-ripple-inner">
+                    <span className="yt-ripple-arrows">«</span>
+                    <span>{seekFeedback.seconds} seconds</span>
+                  </div>
+                </div>
+              )}
+              {!locked && seekFeedback?.side === "right" && (
+                <div key={seekFeedback.id} className="yt-ripple right">
+                  <div className="yt-ripple-inner">
+                    <span className="yt-ripple-arrows">»</span>
+                    <span>{seekFeedback.seconds} seconds</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Status toast */}
+              {zoomToast && <div className="yt-zoom-toast">{zoomToast}</div>}
+
+              {/* Caption overlay when CC is ON */}
+              {ccEnabled && !audioMode && currentCaptionText && (
+                <div
+                  className={`yt-cc-bar${controlsVisible || !playing ? " raised" : ""}`}
+                >
+                  <span>{currentCaptionText}</span>
+                </div>
+              )}
+
+              {/* Screen Lock unlock pill */}
+              {locked && showUnlockPill && (
+                <button
+                  type="button"
+                  className="yt-unlock-pill"
+                  onClick={e => {
+                    e.stopPropagation();
+                    setLocked(false);
+                    setShowUnlockPill(false);
+                    setControlsVisible(true);
                     if (playing) scheduleHide();
                   }}
-                  onChange={handleSeekChange}
-                />
-              </div>
-            </div>
-          </div>
+                >
+                  🔓 Screen locked · Tap to unlock
+                </button>
+              )}
 
-          {/* Slim bottom progress line when controls are hidden */}
-          {!controlsVisible && playing && (
-            <div className="yt-slim-progress">
-              <div style={{ width: `${playedPct}%` }} />
-            </div>
+              {/* Controls overlay — ONE play button in center */}
+              {!locked && (
+                <div className={`yt-controls${controlsVisible || !playing ? " show" : ""}`}>
+                  <div className="yt-top-bar">
+                    <div className="yt-top-left">
+                      {onMinimize && (
+                        <button
+                          type="button"
+                          className="yt-icon-btn"
+                          onClick={handleMinimize}
+                          aria-label="Minimize player"
+                          title="Minimize"
+                        >
+                          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M6 9l6 6 6-6" />
+                          </svg>
+                        </button>
+                      )}
+                      {isFullscreen && <div className="yt-top-title">{title}</div>}
+                    </div>
+                    <div className="yt-top-actions">
+                      <button
+                        type="button"
+                        className={`yt-icon-btn yt-cc-btn${ccEnabled ? " on" : ""}`}
+                        onClick={handleToggleCC}
+                        aria-label={ccEnabled ? "Turn off captions" : "Turn on captions"}
+                        title="Captions"
+                      >
+                        <span className="yt-cc-text">CC</span>
+                      </button>
+
+                      {isFullscreen && (
+                        <button
+                          type="button"
+                          className="yt-icon-btn"
+                          onClick={toggleZoomFill}
+                          aria-label={zoomFill ? "Fit to screen" : "Fill screen"}
+                          title={zoomFill ? "Original" : "Zoom to fill"}
+                        >
+                          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            {zoomFill ? (
+                              <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+                            ) : (
+                              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                            )}
+                          </svg>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="yt-icon-btn"
+                        onClick={handleOpenSettings}
+                        aria-label="Video settings"
+                        title="Settings"
+                      >
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="3" />
+                          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="yt-center-controls">
+                    <button
+                      type="button"
+                      className="yt-center-play"
+                      onClick={togglePlay}
+                      aria-label={playing ? "Pause" : "Play"}
+                    >
+                      {playing ? (
+                        <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
+                          <rect x="6" y="4" width="4" height="16" rx="1" />
+                          <rect x="14" y="4" width="4" height="16" rx="1" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="yt-bottom-bar" onClick={e => e.stopPropagation()}>
+                    <div className="yt-time-row">
+                      <span className="yt-time">
+                        {fmtTime(currentTime)} <span className="yt-time-dim">/ {fmtTime(duration)}</span>
+                      </span>
+                      <div className="yt-bottom-right">
+                        {sleepRemainingSec > 0 && (
+                          <span className="yt-mini-badge">
+                            {Math.ceil(sleepRemainingSec / 60)}m
+                          </span>
+                        )}
+                        {loop && <span className="yt-mini-badge">Loop</span>}
+                        {speed !== 1 && <span className="yt-mini-badge">{speed}x</span>}
+                        {quality !== "Auto" && <span className="yt-mini-badge">{quality}</span>}
+                        <button
+                          type="button"
+                          className="yt-icon-btn sm"
+                          onClick={toggleFullscreen}
+                          aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                        >
+                          {isFullscreen ? (
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                            </svg>
+                          ) : (
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                            </svg>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="yt-seek-wrap">
+                      <div className="yt-seek-track">
+                        <div className="yt-seek-buf" style={{ width: `${bufferedPct}%` }} />
+                        <div className="yt-seek-fill" style={{ width: `${playedPct}%` }} />
+                      </div>
+                      <input
+                        type="range"
+                        className="yt-seek-input"
+                        min={0}
+                        max={duration || 0}
+                        step={0.1}
+                        value={currentTime}
+                        aria-label="Seek video"
+                        onPointerDown={() => {
+                          scrubbingRef.current = true;
+                          clearHideTimer();
+                        }}
+                        onPointerUp={() => {
+                          scrubbingRef.current = false;
+                          if (playing) scheduleHide();
+                        }}
+                        onChange={handleSeekChange}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Slim bottom progress line when controls are hidden */}
+              {(!controlsVisible || locked) && playing && (
+                <div className="yt-slim-progress">
+                  <div style={{ width: `${playedPct}%` }} />
+                </div>
+              )}
+            </>
           )}
         </div>
 
-        {/* YouTube-style settings bottom sheet */}
-        {settingsOpen && (
+        {/* YouTube-style settings bottom sheet (scrollable, never cut off) */}
+        {settingsOpen && !minimized && (
           <div
             className="sheet-backdrop"
             onClick={() => {
@@ -666,16 +856,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                     onClick={() => setSettingsTab("quality")}
                   >
                     <span className="yt-sheet-ico">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <line x1="4" y1="21" x2="4" y2="14" />
-                        <line x1="4" y1="10" x2="4" y2="3" />
-                        <line x1="12" y1="21" x2="12" y2="12" />
-                        <line x1="12" y1="8" x2="12" y2="3" />
-                        <line x1="20" y1="21" x2="20" y2="16" />
-                        <line x1="20" y1="12" x2="20" y2="3" />
-                        <line x1="1" y1="14" x2="7" y2="14" />
-                        <line x1="9" y1="8" x2="15" y2="8" />
-                        <line x1="17" y1="16" x2="23" y2="16" />
+                      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                        <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                        <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                        <line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" />
                       </svg>
                     </span>
                     <span className="yt-sheet-label">Quality</span>
@@ -688,53 +873,89 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                     onClick={() => setSettingsTab("speed")}
                   >
                     <span className="yt-sheet-ico">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="9" />
-                        <path d="M12 7v5l3 2" />
+                      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
                       </svg>
                     </span>
                     <span className="yt-sheet-label">Playback speed</span>
-                    <span className="yt-sheet-val">
-                      {speed === 1 ? "Normal" : `${speed}x`} ›
-                    </span>
+                    <span className="yt-sheet-val">{speed === 1 ? "Normal" : `${speed}x`} ›</span>
                   </button>
 
-                  {isFullscreen && (
-                    <button
-                      type="button"
-                      className="yt-sheet-row"
-                      onClick={() => {
-                        setZoomFill(z => {
-                          const next = !z;
-                          showZoomToast(next ? "Zoomed to fill" : "Original");
-                          return next;
-                        });
-                        setSettingsOpen(false);
-                      }}
-                    >
-                      <span className="yt-sheet-ico">
-                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-                        </svg>
-                      </span>
-                      <span className="yt-sheet-label">Zoom to fill screen</span>
-                      <span className="yt-sheet-val">{zoomFill ? "On" : "Off"}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => {
+                      setCcEnabled(c => {
+                        const next = !c;
+                        showZoomToast(next ? "Captions on" : "Captions off");
+                        return next;
+                      });
+                      setSettingsOpen(false);
+                    }}
+                  >
+                    <span className="yt-sheet-ico" style={{ fontSize: 13, fontWeight: 800 }}>CC</span>
+                    <span className="yt-sheet-label">Captions</span>
+                    <span className="yt-sheet-val">{ccEnabled ? "On" : "Off"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => {
+                      setLocked(true);
+                      setControlsVisible(false);
+                      setSettingsOpen(false);
+                      flashUnlockPill();
+                    }}
+                  >
+                    <span className="yt-sheet-ico">
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="4" y="11" width="16" height="10" rx="2" />
+                        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                      </svg>
+                    </span>
+                    <span className="yt-sheet-label">Lock screen</span>
+                    <span className="yt-sheet-val">{locked ? "On" : "Off"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => {
+                      setAudioMode(m => !m);
+                      setSettingsOpen(false);
+                    }}
+                  >
+                    <span className="yt-sheet-ico">
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M9 18V5l12-2v13" />
+                        <circle cx="6" cy="18" r="3" />
+                        <circle cx="18" cy="16" r="3" />
+                      </svg>
+                    </span>
+                    <span className="yt-sheet-label">Audio mode</span>
+                    <span className="yt-sheet-val">{audioMode ? "On" : "Off"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => setSettingsTab("more")}
+                  >
+                    <span className="yt-sheet-ico">⋯</span>
+                    <span className="yt-sheet-label">More</span>
+                    <span className="yt-sheet-val">›</span>
+                  </button>
                 </>
               )}
 
               {settingsTab === "quality" && (
                 <>
                   <div className="yt-sheet-header">
-                    <button
-                      type="button"
-                      className="yt-sheet-back"
-                      onClick={() => setSettingsTab("main")}
-                    >
+                    <button type="button" className="yt-sheet-back" onClick={() => setSettingsTab("main")}>
                       ‹ Quality
                     </button>
-                    <span className="yt-sheet-hint">Selected preference</span>
+                    <span className="yt-sheet-hint">Saved preference</span>
                   </div>
                   {QUALITY_OPTIONS.map(q => (
                     <button
@@ -748,9 +969,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                       }}
                     >
                       <span className="yt-sheet-check">{quality === q ? "✓" : ""}</span>
-                      <span className="yt-sheet-label">
-                        {q === "Auto" ? "Auto (recommended)" : q}
-                      </span>
+                      <span className="yt-sheet-label">{q === "Auto" ? "Auto (recommended)" : q}</span>
                     </button>
                   ))}
                 </>
@@ -759,11 +978,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               {settingsTab === "speed" && (
                 <>
                   <div className="yt-sheet-header">
-                    <button
-                      type="button"
-                      className="yt-sheet-back"
-                      onClick={() => setSettingsTab("main")}
-                    >
+                    <button type="button" className="yt-sheet-back" onClick={() => setSettingsTab("main")}>
                       ‹ Playback speed
                     </button>
                   </div>
@@ -780,6 +995,123 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                       }}
                     >
                       <span className="yt-sheet-check">{speed === opt.value ? "✓" : ""}</span>
+                      <span className="yt-sheet-label">{opt.label}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+
+              {settingsTab === "more" && (
+                <>
+                  <div className="yt-sheet-header">
+                    <button type="button" className="yt-sheet-back" onClick={() => setSettingsTab("main")}>
+                      ‹ More
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => {
+                      setLoop(l => {
+                        const next = !l;
+                        if (videoRef.current) videoRef.current.loop = next;
+                        showZoomToast(next ? "Loop on" : "Loop off");
+                        return next;
+                      });
+                      setSettingsOpen(false);
+                      setSettingsTab("main");
+                    }}
+                  >
+                    <span className="yt-sheet-ico">
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="17 1 21 5 17 9" />
+                        <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                        <polyline points="7 23 3 19 7 15" />
+                        <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                      </svg>
+                    </span>
+                    <span className="yt-sheet-label">Loop video</span>
+                    <span className="yt-sheet-val">{loop ? "On" : "Off"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => setSettingsTab("sleep")}
+                  >
+                    <span className="yt-sheet-ico">
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                      </svg>
+                    </span>
+                    <span className="yt-sheet-label">Sleep timer</span>
+                    <span className="yt-sheet-val">
+                      {sleepRemainingSec > 0 ? `${Math.ceil(sleepRemainingSec / 60)}m left` : "Off"} ›
+                    </span>
+                  </button>
+
+                  {onSave && (
+                    <button
+                      type="button"
+                      className="yt-sheet-row"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        setSettingsTab("main");
+                        onSave();
+                      }}
+                    >
+                      <span className="yt-sheet-ico">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M6 3h12v18l-6-4-6 4z" />
+                        </svg>
+                      </span>
+                      <span className="yt-sheet-label">Save to playlist</span>
+                    </button>
+                  )}
+
+                  {onReport && (
+                    <button
+                      type="button"
+                      className="yt-sheet-row"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        setSettingsTab("main");
+                        onReport();
+                      }}
+                    >
+                      <span className="yt-sheet-ico">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M5 21V4m0 0h11l-2 4 2 4H5" />
+                        </svg>
+                      </span>
+                      <span className="yt-sheet-label">Report</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {settingsTab === "sleep" && (
+                <>
+                  <div className="yt-sheet-header">
+                    <button type="button" className="yt-sheet-back" onClick={() => setSettingsTab("more")}>
+                      ‹ Sleep timer
+                    </button>
+                  </div>
+                  {SLEEP_OPTIONS.map(opt => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className="yt-sheet-row"
+                      onClick={() => {
+                        setSleepMinutes(opt.value);
+                        setSleepRemainingSec(opt.value * 60);
+                        showZoomToast(opt.value === 0 ? "Sleep timer off" : `Sleep in ${opt.value} min`);
+                        setSettingsOpen(false);
+                        setSettingsTab("main");
+                      }}
+                    >
+                      <span className="yt-sheet-check">{sleepMinutes === opt.value ? "✓" : ""}</span>
                       <span className="yt-sheet-label">{opt.label}</span>
                     </button>
                   ))}

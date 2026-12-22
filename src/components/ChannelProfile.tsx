@@ -44,15 +44,13 @@ function ChannelVideoCard({
   fmt,
   timeAgo,
   fmtTime,
-  onOpen,
-  onMore
+  onOpen
 }: {
   video: ChannelVideo;
   fmt: (n: number) => string;
   timeAgo: (d: string) => string;
   fmtTime: (s: number) => string;
   onOpen: () => void;
-  onMore: () => void;
 }) {
   const [dur, setDur] = useState(0);
   return (
@@ -75,17 +73,6 @@ function ChannelVideoCard({
             {fmt(video.views || 0)} views · {timeAgo(video.created_at)}
           </div>
         </div>
-        <button
-          type="button"
-          className="card-more"
-          aria-label="More options"
-          onClick={e => {
-            e.stopPropagation();
-            onMore();
-          }}
-        >
-          ⋮
-        </button>
       </div>
     </article>
   );
@@ -268,7 +255,6 @@ export default function ChannelProfile({
                 timeAgo={timeAgo}
                 fmtTime={fmtTime}
                 onOpen={() => onOpenVideo(v)}
-                onMore={() => onMoreVideo(v)}
               />
             ))
           )}
