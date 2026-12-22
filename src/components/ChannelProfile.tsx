@@ -27,6 +27,9 @@ type Props = {
   color: string;
   avatarLetter: string;
   avatarUrl?: string;
+  bannerUrl?: string;
+  websiteUrl?: string;
+  socialLinks?: { instagram?: string; youtube?: string; twitter?: string };
   about?: string;
   videos: ChannelVideo[];
   isOwner: boolean;
@@ -148,6 +151,9 @@ export default function ChannelProfile({
   color,
   avatarLetter,
   avatarUrl,
+  bannerUrl,
+  websiteUrl,
+  socialLinks,
   about,
   videos,
   isOwner,
@@ -179,6 +185,9 @@ export default function ChannelProfile({
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [postsLoading, setPostsLoading] = useState(false);
   const [postsError, setPostsError] = useState("");
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editingPostText, setEditingPostText] = useState("");
+  const [editingPostBusy, setEditingPostBusy] = useState(false);
   const likedPostsKey = `mivo_liked_posts_${currentUserId || "anon"}`;
   const [likedPostIds, setLikedPostIds] = useState<string[]>(() => {
     try {
@@ -423,6 +432,32 @@ export default function ChannelProfile({
     setPosts(prev => prev.filter(p => p.id !== post.id));
   };
 
+  const saveEditedPost = async (post: CommunityPost) => {
+    const sb = supabase;
+    if (!sb || !onRequireLogin()) return;
+    if (!isOwner || post.user_id !== currentUserId) return;
+    const trimmed = editingPostText.trim();
+    if (!trimmed && !post.image_url) {
+      setPostsError("Post text cannot be empty.");
+      return;
+    }
+    setEditingPostBusy(true);
+    setPostsError("");
+    const { error } = await sb
+      .from("community_posts")
+      .update({ content: trimmed })
+      .eq("id", post.id)
+      .eq("user_id", currentUserId);
+    setEditingPostBusy(false);
+    if (error) {
+      setPostsError("Update post error: " + error.message);
+      return;
+    }
+    setPosts(prev => prev.map(p => (p.id === post.id ? { ...p, content: trimmed } : p)));
+    setEditingPostId(null);
+    setEditingPostText("");
+  };
+
   useEffect(() => {
     const sb = supabase;
     if (!sb || !channelId) return;
@@ -455,12 +490,13 @@ export default function ChannelProfile({
   }, [channelId, currentUserId]);
 
   const toggleSub = async () => {
-    if (!supabase || !onRequireLogin()) return;
-    if (currentUserId === channelId) return;
+    const sb = supabase;
+    if (!sb || !onRequireLogin()) return;
+    if (!currentUserId || currentUserId === channelId) return;
     setSubError("");
 
     if (subscribed) {
-      const { error } = await supabase
+      const { error } = await sb
         .from("subscriptions")
         .delete()
         .eq("user_id", currentUserId)
@@ -470,18 +506,31 @@ export default function ChannelProfile({
         return;
       }
       setSubscribed(false);
-      setSubCount(c => Math.max(0, c - 1));
     } else {
-      const { error } = await supabase.from("subscriptions").insert({
-        user_id: currentUserId,
-        channel_id: channelId
-      });
-      if (error) {
+      const { error } = await sb
+        .from("subscriptions")
+        .upsert(
+          { user_id: currentUserId, channel_id: channelId },
+          { onConflict: "user_id,channel_id", ignoreDuplicates: true }
+        );
+      if (
+        error &&
+        error.code !== "23505" &&
+        !error.message.toLowerCase().includes("duplicate")
+      ) {
         setSubError("Subscribe error: " + error.message);
         return;
       }
       setSubscribed(true);
-      setSubCount(c => c + 1);
+    }
+
+    // Always sync exact subscriber count from the database
+    const { count } = await sb
+      .from("subscriptions")
+      .select("user_id", { count: "exact", head: true })
+      .eq("channel_id", channelId);
+    if (typeof count === "number") {
+      setSubCount(count);
     }
   };
 
@@ -499,10 +548,45 @@ export default function ChannelProfile({
       <div
         className="ch-banner"
         style={{
-          background: `linear-gradient(135deg, ${color}cc 0%, #1c1630 55%, #0f0f15 100%)`
+          position: "relative",
+          background: bannerUrl
+            ? "#0f0f15"
+            : `linear-gradient(135deg, ${color}cc 0%, #1c1630 55%, #0f0f15 100%)`,
+          overflow: "hidden"
         }}
       >
-        <div className="ch-banner-glow" />
+        {bannerUrl ? (
+          <img
+            src={bannerUrl}
+            alt={`${channelName} banner`}
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          />
+        ) : (
+          <div className="ch-banner-glow" />
+        )}
+
+        {isOwner && onEditProfile && (
+          <button
+            type="button"
+            onClick={onEditProfile}
+            style={{
+              position: "absolute",
+              right: 12,
+              bottom: 10,
+              background: "rgba(15,15,22,0.78)",
+              backdropFilter: "blur(6px)",
+              color: "#fff",
+              border: "1px solid rgba(255,255,255,0.28)",
+              borderRadius: 18,
+              padding: "6px 12px",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer"
+            }}
+          >
+            Edit Banner
+          </button>
+        )}
       </div>
 
       <div className="ch-header">
@@ -537,6 +621,50 @@ export default function ChannelProfile({
             <p style={{ margin: "6px 0 0", fontSize: 13, color: "#d4d4d8", lineHeight: 1.45 }}>
               {about}
             </p>
+          )}
+          {(websiteUrl || socialLinks?.instagram || socialLinks?.youtube || socialLinks?.twitter) && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+              {websiteUrl && (
+                <a
+                  href={websiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                >
+                  🔗 Website
+                </a>
+              )}
+              {socialLinks?.instagram && (
+                <a
+                  href={socialLinks.instagram}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                >
+                  Instagram
+                </a>
+              )}
+              {socialLinks?.youtube && (
+                <a
+                  href={socialLinks.youtube}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                >
+                  YouTube
+                </a>
+              )}
+              {socialLinks?.twitter && (
+                <a
+                  href={socialLinks.twitter}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                >
+                  X / Twitter
+                </a>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -789,10 +917,72 @@ export default function ChannelProfile({
                     </div>
                   </div>
 
-                  {post.content && (
-                    <p style={{ margin: "0 0 10px", fontSize: 14, lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "#f4f4f5" }}>
-                      {post.content}
-                    </p>
+                  {editingPostId === post.id ? (
+                    <div style={{ marginBottom: 10 }}>
+                      <textarea
+                        value={editingPostText}
+                        disabled={editingPostBusy}
+                        maxLength={2000}
+                        onChange={e => setEditingPostText(e.target.value)}
+                        style={{
+                          width: "100%",
+                          minHeight: 86,
+                          padding: 10,
+                          borderRadius: 10,
+                          border: "1px solid #4c3a80",
+                          background: "#12121b",
+                          color: "#fff",
+                          fontSize: 14,
+                          fontFamily: "inherit",
+                          resize: "vertical"
+                        }}
+                      />
+                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                        <button
+                          type="button"
+                          disabled={editingPostBusy}
+                          onClick={() => saveEditedPost(post)}
+                          style={{
+                            background: "#8b5cf6",
+                            color: "#fff",
+                            border: 0,
+                            borderRadius: 18,
+                            padding: "6px 14px",
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            cursor: "pointer"
+                          }}
+                        >
+                          {editingPostBusy ? "Saving..." : "Save"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={editingPostBusy}
+                          onClick={() => {
+                            setEditingPostId(null);
+                            setEditingPostText("");
+                          }}
+                          style={{
+                            background: "#2d2d3a",
+                            color: "#fff",
+                            border: 0,
+                            borderRadius: 18,
+                            padding: "6px 14px",
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            cursor: "pointer"
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    post.content && (
+                      <p style={{ margin: "0 0 10px", fontSize: 14, lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "#f4f4f5" }}>
+                        {post.content}
+                      </p>
+                    )
                   )}
 
                   {post.image_url && (
@@ -812,7 +1002,7 @@ export default function ChannelProfile({
                     />
                   )}
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, paddingTop: 4 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 4 }}>
                     <button
                       type="button"
                       onClick={() => togglePostLike(post)}
@@ -830,28 +1020,48 @@ export default function ChannelProfile({
                         gap: 6
                       }}
                     >
-                      <span>{isLiked ? "👍" : "👍"}</span>
+                      <span>👍</span>
                       <span>{fmt(post.likes_count || 0)}</span>
                     </button>
 
-                    {isPostOwner && (
-                      <button
-                        type="button"
-                        onClick={() => deletePost(post)}
-                        style={{
-                          background: "#3b2230",
-                          color: "#fecaca",
-                          border: "1px solid #7f1d1d",
-                          borderRadius: 18,
-                          padding: "6px 12px",
-                          fontSize: 12,
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          marginLeft: "auto"
-                        }}
-                      >
-                        Delete
-                      </button>
+                    {isPostOwner && editingPostId !== post.id && (
+                      <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPostId(post.id);
+                            setEditingPostText(post.content || "");
+                          }}
+                          style={{
+                            background: "#272736",
+                            color: "#e9d5ff",
+                            border: "1px solid #4c3a80",
+                            borderRadius: 18,
+                            padding: "6px 12px",
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: "pointer"
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deletePost(post)}
+                          style={{
+                            background: "#3b2230",
+                            color: "#fecaca",
+                            border: "1px solid #7f1d1d",
+                            borderRadius: 18,
+                            padding: "6px 12px",
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: "pointer"
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     )}
                   </div>
                 </article>

@@ -1,11 +1,20 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
+
+export type SocialLinks = {
+  instagram?: string;
+  youtube?: string;
+  twitter?: string;
+};
 
 export type EditableProfile = {
   fullName: string;
   username: string;
   about: string;
   avatarUrl: string;
+  bannerUrl?: string;
+  websiteUrl?: string;
+  socialLinks?: SocialLinks;
 };
 
 type Props = {
@@ -29,6 +38,15 @@ function normalizeUsername(raw: string): string {
     .replace(/[^a-z0-9._]/g, "");
 }
 
+function extractAvatarBucketPath(url: string | null | undefined, userId: string): string | null {
+  if (!url) return null;
+  const marker = "/storage/v1/object/public/avatars/";
+  const idx = url.indexOf(marker);
+  if (idx === -1) return null;
+  const raw = decodeURIComponent(url.slice(idx + marker.length).split("?")[0]);
+  return raw.startsWith(`${userId}/`) ? raw : null;
+}
+
 export default function EditProfileModal({
   userId,
   initial,
@@ -36,45 +54,103 @@ export default function EditProfileModal({
   onSaved,
   onClose
 }: Props) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const blobUrlRef = useRef<string | null>(null);
+  const avatarFileRef = useRef<HTMLInputElement>(null);
+  const bannerFileRef = useRef<HTMLInputElement>(null);
+  const avatarBlobRef = useRef<string | null>(null);
+  const bannerBlobRef = useRef<string | null>(null);
+
   const [fullName, setFullName] = useState(initial.fullName);
   const [username, setUsername] = useState(initial.username.replace(/^@+/, ""));
   const [about, setAbout] = useState(initial.about);
+  const [websiteUrl, setWebsiteUrl] = useState(initial.websiteUrl || "");
+  const [instagram, setInstagram] = useState(initial.socialLinks?.instagram || "");
+  const [youtube, setYoutube] = useState(initial.socialLinks?.youtube || "");
+  const [twitter, setTwitter] = useState(initial.socialLinks?.twitter || "");
+
   const [avatarUrl, setAvatarUrl] = useState(initial.avatarUrl);
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string>(initial.avatarUrl);
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState(initial.avatarUrl);
+
+  const [bannerUrl, setBannerUrl] = useState(initial.bannerUrl || "");
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [bannerPreview, setBannerPreview] = useState(initial.bannerUrl || "");
+
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
-  React.useEffect(() => {
+  useEffect(() => {
     return () => {
-      if (blobUrlRef.current) {
-        URL.revokeObjectURL(blobUrlRef.current);
-        blobUrlRef.current = null;
-      }
+      if (avatarBlobRef.current) URL.revokeObjectURL(avatarBlobRef.current);
+      if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
     };
   }, []);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
     if (!f.type.startsWith("image/")) {
-      setMsg("कृपया सही image file चुनें (JPG, PNG, WebP)।");
+      setMsg("Please select a valid image file (JPG, PNG, WebP).");
       return;
     }
     if (f.size > 5 * 1024 * 1024) {
-      setMsg("Photo 5 MB से छोटी होनी चाहिए।");
+      setMsg("Profile photo must be smaller than 5 MB.");
       return;
     }
     setMsg("");
-    if (blobUrlRef.current) {
-      URL.revokeObjectURL(blobUrlRef.current);
-    }
+    if (avatarBlobRef.current) URL.revokeObjectURL(avatarBlobRef.current);
     const nextUrl = URL.createObjectURL(f);
-    blobUrlRef.current = nextUrl;
-    setPhotoFile(f);
-    setPreviewUrl(nextUrl);
+    avatarBlobRef.current = nextUrl;
+    setAvatarFile(f);
+    setAvatarPreview(nextUrl);
+  };
+
+  const handleRemoveAvatar = () => {
+    if (avatarBlobRef.current) {
+      URL.revokeObjectURL(avatarBlobRef.current);
+      avatarBlobRef.current = null;
+    }
+    setAvatarFile(null);
+    setAvatarUrl("");
+    setAvatarPreview("");
+    if (avatarFileRef.current) avatarFileRef.current.value = "";
+  };
+
+  const handleBannerChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (!f.type.startsWith("image/")) {
+      setMsg("Please select a valid banner image (JPG, PNG, WebP).");
+      return;
+    }
+    if (f.size > 6 * 1024 * 1024) {
+      setMsg("Banner image must be smaller than 6 MB.");
+      return;
+    }
+    setMsg("");
+    if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
+    const nextUrl = URL.createObjectURL(f);
+    bannerBlobRef.current = nextUrl;
+    setBannerFile(f);
+    setBannerPreview(nextUrl);
+  };
+
+  const handleRemoveBanner = () => {
+    if (bannerBlobRef.current) {
+      URL.revokeObjectURL(bannerBlobRef.current);
+      bannerBlobRef.current = null;
+    }
+    setBannerFile(null);
+    setBannerUrl("");
+    setBannerPreview("");
+    if (bannerFileRef.current) bannerFileRef.current.value = "";
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -84,100 +160,180 @@ export default function EditProfileModal({
     const cleanName = fullName.trim();
     const cleanUser = normalizeUsername(username);
     const cleanAbout = about.trim().slice(0, 400);
+    const cleanWebsite = websiteUrl.trim().slice(0, 240);
+    const cleanLinks: SocialLinks = {
+      ...(instagram.trim() ? { instagram: instagram.trim().slice(0, 200) } : {}),
+      ...(youtube.trim() ? { youtube: youtube.trim().slice(0, 200) } : {}),
+      ...(twitter.trim() ? { twitter: twitter.trim().slice(0, 200) } : {})
+    };
 
     if (!cleanName) {
-      setMsg("कृपया अपना नाम लिखें।");
+      setMsg("Please enter your display name.");
       return;
     }
 
     setBusy(true);
     setMsg("");
+    const newlyUploaded: string[] = [];
 
     try {
       let finalAvatarUrl = avatarUrl.trim();
-      let uploadedAvatarPath: string | null = null;
+      let finalBannerUrl = bannerUrl.trim();
 
-      // Upload new photo to Supabase Storage bucket "avatars"
-      if (photoFile) {
-        const ext = (photoFile.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+      // Upload new avatar if chosen
+      if (avatarFile) {
+        const ext = (avatarFile.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
         const path = `${userId}/avatar-${Date.now()}.${ext}`;
         const { error: uploadErr } = await supabase.storage
           .from("avatars")
-          .upload(path, photoFile, { upsert: true, contentType: photoFile.type });
+          .upload(path, avatarFile, { upsert: true, contentType: avatarFile.type });
 
         if (uploadErr) {
-          setBusy(false);
-          setMsg(
-            `Photo upload error: ${uploadErr.message} (कृपया सुनिश्चित करें कि Supabase में avatars bucket और SQL setup पूरा हो चुका है।)`
-          );
+          setMsg(`Profile photo upload error: ${uploadErr.message}`);
           return;
         }
-
-        uploadedAvatarPath = path;
+        newlyUploaded.push(path);
         const { data: pub } = supabase.storage.from("avatars").getPublicUrl(path);
         finalAvatarUrl = pub.publicUrl;
       }
 
-      // 1) Update Supabase Auth user_metadata so session remembers name/photo/username/about everywhere
+      // Upload new banner if chosen
+      if (bannerFile) {
+        const ext = (bannerFile.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const path = `${userId}/banner-${Date.now()}.${ext}`;
+        const { error: uploadErr } = await supabase.storage
+          .from("avatars")
+          .upload(path, bannerFile, { upsert: true, contentType: bannerFile.type });
+
+        if (uploadErr) {
+          if (newlyUploaded.length > 0) {
+            await supabase.storage.from("avatars").remove(newlyUploaded).catch(() => {});
+          }
+          setMsg(`Banner upload error: ${uploadErr.message}`);
+          return;
+        }
+        newlyUploaded.push(path);
+        const { data: pub } = supabase.storage.from("avatars").getPublicUrl(path);
+        finalBannerUrl = pub.publicUrl;
+      }
+
+      // 1) Update Supabase Auth user_metadata so profile persists across logout/login
       const { error: authErr } = await supabase.auth.updateUser({
         data: {
           full_name: cleanName,
-          username: cleanUser || undefined,
-          about: cleanAbout || undefined,
-          avatar_url: finalAvatarUrl || undefined
+          username: cleanUser || null,
+          about: cleanAbout || null,
+          avatar_url: finalAvatarUrl || null,
+          banner_url: finalBannerUrl || null,
+          website_url: cleanWebsite || null,
+          social_links: cleanLinks
         }
       });
 
       if (authErr) {
-        if (uploadedAvatarPath) {
-          await supabase.storage.from("avatars").remove([uploadedAvatarPath]).catch(() => {});
+        if (newlyUploaded.length > 0) {
+          await supabase.storage.from("avatars").remove(newlyUploaded).catch(() => {});
         }
-        setBusy(false);
-        setMsg("Auth update error: " + authErr.message);
+        setMsg("Account update error: " + authErr.message);
         return;
       }
 
-      // 2) Upsert public.profiles so other users can see photo/name/username/about
-      const { error: profErr } = await supabase.from("profiles").upsert({
+      // 2) Upsert public.profiles so every viewer sees the updated profile
+      const baseRow = {
         id: userId,
         full_name: cleanName,
         username: cleanUser || null,
         about: cleanAbout || null,
         avatar_url: finalAvatarUrl || null,
         updated_at: new Date().toISOString()
+      };
+
+      let { error: profErr } = await supabase.from("profiles").upsert({
+        ...baseRow,
+        banner_url: finalBannerUrl || null,
+        website_url: cleanWebsite || null,
+        social_links: cleanLinks
       });
 
-      if (profErr) {
-        // Don't fail hard if user hasn't run profiles SQL yet — warn honestly
-        setMsg(
-          `नाम/फ़ोटो आपके account में save हो गए, लेकिन public.profiles table error: ${profErr.message}`
-        );
-        onSaved({
-          fullName: cleanName,
-          username: cleanUser,
-          about: cleanAbout,
-          avatarUrl: finalAvatarUrl
-        });
-        setBusy(false);
-        return;
+      // Safe fallback if extended columns haven't been added to public.profiles yet
+      if (
+        profErr &&
+        /(banner_url|website_url|social_links)/i.test(profErr.message) &&
+        /(column|schema cache|does not exist)/i.test(profErr.message)
+      ) {
+        const retry = await supabase.from("profiles").upsert(baseRow);
+        profErr = retry.error;
       }
 
-      onSaved({
+      // Clean up old replaced/removed images only after DB succeeded
+      if (!profErr) {
+        const toRemoveOld: string[] = [];
+        if (initial.avatarUrl && initial.avatarUrl !== finalAvatarUrl) {
+          const oldPath = extractAvatarBucketPath(initial.avatarUrl, userId);
+          if (oldPath) toRemoveOld.push(oldPath);
+        }
+        if (initial.bannerUrl && initial.bannerUrl !== finalBannerUrl) {
+          const oldBanner = extractAvatarBucketPath(initial.bannerUrl, userId);
+          if (oldBanner) toRemoveOld.push(oldBanner);
+        }
+        if (toRemoveOld.length > 0) {
+          await supabase.storage.from("avatars").remove(toRemoveOld).catch(() => {});
+        }
+      }
+
+      const updated: EditableProfile = {
         fullName: cleanName,
         username: cleanUser,
         about: cleanAbout,
-        avatarUrl: finalAvatarUrl
-      });
+        avatarUrl: finalAvatarUrl,
+        bannerUrl: finalBannerUrl,
+        websiteUrl: cleanWebsite,
+        socialLinks: cleanLinks
+      };
+
+      if (profErr) {
+        onSaved(updated);
+        setMsg(`Saved to your account, but profile table returned: ${profErr.message}`);
+        return;
+      }
+
+      onSaved(updated);
       onClose();
     } catch (err) {
+      if (newlyUploaded.length > 0) {
+        await supabase.storage.from("avatars").remove(newlyUploaded).catch(() => {});
+      }
       setMsg(err instanceof Error ? err.message : "Profile save failed.");
     } finally {
       setBusy(false);
     }
   };
 
+  const inputStyle: React.CSSProperties = {
+    width: "100%",
+    marginTop: 6,
+    padding: 11,
+    borderRadius: 10,
+    border: "1px solid #39394b",
+    background: "#171722",
+    color: "#fff",
+    fontSize: 14,
+    fontFamily: "inherit"
+  };
+
+  const chipBtn: React.CSSProperties = {
+    background: "#272736",
+    color: "#d8b4fe",
+    border: "1px solid #6d28d9",
+    borderRadius: 18,
+    padding: "6px 12px",
+    fontSize: 12,
+    fontWeight: 700,
+    cursor: "pointer"
+  };
+
   return (
-    <div className="sheet-backdrop" onClick={onClose} style={{ zIndex: 95 }}>
+    <div className="sheet-backdrop" onClick={() => !busy && onClose()} style={{ zIndex: 95 }}>
       <form
         className="analytics-modal"
         onClick={e => e.stopPropagation()}
@@ -189,6 +345,7 @@ export default function EditProfileModal({
           <button
             type="button"
             className="topicon"
+            disabled={busy}
             onClick={onClose}
             aria-label="Close edit profile"
           >
@@ -196,28 +353,83 @@ export default function EditProfileModal({
           </button>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "14px 0 8px" }}>
+        {/* Cover Banner preview & controls */}
+        <div style={{ marginTop: 10 }}>
           <div
-            onClick={() => fileRef.current?.click()}
+            onClick={() => bannerFileRef.current?.click()}
             style={{
-              width: 86,
-              height: 86,
+              position: "relative",
+              width: "100%",
+              aspectRatio: "16 / 5",
+              borderRadius: 12,
+              overflow: "hidden",
+              border: "1px solid #39394b",
+              background: `linear-gradient(135deg, ${color}aa 0%, #1c1630 60%, #0f0f15 100%)`,
+              cursor: "pointer",
+              display: "grid",
+              placeItems: "center"
+            }}
+          >
+            {bannerPreview ? (
+              <img
+                src={bannerPreview}
+                alt="Banner preview"
+                style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+              />
+            ) : (
+              <span style={{ fontSize: 12.5, color: "#e9d5ff", fontWeight: 600 }}>
+                + Add Cover Banner
+              </span>
+            )}
+          </div>
+          <input
+            ref={bannerFileRef}
+            type="file"
+            accept="image/*"
+            disabled={busy}
+            onChange={handleBannerChange}
+            style={{ display: "none" }}
+          />
+          <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <button type="button" style={chipBtn} disabled={busy} onClick={() => bannerFileRef.current?.click()}>
+              {bannerPreview ? "Change banner" : "Upload banner"}
+            </button>
+            {bannerPreview && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleRemoveBanner}
+                style={{ ...chipBtn, background: "#3b2230", color: "#fecaca", borderColor: "#7f1d1d" }}
+              >
+                Remove banner
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Profile Photo preview & controls */}
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "16px 0 8px" }}>
+          <div
+            onClick={() => avatarFileRef.current?.click()}
+            style={{
+              width: 84,
+              height: 84,
               borderRadius: "50%",
               background: color,
               overflow: "hidden",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              fontSize: 34,
+              fontSize: 32,
               fontWeight: 800,
               color: "#fff",
               border: "2px solid #8b5cf6",
               cursor: "pointer"
             }}
           >
-            {previewUrl ? (
+            {avatarPreview ? (
               <img
-                src={previewUrl}
+                src={avatarPreview}
                 alt="Profile preview"
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
               />
@@ -226,47 +438,39 @@ export default function EditProfileModal({
             )}
           </div>
           <input
-            ref={fileRef}
+            ref={avatarFileRef}
             type="file"
             accept="image/*"
-            onChange={handleFileChange}
+            disabled={busy}
+            onChange={handleAvatarChange}
             style={{ display: "none" }}
           />
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            style={{
-              marginTop: 10,
-              background: "#272736",
-              color: "#d8b4fe",
-              border: "1px solid #6d28d9",
-              borderRadius: 18,
-              padding: "6px 14px",
-              fontSize: 12.5,
-              fontWeight: 700
-            }}
-          >
-            Change photo
-          </button>
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <button type="button" style={chipBtn} disabled={busy} onClick={() => avatarFileRef.current?.click()}>
+              {avatarPreview ? "Change photo" : "Upload photo"}
+            </button>
+            {avatarPreview && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleRemoveAvatar}
+                style={{ ...chipBtn, background: "#3b2230", color: "#fecaca", borderColor: "#7f1d1d" }}
+              >
+                Remove photo
+              </button>
+            )}
+          </div>
         </div>
 
-        <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 10 }}>
-          Name
+        <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 8 }}>
+          Display Name
           <input
             type="text"
             value={fullName}
+            disabled={busy}
             onChange={e => setFullName(e.target.value)}
             placeholder="Your full name"
-            style={{
-              width: "100%",
-              marginTop: 6,
-              padding: 11,
-              borderRadius: 10,
-              border: "1px solid #39394b",
-              background: "#171722",
-              color: "#fff",
-              fontSize: 14
-            }}
+            style={inputStyle}
           />
         </label>
 
@@ -275,68 +479,78 @@ export default function EditProfileModal({
           <input
             type="text"
             value={username}
+            disabled={busy}
             onChange={e => setUsername(e.target.value)}
-            placeholder="e.g. dinesh.mivo"
-            style={{
-              width: "100%",
-              marginTop: 6,
-              padding: 11,
-              borderRadius: 10,
-              border: "1px solid #39394b",
-              background: "#171722",
-              color: "#fff",
-              fontSize: 14
-            }}
+            placeholder="e.g. dipchend.mivo"
+            style={inputStyle}
           />
         </label>
 
         <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 12 }}>
-          About
+          Bio / About
           <textarea
             value={about}
+            disabled={busy}
             onChange={e => setAbout(e.target.value)}
-            placeholder="अपने चैनल या खुद के बारे में लिखें..."
+            placeholder="Tell viewers about yourself or your channel..."
             maxLength={400}
-            style={{
-              width: "100%",
-              minHeight: 82,
-              marginTop: 6,
-              padding: 11,
-              borderRadius: 10,
-              border: "1px solid #39394b",
-              background: "#171722",
-              color: "#fff",
-              fontSize: 14,
-              resize: "vertical"
-            }}
+            style={{ ...inputStyle, minHeight: 82, resize: "vertical" }}
           />
         </label>
 
         <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 12 }}>
-          Or Photo URL (optional)
+          Website Link (optional)
           <input
             type="url"
-            value={avatarUrl}
-            onChange={e => {
-              setAvatarUrl(e.target.value);
-              if (!photoFile) setPreviewUrl(e.target.value);
-            }}
-            placeholder="https://..."
-            style={{
-              width: "100%",
-              marginTop: 6,
-              padding: 11,
-              borderRadius: 10,
-              border: "1px solid #39394b",
-              background: "#171722",
-              color: "#fff",
-              fontSize: 14
-            }}
+            value={websiteUrl}
+            disabled={busy}
+            onChange={e => setWebsiteUrl(e.target.value)}
+            placeholder="https://yourwebsite.com"
+            style={inputStyle}
           />
         </label>
 
+        <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #2e2e40" }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: "#d8b4fe", marginBottom: 6 }}>
+            Social Media Links (optional)
+          </div>
+          <label style={{ display: "block", fontSize: 12, color: "#a1a1aa", marginTop: 8 }}>
+            Instagram
+            <input
+              type="url"
+              value={instagram}
+              disabled={busy}
+              onChange={e => setInstagram(e.target.value)}
+              placeholder="https://instagram.com/username"
+              style={inputStyle}
+            />
+          </label>
+          <label style={{ display: "block", fontSize: 12, color: "#a1a1aa", marginTop: 8 }}>
+            YouTube
+            <input
+              type="url"
+              value={youtube}
+              disabled={busy}
+              onChange={e => setYoutube(e.target.value)}
+              placeholder="https://youtube.com/@channel"
+              style={inputStyle}
+            />
+          </label>
+          <label style={{ display: "block", fontSize: 12, color: "#a1a1aa", marginTop: 8 }}>
+            X / Twitter
+            <input
+              type="url"
+              value={twitter}
+              disabled={busy}
+              onChange={e => setTwitter(e.target.value)}
+              placeholder="https://x.com/username"
+              style={inputStyle}
+            />
+          </label>
+        </div>
+
         {msg && (
-          <p style={{ color: "#fbbf24", fontSize: 12.5, lineHeight: 1.5, marginTop: 10 }}>
+          <p style={{ color: msg.toLowerCase().includes("error") ? "#fca5a5" : "#fbbf24", fontSize: 12.5, lineHeight: 1.5, marginTop: 12 }}>
             {msg}
           </p>
         )}
@@ -354,13 +568,15 @@ export default function EditProfileModal({
               padding: "11px 16px",
               fontSize: 14,
               fontWeight: 700,
+              cursor: busy ? "default" : "pointer",
               opacity: busy ? 0.65 : 1
             }}
           >
-            {busy ? "Saving..." : "Save Profile"}
+            {busy ? "Saving..." : "Save Changes"}
           </button>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             style={{
               background: "#2d2d3a",
@@ -369,7 +585,8 @@ export default function EditProfileModal({
               borderRadius: 22,
               padding: "11px 18px",
               fontSize: 14,
-              fontWeight: 600
+              fontWeight: 600,
+              cursor: "pointer"
             }}
           >
             Cancel

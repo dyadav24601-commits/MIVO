@@ -1114,9 +1114,23 @@ export default function App() {
   const [userAvatarUrl, setUserAvatarUrl] = useState("");
   const [userUsername, setUserUsername] = useState("");
   const [userAbout, setUserAbout] = useState("");
+  const [userBannerUrl, setUserBannerUrl] = useState("");
+  const [userWebsiteUrl, setUserWebsiteUrl] = useState("");
+  const [userSocialLinks, setUserSocialLinks] = useState<{ instagram?: string; youtube?: string; twitter?: string }>({});
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [profilesMap, setProfilesMap] = useState<
-    Record<string, { full_name?: string | null; username?: string | null; about?: string | null; avatar_url?: string | null }>
+    Record<
+      string,
+      {
+        full_name?: string | null;
+        username?: string | null;
+        about?: string | null;
+        avatar_url?: string | null;
+        banner_url?: string | null;
+        website_url?: string | null;
+        social_links?: { instagram?: string; youtube?: string; twitter?: string } | null;
+      }
+    >
   >({});
 
   const [search, setSearch] = useState("");
@@ -1315,7 +1329,7 @@ export default function App() {
           return;
         }
         const meta = data.session?.user.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
           | undefined;
         setUserId(data.session?.user.id ?? null);
         setUserEmail(data.session?.user.email ?? "");
@@ -1323,6 +1337,9 @@ export default function App() {
         setUserAvatarUrl(meta?.avatar_url || "");
         setUserUsername(meta?.username || "");
         setUserAbout(meta?.about || "");
+        setUserBannerUrl(meta?.banner_url || "");
+        setUserWebsiteUrl(meta?.website_url || "");
+        setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
       })
       .catch(err => {
         console.warn("Session restore error:", err);
@@ -1342,7 +1359,7 @@ export default function App() {
       (event, session) => {
         if (!mounted) return;
         const meta = session?.user.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
           | undefined;
         setUserId(session?.user.id ?? null);
         setUserEmail(session?.user.email ?? "");
@@ -1350,6 +1367,9 @@ export default function App() {
         setUserAvatarUrl(meta?.avatar_url || "");
         setUserUsername(meta?.username || "");
         setUserAbout(meta?.about || "");
+        setUserBannerUrl(meta?.banner_url || "");
+        setUserWebsiteUrl(meta?.website_url || "");
+        setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
 
         if (event === "PASSWORD_RECOVERY") {
           setAuthMode("reset");
@@ -1364,12 +1384,29 @@ export default function App() {
 
     const loadProfiles = async () => {
       if (!supabase) return;
-      const { data, error } = await supabase
+      type ProfRow = {
+        id: string;
+        full_name?: string | null;
+        username?: string | null;
+        about?: string | null;
+        avatar_url?: string | null;
+        banner_url?: string | null;
+        website_url?: string | null;
+        social_links?: { instagram?: string; youtube?: string; twitter?: string } | null;
+      };
+      let { data, error } = await supabase
         .from("profiles")
-        .select("id, full_name, username, about, avatar_url");
+        .select("id, full_name, username, about, avatar_url, banner_url, website_url, social_links");
+      if (error && /(banner_url|website_url|social_links)/i.test(error.message)) {
+        const retry = await supabase
+          .from("profiles")
+          .select("id, full_name, username, about, avatar_url");
+        data = retry.data as typeof data;
+        error = retry.error;
+      }
       if (error || !data || !mounted) return;
-      const next: Record<string, { full_name?: string | null; username?: string | null; about?: string | null; avatar_url?: string | null }> = {};
-      for (const row of data as { id: string; full_name?: string | null; username?: string | null; about?: string | null; avatar_url?: string | null }[]) {
+      const next: Record<string, Omit<ProfRow, "id">> = {};
+      for (const row of data as ProfRow[]) {
         next[row.id] = row;
       }
       setProfilesMap(next);
@@ -1536,7 +1573,7 @@ export default function App() {
       const u = data.user;
       if (u) {
         const meta = u.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
           | undefined;
         const displayName =
           meta?.full_name || meta?.name || (u.email ? u.email.split("@")[0] : handleOf(u.id));
@@ -1546,6 +1583,9 @@ export default function App() {
         setUserAvatarUrl(meta?.avatar_url || "");
         setUserUsername(meta?.username || "");
         setUserAbout(meta?.about || "");
+        setUserBannerUrl(meta?.banner_url || "");
+        setUserWebsiteUrl(meta?.website_url || "");
+        setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
         setActive("Your Channel");
         setSelectedChannel({ id: u.id, name: displayName });
         loadMySubCount(u.id);
@@ -2630,12 +2670,18 @@ export default function App() {
         setChannelSubCount(n => Math.max(0, n - 1));
         setSubIds(prev => prev.filter(id => id !== t.user_id));
       } else {
-        const { error } = await supabase.from("subscriptions").insert({
-          user_id: userId,
-          channel_id: t.user_id
-        });
+        const { error } = await supabase
+          .from("subscriptions")
+          .upsert(
+            { user_id: userId, channel_id: t.user_id },
+            { onConflict: "user_id,channel_id", ignoreDuplicates: true }
+          );
 
-        if (error && !error.message.toLowerCase().includes("duplicate")) {
+        if (
+          error &&
+          error.code !== "23505" &&
+          !error.message.toLowerCase().includes("duplicate")
+        ) {
           setMessage("Subscribe error: " + error.message);
           return;
         }
@@ -2858,7 +2904,10 @@ export default function App() {
     const handle = uname ? `@${uname.replace(/^@+/, "")}` : handleOf(uid);
     const avatarUrl = (isMe ? userAvatarUrl : "") || p?.avatar_url?.trim() || "";
     const about = (isMe ? userAbout : "") || p?.about?.trim() || "";
-    return { name, handle, avatarUrl, about };
+    const bannerUrl = (isMe ? userBannerUrl : "") || p?.banner_url?.trim() || "";
+    const websiteUrl = (isMe ? userWebsiteUrl : "") || p?.website_url?.trim() || "";
+    const socialLinks = (isMe ? userSocialLinks : undefined) || p?.social_links || undefined;
+    return { name, handle, avatarUrl, about, bannerUrl, websiteUrl, socialLinks };
   };
 
   const tabSelected = (t: string) =>
@@ -5418,6 +5467,9 @@ export default function App() {
                 color={colorOf(selectedChannel.id)}
                 avatarLetter={initialOf(pInfo.name, selectedChannel.id)}
                 avatarUrl={pInfo.avatarUrl || undefined}
+                bannerUrl={pInfo.bannerUrl || undefined}
+                websiteUrl={pInfo.websiteUrl || undefined}
+                socialLinks={pInfo.socialLinks || undefined}
                 about={pInfo.about || undefined}
                 videos={videos}
                 isOwner={selectedChannel.id === userId}
@@ -6385,26 +6437,35 @@ export default function App() {
             fullName: userDisplayName || (userEmail ? userEmail.split("@")[0] : ""),
             username: userUsername || "",
             about: userAbout || "",
-            avatarUrl: userAvatarUrl || ""
+            avatarUrl: userAvatarUrl || "",
+            bannerUrl: userBannerUrl || "",
+            websiteUrl: userWebsiteUrl || "",
+            socialLinks: userSocialLinks
           }}
           onSaved={(updated: EditableProfile) => {
             setUserDisplayName(updated.fullName);
             setUserUsername(updated.username);
             setUserAbout(updated.about);
             setUserAvatarUrl(updated.avatarUrl);
+            setUserBannerUrl(updated.bannerUrl || "");
+            setUserWebsiteUrl(updated.websiteUrl || "");
+            setUserSocialLinks(updated.socialLinks || {});
             setProfilesMap(prev => ({
               ...prev,
               [userId]: {
                 full_name: updated.fullName,
                 username: updated.username,
                 about: updated.about,
-                avatar_url: updated.avatarUrl
+                avatar_url: updated.avatarUrl,
+                banner_url: updated.bannerUrl || "",
+                website_url: updated.websiteUrl || "",
+                social_links: updated.socialLinks || {}
               }
             }));
             setSelectedChannel(prev =>
               prev && prev.id === userId ? { ...prev, name: updated.fullName } : prev
             );
-            setMessage("Profile update हो गया!");
+            setMessage("Profile saved!");
           }}
           onClose={() => setEditProfileOpen(false)}
         />
