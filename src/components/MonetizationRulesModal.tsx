@@ -198,6 +198,22 @@ export default function MonetizationRulesModal({
         >
           Check My Progress →
         </button>
+
+        {/* About MIVO / Founder */}
+        <footer
+          style={{
+            marginTop: 14,
+            paddingTop: 12,
+            borderTop: "1px solid #2e2e40",
+            textAlign: "center",
+            fontSize: 12.5,
+            color: "#a1a1aa",
+            lineHeight: 1.5
+          }}
+        >
+          🇮🇳 About MIVO — Founded &amp; Created by{" "}
+          <strong style={{ color: "#e9d5ff" }}>Dipchend</strong>
+        </footer>
       </div>
     </div>
   );
