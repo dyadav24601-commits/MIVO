@@ -195,19 +195,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     useEffect(() => {
       if (sleepRemainingSec <= 0) return;
       const timer = window.setInterval(() => {
-        setSleepRemainingSec(prev => {
-          if (prev <= 1) {
-            const v = videoRef.current;
-            if (v && !v.paused) v.pause();
-            setSleepMinutes(0);
-            showZoomToast("Sleep timer ended");
-            return 0;
-          }
-          return prev - 1;
-        });
+        setSleepRemainingSec(prev => (prev <= 1 ? 0 : prev - 1));
       }, 1000);
       return () => window.clearInterval(timer);
     }, [sleepRemainingSec > 0]);
+
+    useEffect(() => {
+      if (sleepMinutes > 0 && sleepRemainingSec === 0) {
+        const v = videoRef.current;
+        if (v && !v.paused) v.pause();
+        setSleepMinutes(0);
+        showZoomToast("Sleep timer ended");
+      }
+    }, [sleepMinutes, sleepRemainingSec]);
 
     useEffect(() => {
       setPlaying(false);

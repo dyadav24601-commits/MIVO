@@ -1876,6 +1876,9 @@ export default function App() {
     setBusy(true);
     setUploadMsg("Uploading video...");
 
+    let uploadedVideoPath: string | null = null;
+    let uploadedThumbPath: string | null = null;
+
     try {
       const folder = uploadKind === "short" ? "shorts" : "long";
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -1892,6 +1895,7 @@ export default function App() {
         setUploadMsg("Video upload error: " + uploadError.message);
         return;
       }
+      uploadedVideoPath = videoPath;
 
       const { data: videoPublicData } = supabase.storage
         .from("videos")
@@ -1911,9 +1915,13 @@ export default function App() {
           });
 
         if (thumbError) {
+          if (uploadedVideoPath) {
+            await supabase.storage.from("videos").remove([uploadedVideoPath]).catch(() => {});
+          }
           setUploadMsg("Thumbnail upload error: " + thumbError.message);
           return;
         }
+        uploadedThumbPath = thumbPath;
 
         const { data: thumbPublicData } = supabase.storage
           .from("videos")
@@ -1933,6 +1941,10 @@ export default function App() {
       });
 
       if (error) {
+        const toRemove = [uploadedVideoPath, uploadedThumbPath].filter((p): p is string => Boolean(p));
+        if (toRemove.length > 0) {
+          await supabase.storage.from("videos").remove(toRemove).catch(() => {});
+        }
         setUploadMsg("Save error: " + error.message);
         return;
       }
@@ -2649,6 +2661,22 @@ export default function App() {
       .eq("user_id", userId);
 
     if (error) return alert(error.message);
+
+    // Best-effort Storage cleanup (only removes files inside current user's own folder)
+    const extractPath = (url: string | null) => {
+      if (!url) return null;
+      const marker = "/storage/v1/object/public/videos/";
+      const idx = url.indexOf(marker);
+      if (idx === -1) return null;
+      const rawPath = decodeURIComponent(url.slice(idx + marker.length).split("?")[0]);
+      return rawPath.startsWith(`${userId}/`) ? rawPath : null;
+    };
+    const paths = [extractPath(video.video_url), extractPath(video.thumbnail_url)].filter(
+      (p): p is string => Boolean(p)
+    );
+    if (paths.length > 0) {
+      await supabase.storage.from("videos").remove(paths).catch(() => {});
+    }
 
     if (playing?.id === video.id) setPlaying(null);
     if (shortsOpen) closeShorts();

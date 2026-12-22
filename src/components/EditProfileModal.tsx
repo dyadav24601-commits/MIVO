@@ -37,6 +37,7 @@ export default function EditProfileModal({
   onClose
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const blobUrlRef = useRef<string | null>(null);
   const [fullName, setFullName] = useState(initial.fullName);
   const [username, setUsername] = useState(initial.username.replace(/^@+/, ""));
   const [about, setAbout] = useState(initial.about);
@@ -45,6 +46,15 @@ export default function EditProfileModal({
   const [previewUrl, setPreviewUrl] = useState<string>(initial.avatarUrl);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+
+  React.useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -58,8 +68,13 @@ export default function EditProfileModal({
       return;
     }
     setMsg("");
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(f);
+    blobUrlRef.current = nextUrl;
     setPhotoFile(f);
-    setPreviewUrl(URL.createObjectURL(f));
+    setPreviewUrl(nextUrl);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -80,6 +95,7 @@ export default function EditProfileModal({
 
     try {
       let finalAvatarUrl = avatarUrl.trim();
+      let uploadedAvatarPath: string | null = null;
 
       // Upload new photo to Supabase Storage bucket "avatars"
       if (photoFile) {
@@ -97,6 +113,7 @@ export default function EditProfileModal({
           return;
         }
 
+        uploadedAvatarPath = path;
         const { data: pub } = supabase.storage.from("avatars").getPublicUrl(path);
         finalAvatarUrl = pub.publicUrl;
       }
@@ -112,6 +129,9 @@ export default function EditProfileModal({
       });
 
       if (authErr) {
+        if (uploadedAvatarPath) {
+          await supabase.storage.from("avatars").remove([uploadedAvatarPath]).catch(() => {});
+        }
         setBusy(false);
         setMsg("Auth update error: " + authErr.message);
         return;
