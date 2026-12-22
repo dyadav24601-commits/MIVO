@@ -141,30 +141,41 @@ const isValidEmail = (value: string) =>
 const formatAuthError = (msg: string) => {
   const lower = (msg || "").toLowerCase();
   if (lower.includes("invalid login credentials")) {
-    return "गलत Gmail/Email या Password। कृपया दोबारा जाँचें।";
+    return "गलत Email या Password। कृपया दोनों दोबारा जाँचें, या नीचे 'Forgot password?' दबाकर नया password बनाएँ।";
   }
   if (lower.includes("email not confirmed")) {
-    return "आपका Gmail/Email अभी verify नहीं हुआ है। कृपया inbox/spam में confirmation link खोलें।";
+    return "आपका Email अभी verify नहीं हुआ है। अपना Inbox और Spam folder खोलें, confirmation link पर क्लिक करें, फिर Login करें।";
   }
   if (lower.includes("user already registered") || lower.includes("already exists")) {
-    return "यह Email पहले से registered है। कृपया Login करें।";
+    return "इस Email से account पहले से बना है। कृपया 'Login' पर जाकर साइन इन करें या 'Forgot password?' इस्तेमाल करें।";
   }
-  if (lower.includes("invalid format") || lower.includes("invalid email")) {
-    return "कृपया सही Gmail/Email address डालें।";
+  if (lower.includes("invalid format") || lower.includes("invalid email") || lower.includes("unable to validate email")) {
+    return "यह Email सही नहीं लग रहा। पूरा Email लिखें (जैसे name@gmail.com) और दोबारा कोशिश करें।";
   }
-  if (lower.includes("rate limit") || lower.includes("too many requests")) {
-    return "बहुत ज़्यादा प्रयास किए गए हैं। कृपया कुछ देर बाद फिर कोशिश करें।";
+  if (lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("email rate limit")) {
+    return "थोड़ी देर में बहुत ज़्यादा प्रयास हुए हैं। कृपया 5–10 मिनट रुककर फिर कोशिश करें।";
   }
-  if (lower.includes("password should be at least")) {
-    return "Password कम से कम 6 अक्षरों का होना चाहिए।";
+  if (lower.includes("password should be at least") || lower.includes("weak password")) {
+    return "Password कम से कम 6 अक्षरों का होना चाहिए। थोड़ा मज़बूत password चुनकर दोबारा कोशिश करें।";
+  }
+  if (lower.includes("same password") || lower.includes("should be different from the old")) {
+    return "नया password पुराने password से अलग होना चाहिए। कोई दूसरा password लिखें।";
+  }
+  if (lower.includes("token has expired") || lower.includes("otp_expired") || lower.includes("expired") || lower.includes("invalid grant")) {
+    return "यह reset link पुराना (expire) हो गया है। कृपया 'Forgot password?' दबाकर नया link मँगाएँ।";
+  }
+  if (lower.includes("provider is not enabled") || lower.includes("unsupported provider")) {
+    return "Google Login अभी चालू नहीं है। कृपया अभी Email/Password से Login करें।";
   }
   if (lower.includes("signups not allowed") || lower.includes("signup is disabled")) {
-    return "Supabase में Email Sign Up बंद है। Auth settings में जाकर इसे चालू करें।";
+    return "अभी नए accounts बनाना बंद है। कृपया बाद में कोशिश करें या admin से संपर्क करें।";
   }
   if (lower.includes("failed to fetch") || lower.includes("network")) {
-    return "Network error — अपना इंटरनेट कनेक्शन या Supabase URL जाँचें।";
+    return "इंटरनेट कनेक्शन कमजोर है या server से जुड़ा नहीं जा सका। अपना नेटवर्क जाँचकर दोबारा कोशिश करें।";
   }
-  return msg || "Authentication में समस्या आई। कृपया दोबारा कोशिश करें।";
+  return msg
+    ? `समस्या आई: ${msg}। कृपया दोबारा कोशिश करें।`
+    : "Login में समस्या आई। कृपया कुछ देर बाद दोबारा कोशिश करें।";
 };
 
 const downloadUrlOf = (url: string) => {
@@ -1251,8 +1262,11 @@ export default function App() {
   const [showNotifs, setShowNotifs] = useState(false);
 
   const [showAuth, setShowAuth] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "signup" | "forgot" | "reset">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState("");
   const [photoUrl, setPhotoUrl] = useState("");
@@ -1432,8 +1446,18 @@ export default function App() {
         console.warn("Session restore error:", err);
       });
 
+    const hasRecoveryInUrl =
+      typeof window !== "undefined" &&
+      (window.location.hash.includes("type=recovery") ||
+        new URLSearchParams(window.location.search).get("type") === "recovery");
+    if (hasRecoveryInUrl) {
+      setAuthMode("reset");
+      setAuthMsg("नया password बनाकर अपना account सुरक्षित करें।");
+      setShowAuth(true);
+    }
+
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
         if (!mounted) return;
         const meta = session?.user.user_metadata as
           | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
@@ -1444,6 +1468,15 @@ export default function App() {
         setUserAvatarUrl(meta?.avatar_url || "");
         setUserUsername(meta?.username || "");
         setUserAbout(meta?.about || "");
+
+        if (event === "PASSWORD_RECOVERY") {
+          setAuthMode("reset");
+          setAuthMsg("नया password बनाकर Save करें — save होते ही आप लॉग-इन हो जाएँगे।");
+          setShowAuth(true);
+          setPlaying(null);
+          setShortsOpen(false);
+          setSelectedChannel(null);
+        }
       }
     );
 
@@ -1546,7 +1579,10 @@ export default function App() {
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: window.location.origin }
+        options: {
+          redirectTo: window.location.origin,
+          queryParams: { prompt: "select_account" }
+        }
       });
       if (error) setAuthMsg(formatAuthError(error.message));
     } catch (err) {
@@ -1561,7 +1597,7 @@ export default function App() {
     if (!supabase) return;
     const cleanEmail = normalizeEmail(email);
     if (!cleanEmail || !isValidEmail(cleanEmail)) {
-      setAuthMsg("Password reset के लिए पहले अपना Email डालें।");
+      setAuthMsg("Reset link मँगाने के लिए पहले सही Email लिखें (जैसे name@gmail.com)।");
       return;
     }
     setBusy(true);
@@ -1571,7 +1607,68 @@ export default function App() {
         redirectTo: window.location.origin
       });
       if (error) setAuthMsg(formatAuthError(error.message));
-      else setAuthMsg("Password reset link आपके Email पर भेज दिया गया है!");
+      else {
+        setAuthMsg(
+          "Reset link आपके Email पर भेज दिया गया है! अपना Inbox और Spam folder खोलकर उस link पर क्लिक करें और नया password बनाएँ।"
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setAuthMsg(formatAuthError(msg));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveNewPassword = async () => {
+    if (!supabase) return;
+    setAuthMsg("");
+    if (newPassword.length < 6) {
+      setAuthMsg("नया password कम से कम 6 अक्षरों का होना चाहिए।");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setAuthMsg("दोनों password एक जैसे नहीं हैं। कृपया दोबारा जाँचकर लिखें।");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.auth.updateUser({
+        password: newPassword
+      });
+      if (error) {
+        setAuthMsg(formatAuthError(error.message));
+        return;
+      }
+
+      // Remove recovery hash/query cleanly from browser URL
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+
+      setNewPassword("");
+      setConfirmPassword("");
+      setAuthMode("login");
+      setShowAuth(false);
+
+      const u = data.user;
+      if (u) {
+        const meta = u.user_metadata as
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | undefined;
+        const displayName =
+          meta?.full_name || meta?.name || (u.email ? u.email.split("@")[0] : handleOf(u.id));
+        setUserId(u.id);
+        setUserEmail(u.email ?? "");
+        setUserDisplayName(meta?.full_name || meta?.name || "");
+        setUserAvatarUrl(meta?.avatar_url || "");
+        setUserUsername(meta?.username || "");
+        setUserAbout(meta?.about || "");
+        setActive("Your Channel");
+        setSelectedChannel({ id: u.id, name: displayName });
+        loadMySubCount(u.id);
+      }
+      setMessage("नया password सेव हो गया! अब आप अपने account में लॉग-इन हैं।");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       setAuthMsg(formatAuthError(msg));
@@ -4047,123 +4144,381 @@ export default function App() {
 
           {showAuth && (
             <section className="pad">
-              <form
-                onSubmit={e => {
-                  e.preventDefault();
-                  if (!busy) logIn();
-                }}
-                style={{ maxWidth: 500, background: "#171722", padding: 20, borderRadius: 14, border: "1px solid #2d2d40" }}
-              >
-                <h2 style={{ marginTop: 0 }}>Login / Sign Up</h2>
-
-                <button
-                  type="button"
-                  className="auth-google-btn"
-                  disabled={busy}
-                  onClick={loginWithGoogle}
-                >
-                  <span style={{ fontWeight: 900, fontSize: 16 }}>G</span>
-                  <span>Continue with Google</span>
-                </button>
-
-                <div style={{ textAlign: "center", color: "#9ca3af", fontSize: 12, margin: "8px 0" }}>
-                  — या Email से जारी रखें —
-                </div>
-
-                <input
-                  style={input}
-                  type="text"
-                  name="fullName"
-                  placeholder="Full Name (Sign Up के लिए)"
-                  value={fullName}
-                  onChange={e => setFullName(e.target.value)}
-                />
-
-                <input
-                  style={input}
-                  type="url"
-                  name="photoUrl"
-                  placeholder="Profile Photo URL (optional)"
-                  value={photoUrl}
-                  onChange={e => setPhotoUrl(e.target.value)}
-                />
-
-                <input
-                  style={input}
-                  type="email"
-                  name="email"
-                  autoComplete="email"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder="Gmail / Email"
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                />
-
-                <div className="auth-pwd-wrap">
-                  <input
-                    style={input}
-                    type={showPassword ? "text" : "password"}
-                    name="password"
-                    autoComplete="current-password"
-                    placeholder="Password (min 6 characters)"
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="auth-eye-btn"
-                    onClick={() => setShowPassword(s => !s)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? "Hide" : "Show"}
-                  </button>
-                </div>
-
-                <div style={{ textAlign: "right", marginTop: 6 }}>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={forgotPassword}
-                    style={{ background: "none", border: 0, color: "#a78bfa", fontSize: 12.5, padding: 0 }}
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-
-                {authMsg && (
-                  <p style={{
-                    fontSize: 13,
-                    lineHeight: 1.5,
-                    color: authMsg.includes("Account बन गया") || authMsg.includes("भेज दिया") ? "#4ade80" : "#fbbf24",
-                    marginTop: 10
-                  }}>
-                    {authMsg}
-                  </p>
-                )}
-
-                <div style={{ marginTop: 10 }}>
-                  <button type="submit" style={button} disabled={busy}>
-                    {busy ? "Please wait..." : "Login"}
-                  </button>
-
-                  <button type="button" style={button} disabled={busy} onClick={signUp}>
-                    Sign Up
-                  </button>
-
-                  <button
-                    type="button"
-                    style={{ ...button, background: "#30303d" }}
-                    onClick={() => {
-                      setShowAuth(false);
-                      setAuthMsg("");
+              <div style={{ maxWidth: 440, margin: "12px auto", background: "#171722", padding: 22, borderRadius: 16, border: "1px solid #2d2d40" }}>
+                {/* Mode: RESET NEW PASSWORD */}
+                {authMode === "reset" && (
+                  <form
+                    onSubmit={e => {
+                      e.preventDefault();
+                      if (!busy) saveNewPassword();
                     }}
                   >
-                    Back
-                  </button>
-                </div>
-              </form>
+                    <h2 style={{ margin: "0 0 6px", fontSize: 21 }}>नया password बनाओ</h2>
+                    <p style={{ margin: "0 0 14px", fontSize: 13, color: "#a1a1aa", lineHeight: 1.45 }}>
+                      अपना नया password लिखें। Save करते ही आप सीधे लॉग-इन हो जाएँगे।
+                    </p>
+
+                    <div className="auth-pwd-wrap">
+                      <input
+                        style={input}
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        placeholder="नया Password (कम से कम 6 अक्षर)"
+                        value={newPassword}
+                        onChange={e => setNewPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="auth-eye-btn"
+                        onClick={() => setShowPassword(s => !s)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? "Hide" : "Show"}
+                      </button>
+                    </div>
+
+                    <input
+                      style={input}
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
+                      placeholder="Password दोबारा लिखें"
+                      value={confirmPassword}
+                      onChange={e => setConfirmPassword(e.target.value)}
+                    />
+
+                    {authMsg && (
+                      <p style={{ fontSize: 13, lineHeight: 1.5, color: "#fbbf24", marginTop: 12 }}>
+                        {authMsg}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      style={{ ...button, width: "100%", margin: "16px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
+                      disabled={busy}
+                    >
+                      {busy ? "Save हो रहा है..." : "Password save करें और Login करें"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode("login");
+                        setAuthMsg("");
+                      }}
+                      style={{ width: "100%", background: "none", border: 0, color: "#a78bfa", fontSize: 13, marginTop: 12 }}
+                    >
+                      Login screen पर जाएँ
+                    </button>
+                  </form>
+                )}
+
+                {/* Mode: FORGOT PASSWORD */}
+                {authMode === "forgot" && (
+                  <form
+                    onSubmit={e => {
+                      e.preventDefault();
+                      if (!busy) forgotPassword();
+                    }}
+                  >
+                    <h2 style={{ margin: "0 0 6px", fontSize: 21 }}>Password reset करें</h2>
+                    <p style={{ margin: "0 0 12px", fontSize: 13, color: "#a1a1aa", lineHeight: 1.45 }}>
+                      अपना registered Email डालें — हम नया password बनाने का link भेजेंगे।
+                    </p>
+
+                    <input
+                      style={input}
+                      type="email"
+                      name="email"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="Gmail / Email"
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                    />
+
+                    {authMsg && (
+                      <p
+                        style={{
+                          fontSize: 13,
+                          lineHeight: 1.5,
+                          color: authMsg.includes("भेज दिया") ? "#4ade80" : "#fbbf24",
+                          marginTop: 12
+                        }}
+                      >
+                        {authMsg}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      style={{ ...button, width: "100%", margin: "16px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
+                      disabled={busy}
+                    >
+                      {busy ? "भेजा जा रहा है..." : "Reset link भेजें"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode("login");
+                        setAuthMsg("");
+                      }}
+                      style={{ width: "100%", background: "none", border: 0, color: "#a78bfa", fontSize: 13, marginTop: 12 }}
+                    >
+                      ‹ वापस Login पर जाएँ
+                    </button>
+                  </form>
+                )}
+
+                {/* Mode: LOGIN (ONLY Email & Password + Google) */}
+                {authMode === "login" && (
+                  <form
+                    onSubmit={e => {
+                      e.preventDefault();
+                      if (!busy) logIn();
+                    }}
+                  >
+                    <h2 style={{ margin: "0 0 14px", fontSize: 22 }}>Login</h2>
+
+                    <button
+                      type="button"
+                      className="auth-google-btn"
+                      disabled={busy}
+                      onClick={loginWithGoogle}
+                    >
+                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.64v3h3.88c2.27-2.09 3.54-5.17 3.54-8.88z" />
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.1A12 12 0 0 0 12 24z" />
+                        <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l3.99-3.1z" />
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
+                      </svg>
+                      <span>Continue with Google</span>
+                    </button>
+
+                    <div style={{ textAlign: "center", color: "#9ca3af", fontSize: 12, margin: "10px 0 4px" }}>
+                      — या Email और Password से —
+                    </div>
+
+                    <input
+                      style={input}
+                      type="email"
+                      name="email"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="Email"
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                    />
+
+                    <div className="auth-pwd-wrap">
+                      <input
+                        style={input}
+                        type={showPassword ? "text" : "password"}
+                        name="password"
+                        autoComplete="current-password"
+                        placeholder="Password"
+                        value={password}
+                        onChange={e => setPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="auth-eye-btn"
+                        onClick={() => setShowPassword(s => !s)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? "Hide" : "Show"}
+                      </button>
+                    </div>
+
+                    <div style={{ textAlign: "right", marginTop: 8 }}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setAuthMode("forgot");
+                          setAuthMsg("");
+                        }}
+                        style={{ background: "none", border: 0, color: "#a78bfa", fontSize: 12.5, padding: 0 }}
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+
+                    {authMsg && (
+                      <p style={{ fontSize: 13, lineHeight: 1.5, color: "#fbbf24", marginTop: 10 }}>
+                        {authMsg}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      style={{ ...button, width: "100%", margin: "14px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
+                      disabled={busy}
+                    >
+                      {busy ? "Login हो रहा है..." : "Login"}
+                    </button>
+
+                    <div style={{ textAlign: "center", fontSize: 13, color: "#a1a1aa", marginTop: 14 }}>
+                      नया account बनाना है?{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode("signup");
+                          setAuthMsg("");
+                        }}
+                        style={{ background: "none", border: 0, color: "#a78bfa", fontWeight: 700, padding: 0 }}
+                      >
+                        Sign Up करें
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      style={{ width: "100%", background: "none", border: 0, color: "#9ca3af", fontSize: 12.5, marginTop: 10 }}
+                      onClick={() => {
+                        setShowAuth(false);
+                        setAuthMsg("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+
+                {/* Mode: SIGN UP */}
+                {authMode === "signup" && (
+                  <form
+                    onSubmit={e => {
+                      e.preventDefault();
+                      if (!busy) signUp();
+                    }}
+                  >
+                    <h2 style={{ margin: "0 0 14px", fontSize: 22 }}>नया account बनाएँ</h2>
+
+                    <button
+                      type="button"
+                      className="auth-google-btn"
+                      disabled={busy}
+                      onClick={loginWithGoogle}
+                    >
+                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.64v3h3.88c2.27-2.09 3.54-5.17 3.54-8.88z" />
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.1A12 12 0 0 0 12 24z" />
+                        <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l3.99-3.1z" />
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
+                      </svg>
+                      <span>Continue with Google</span>
+                    </button>
+
+                    <div style={{ textAlign: "center", color: "#9ca3af", fontSize: 12, margin: "10px 0 4px" }}>
+                      — या Email से नया account बनाएँ —
+                    </div>
+
+                    <input
+                      style={input}
+                      type="text"
+                      name="fullName"
+                      autoComplete="name"
+                      placeholder="आपका नाम"
+                      value={fullName}
+                      onChange={e => setFullName(e.target.value)}
+                    />
+
+                    <input
+                      style={input}
+                      type="email"
+                      name="email"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="Gmail / Email"
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                    />
+
+                    <div className="auth-pwd-wrap">
+                      <input
+                        style={input}
+                        type={showPassword ? "text" : "password"}
+                        name="password"
+                        autoComplete="new-password"
+                        placeholder="Password (कम से कम 6 अक्षर)"
+                        value={password}
+                        onChange={e => setPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="auth-eye-btn"
+                        onClick={() => setShowPassword(s => !s)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? "Hide" : "Show"}
+                      </button>
+                    </div>
+
+                    <input
+                      style={input}
+                      type="url"
+                      name="photoUrl"
+                      placeholder="Profile Photo URL (optional)"
+                      value={photoUrl}
+                      onChange={e => setPhotoUrl(e.target.value)}
+                    />
+
+                    {authMsg && (
+                      <p
+                        style={{
+                          fontSize: 13,
+                          lineHeight: 1.5,
+                          color: authMsg.includes("Account बन गया") ? "#4ade80" : "#fbbf24",
+                          marginTop: 12
+                        }}
+                      >
+                        {authMsg}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      style={{ ...button, width: "100%", margin: "14px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
+                      disabled={busy}
+                    >
+                      {busy ? "Account बन रहा है..." : "Sign Up"}
+                    </button>
+
+                    <div style={{ textAlign: "center", fontSize: 13, color: "#a1a1aa", marginTop: 14 }}>
+                      पहले से account है?{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode("login");
+                          setAuthMsg("");
+                        }}
+                        style={{ background: "none", border: 0, color: "#a78bfa", fontWeight: 700, padding: 0 }}
+                      >
+                        Login करें
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      style={{ width: "100%", background: "none", border: 0, color: "#9ca3af", fontSize: 12.5, marginTop: 10 }}
+                      onClick={() => {
+                        setShowAuth(false);
+                        setAuthMsg("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+              </div>
             </section>
           )}
 
