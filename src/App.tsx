@@ -20,6 +20,17 @@ import ChannelProfile from "./components/ChannelProfile";
 import CommunityPostModal from "./components/CommunityPostModal";
 import SubscriptionBellButton from "./components/SubscriptionBellButton";
 import MonetizationRulesModal from "./components/MonetizationRulesModal";
+import AccountSwitcherSheet from "./components/AccountSwitcherSheet";
+import SettingsPage from "./components/SettingsPage";
+import YouProfileTab from "./components/YouProfileTab";
+import {
+  loadSavedAccounts,
+  loadSettings,
+  saveSettings,
+  upsertSavedAccount,
+  type MivoSettings,
+  type SavedAccount
+} from "./lib/settingsStore";
 import AIStudioPanel from "./components/AIStudioPanel";
 import VideoAnalyticsModal from "./components/VideoAnalyticsModal";
 import EditProfileModal, { type EditableProfile } from "./components/EditProfileModal";
@@ -1132,6 +1143,12 @@ export default function App() {
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showPostComposer, setShowPostComposer] = useState(false);
   const [showMonetization, setShowMonetization] = useState(false);
+  const [showYouTab, setShowYouTab] = useState(false);
+  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsInitialView, setSettingsInitialView] = useState<"main" | "account">("main");
+  const [settings, setSettings] = useState<MivoSettings>(() => loadSettings());
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>(() => loadSavedAccounts());
   const [postsRefreshKey, setPostsRefreshKey] = useState(0);
   const [channelInitialTab, setChannelInitialTab] = useState<"videos" | "shorts" | "posts" | "dashboard" | undefined>(undefined);
   const [showUpload, setShowUpload] = useState(false);
@@ -1947,15 +1964,40 @@ export default function App() {
     }
   };
 
-  const registerView = async (video: Video) => {
-    setHistory(h => {
-      const updated = [video.id, ...h.filter(id => id !== video.id)]
-        .slice(0, 100);
-      try {
-        localStorage.setItem("mivo_history", JSON.stringify(updated));
-      } catch {}
-      return updated;
+  const updateSettings = (patch: Partial<MivoSettings>) => {
+    setSettings(prev => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      if (patch.autoplayNext !== undefined) {
+        setAutoplayNext(patch.autoplayNext);
+      }
+      return next;
     });
+  };
+
+  useEffect(() => {
+    if (!userId || !userEmail) return;
+    const name = userDisplayName || userEmail.split("@")[0] || "User";
+    setSavedAccounts(upsertSavedAccount({
+      id: userId,
+      email: userEmail,
+      name,
+      avatarUrl: userAvatarUrl || undefined,
+      lastUsedAt: Date.now()
+    }));
+  }, [userId, userEmail, userDisplayName, userAvatarUrl]);
+
+  const registerView = async (video: Video) => {
+    if (!settings.incognitoMode && !settings.watchHistoryPaused) {
+      setHistory(h => {
+        const updated = [video.id, ...h.filter(id => id !== video.id)]
+          .slice(0, 100);
+        try {
+          localStorage.setItem("mivo_history", JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+    }
 
     if (!supabase) return;
 
@@ -2743,6 +2785,8 @@ export default function App() {
     setShowAuth(false);
     setShowPlaylists(false);
     setShowNotifs(false);
+    setShowYouTab(false);
+    setShowSettings(false);
     setSelectedChannel(null);
     setMoreVideo(null);
     setMessage("");
@@ -2758,10 +2802,7 @@ export default function App() {
     }
 
     if (tab === "Your Channel" && userId) {
-      setSelectedChannel({
-        id: userId,
-        name: userEmail ? userEmail.split("@")[0] : handleOf(userId)
-      });
+      setShowYouTab(true);
       loadMySubCount(userId);
       return;
     }
@@ -2827,7 +2868,7 @@ export default function App() {
     : filteredVideos;
 
   const showFeed = (!playing || miniPlayer) && !selectedChannel && !showAuth && !showUpload &&
-    !showPlaylists && !shortsOpen;
+    !showPlaylists && !shortsOpen && !showYouTab && !showSettings;
 
   const isHome = active === "Home" || active === "Explore";
   const longs = feedVideos.filter(v => !v.is_short);
@@ -4065,7 +4106,7 @@ export default function App() {
         .an-note code { color:#c4b5fd; }
       `}</style>
 
-      {!(playing && !miniPlayer) && (
+      {!(playing && !miniPlayer) && !showYouTab && !showSettings && (
       <header className="mivo-header">
         <div className="mivo-header-left">
           <button
@@ -6005,6 +6046,172 @@ export default function App() {
               name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
             });
           }}
+        />
+      )}
+
+      {showYouTab && userId && !selectedChannel && !playing && !shortsOpen && !showUpload && !showAuth && !showPlaylists && (
+        <div style={{ position: "fixed", inset: 0, bottom: 56, zIndex: 25, overflowY: "auto", background: "#0f0f0f" }}>
+          <YouProfileTab
+            userId={userId}
+            userEmail={userEmail}
+            displayName={userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))}
+            handle={handleOf(userId)}
+            avatarUrl={userAvatarUrl || undefined}
+            color={colorOf(userId)}
+            videos={videos}
+            historyIds={history}
+            watchLaterIds={watchLater}
+            incognitoMode={settings.incognitoMode}
+            privacyLikedPrivate={settings.privacyLikedPrivate}
+            channelNameOf={v => channelNameOf(v as Video)}
+            fmt={fmt}
+            onOpenAccounts={() => setShowAccountSwitcher(true)}
+            onOpenNotifications={() => {
+              setShowNotifs(n => !n);
+              setShowSearch(false);
+            }}
+            onOpenSearch={() => {
+              setShowYouTab(false);
+              setShowSearch(true);
+              setShowNotifs(false);
+            }}
+            onOpenSettings={() => {
+              setSettingsInitialView("main");
+              setShowSettings(true);
+            }}
+            onViewChannel={() => {
+              setShowYouTab(false);
+              setChannelInitialTab("videos");
+              setSelectedChannel({
+                id: userId,
+                name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+              });
+            }}
+            onOpenAccountRecovery={() => {
+              setSettingsInitialView("account");
+              setShowSettings(true);
+            }}
+            onOpenHistory={() => {
+              setShowYouTab(false);
+              setChannelInitialTab("history" as "videos");
+              setSelectedChannel({
+                id: userId,
+                name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+              });
+            }}
+            onOpenWatchLater={() => {
+              setShowYouTab(false);
+              setChannelInitialTab("watchlater" as "videos");
+              setSelectedChannel({
+                id: userId,
+                name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+              });
+            }}
+            onOpenPlaylists={() => {
+              setShowYouTab(false);
+              loadPlaylists();
+            }}
+            onOpenVideo={v => {
+              setShowYouTab(false);
+              playVideo(v as Video);
+            }}
+            onOpenShort={(v, list) => {
+              setShowYouTab(false);
+              openShorts(v as Video, list as Video[]);
+            }}
+            onTurnOffIncognito={() => updateSettings({ incognitoMode: false })}
+          />
+        </div>
+      )}
+
+      {showAccountSwitcher && (
+        <AccountSwitcherSheet
+          activeUser={
+            userId
+              ? {
+                  id: userId,
+                  email: userEmail,
+                  name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId)),
+                  avatarUrl: userAvatarUrl || undefined,
+                  color: colorOf(userId)
+                }
+              : null
+          }
+          savedAccounts={savedAccounts}
+          incognitoMode={settings.incognitoMode}
+          restrictedMode={settings.restrictedMode}
+          onAddAccount={() => {
+            setShowAccountSwitcher(false);
+            setShowYouTab(false);
+            setAuthMode("login");
+            setShowAuth(true);
+          }}
+          onToggleChildMode={() => {
+            updateSettings({ restrictedMode: !settings.restrictedMode });
+          }}
+          onManageAccounts={() => {
+            setShowAccountSwitcher(false);
+            setSettingsInitialView("account");
+            setShowSettings(true);
+          }}
+          onToggleIncognito={() => {
+            updateSettings({ incognitoMode: !settings.incognitoMode });
+            setShowAccountSwitcher(false);
+          }}
+          onSelectSavedAccount={acc => {
+            setShowAccountSwitcher(false);
+            setShowYouTab(false);
+            setEmail(acc.email);
+            setAuthMode("login");
+            setShowAuth(true);
+          }}
+          onClose={() => setShowAccountSwitcher(false)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsPage
+          userId={userId}
+          userEmail={userEmail}
+          userName={userDisplayName || (userEmail ? userEmail.split("@")[0] : "")}
+          settings={settings}
+          historyCount={history.length}
+          initialView={settingsInitialView}
+          onUpdateSettings={updateSettings}
+          onEditProfile={() => {
+            setShowSettings(false);
+            setEditProfileOpen(true);
+          }}
+          onOpenEarn={() => {
+            setShowSettings(false);
+            setShowMonetization(true);
+          }}
+          onOpenTerms={() => {
+            setShowSettings(false);
+            setShowMonetization(true);
+          }}
+          onOpenAccountSwitcher={() => {
+            setShowAccountSwitcher(true);
+          }}
+          onSendPasswordReset={async () => {
+            if (!supabase || !userEmail) return "Please login with an email account first.";
+            const { error } = await supabase.auth.resetPasswordForEmail(userEmail, {
+              redirectTo: window.location.origin
+            });
+            return error
+              ? "Reset email error: " + error.message
+              : `Password reset link sent to ${userEmail}. Check inbox & spam folder.`;
+          }}
+          onClearWatchHistory={() => {
+            setHistory([]);
+            try { localStorage.removeItem("mivo_history"); } catch {}
+          }}
+          onLogout={() => {
+            setShowSettings(false);
+            setShowYouTab(false);
+            logOut();
+          }}
+          onClose={() => setShowSettings(false)}
         />
       )}
 
