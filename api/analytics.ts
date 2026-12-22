@@ -79,6 +79,11 @@ const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function checkMemoryRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
   const now = Date.now();
+  if (rateBuckets.size > 1000) {
+    for (const [k, v] of rateBuckets.entries()) {
+      if (now > v.resetAt) rateBuckets.delete(k);
+    }
+  }
   const entry = rateBuckets.get(key);
   if (!entry || now > entry.resetAt) {
     rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -101,6 +106,22 @@ function sanitizeText(val: unknown, maxLen: number): string | null {
   return cleaned || null;
 }
 
+function isAllowedOrigin(origin: string, host: string): boolean {
+  if (!origin || !host) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const reqHost = host.toLowerCase();
+    if (originHost === reqHost) return true;
+    const extra = (process.env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((s: string) => s.trim().toLowerCase())
+      .filter(Boolean);
+    return extra.includes(originHost) || extra.includes(origin.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req: VercelReq, res: VercelRes) {
   res.setHeader("Content-Type", "application/json");
 
@@ -108,18 +129,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(405).json({ error: "Method not allowed. Use POST." });
   }
 
-  // Basic same-origin check to deter cross-site spam
+  // Strict same-origin check (optional extra domains via ALLOWED_ORIGINS env var)
   const origin = getHeader(req, "origin");
   const host = getHeader(req, "host");
-  if (origin && host) {
-    try {
-      const originHost = new URL(origin).host;
-      if (originHost !== host && !originHost.endsWith(".vercel.app")) {
-        return res.status(403).json({ error: "Forbidden origin." });
-      }
-    } catch {
-      return res.status(403).json({ error: "Invalid origin header." });
-    }
+  if (!isAllowedOrigin(origin, host)) {
+    return res.status(403).json({ error: "Forbidden origin." });
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -151,6 +165,12 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   }
   if (!SESSION_RE.test(anonSession)) {
     return res.status(400).json({ error: "Invalid anon_session." });
+  }
+
+  // Memory burst limit: max 90 events/min per transient caller (prevents random anon_session floods; NEVER stored in DB)
+  const callerKey = getHeader(req, "x-forwarded-for").split(",")[0].trim() || "local";
+  if (!checkMemoryRateLimit(`ip:${callerKey}`, 90, 60_000)) {
+    return res.status(429).json({ error: "Rate limit exceeded." });
   }
 
   // Memory burst limit: max 45 events/min per anonymous session

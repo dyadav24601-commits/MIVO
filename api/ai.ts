@@ -20,6 +20,7 @@ type AIRequest = {
 
 type VercelReq = {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   body?: AIRequest | string;
 };
 
@@ -28,6 +29,65 @@ type VercelRes = {
   json: (data: unknown) => void;
   setHeader: (name: string, value: string) => void;
 };
+
+const VALID_ACTIONS = new Set([
+  "hindi_captions",
+  "summary",
+  "qa",
+  "chapters",
+  "title_desc",
+  "comment_summary",
+  "shorts_ideas"
+]);
+
+// Transient in-memory burst limit (never persisted to DB)
+const aiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function getHeader(req: VercelReq, name: string): string {
+  const raw = req.headers?.[name] ?? req.headers?.[name.toLowerCase()];
+  if (Array.isArray(raw)) return raw[0] || "";
+  return raw || "";
+}
+
+function checkAIRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  // Periodic pruning to avoid unbounded memory growth on warm instances
+  if (aiRateBuckets.size > 500) {
+    for (const [k, v] of aiRateBuckets.entries()) {
+      if (now > v.resetAt) aiRateBuckets.delete(k);
+    }
+  }
+  const entry = aiRateBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    aiRateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxRequests) return false;
+  entry.count += 1;
+  return true;
+}
+
+function isAllowedOrigin(origin: string, host: string): boolean {
+  if (!origin || !host) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const reqHost = host.toLowerCase();
+    if (originHost === reqHost) return true;
+    if (
+      (originHost.startsWith("localhost:") || originHost.startsWith("127.0.0.1:")) &&
+      (reqHost.startsWith("localhost:") || reqHost.startsWith("127.0.0.1:"))
+    ) {
+      return true;
+    }
+    const extra = (process.env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((s: string) => s.trim().toLowerCase())
+      .filter(Boolean);
+    return extra.includes(originHost) || extra.includes(origin.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function buildPrompt(body: AIRequest): string {
   const title = (body.title || "Untitled video").slice(0, 200);
@@ -69,6 +129,20 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(405).json({ error: "Method not allowed. Use POST." });
   }
 
+  const origin = getHeader(req, "origin");
+  const host = getHeader(req, "host");
+  if (!isAllowedOrigin(origin, host)) {
+    return res.status(403).json({ error: "Forbidden origin." });
+  }
+
+  // Transient burst limit: max 15 AI requests/min per caller bucket (in memory only)
+  const forwarded = getHeader(req, "x-forwarded-for").split(",")[0].trim() || "local";
+  if (!checkAIRateLimit(`ai:${forwarded}`, 15, 60_000)) {
+    return res.status(429).json({
+      error: "बहुत ज़्यादा AI requests आई हैं। कृपया 1 मिनट बाद दोबारा कोशिश करें।"
+    });
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return res.status(503).json({
@@ -83,6 +157,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
   } catch {
     return res.status(400).json({ error: "Invalid JSON body." });
+  }
+
+  if (!body.action || !VALID_ACTIONS.has(body.action)) {
+    return res.status(400).json({ error: "Invalid AI action." });
   }
 
   const prompt = buildPrompt(body);

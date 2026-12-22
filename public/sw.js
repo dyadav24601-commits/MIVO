@@ -33,8 +33,9 @@ self.addEventListener("fetch", event => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Only handle same-origin GET requests; never intercept Supabase API or video streams
+  // Only handle same-origin static GET requests; never intercept API routes, Supabase, or video streams
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;
 
   if (req.mode === "navigate") {
     event.respondWith(
