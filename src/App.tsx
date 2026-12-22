@@ -18,6 +18,18 @@ import YTVideoPlayer, {
 } from "./components/VideoPlayer";
 import ChannelProfile from "./components/ChannelProfile";
 import AIStudioPanel from "./components/AIStudioPanel";
+import VideoAnalyticsModal from "./components/VideoAnalyticsModal";
+import {
+  trackImpression,
+  trackViewStart,
+  trackWatchTime,
+  trackRetentionBucket,
+  trackDropOff,
+  trackSeek,
+  trackShare,
+  trackNewSubscriber,
+  type TrafficSource
+} from "./lib/analytics";
 
 type Video = {
   id: string;
@@ -241,17 +253,19 @@ const Avatar = ({ id, name, size = 36 }:
 };
 
 /* ---------- Home feed: long video card (1.5s thumbnail -> autoplay with sound or muted fallback) ---------- */
-function FeedCard({ video, onOpen, onChannel, autoPreview = true, alwaysReadDuration }: {
+function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, alwaysReadDuration }: {
   video: Video;
   onOpen: (v: Video) => void;
   onChannel: (v: Video) => void;
   onMore?: (v: Video) => void;
+  onAnalytics?: (v: Video) => void;
   autoPreview?: boolean;
   alwaysReadDuration?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const vidRef = useRef<HTMLVideoElement>(null);
   const timerRef = useRef<number | null>(null);
+  const impressedRef = useRef(false);
 
   const [dur, setDur] = useState(0);
   const [inView, setInView] = useState(false);
@@ -261,14 +275,22 @@ function FeedCard({ video, onOpen, onChannel, autoPreview = true, alwaysReadDura
 
   useEffect(() => {
     const el = boxRef.current;
-    if (!el || !autoPreview) return;
+    if (!el) return;
     const io = new IntersectionObserver(
-      ([entry]) => setInView(entry.intersectionRatio >= 0.65),
-      { threshold: [0, 0.65, 1] }
+      ([entry]) => {
+        if (entry.isIntersecting && !impressedRef.current) {
+          impressedRef.current = true;
+          trackImpression(video.id);
+        }
+        if (autoPreview) {
+          setInView(entry.intersectionRatio >= 0.65);
+        }
+      },
+      { threshold: [0, 0.25, 0.65, 1] }
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [autoPreview]);
+  }, [autoPreview, video.id]);
 
   useEffect(() => {
     if (timerRef.current !== null) {
@@ -403,6 +425,21 @@ function FeedCard({ video, onOpen, onChannel, autoPreview = true, alwaysReadDura
           </div>
         </div>
       </div>
+
+      {onAnalytics && (
+        <div style={{ padding: "2px 12px 2px 58px" }}>
+          <button
+            type="button"
+            className="card-analytics-btn"
+            onClick={e => {
+              e.stopPropagation();
+              onAnalytics(video);
+            }}
+          >
+            📊 Analytics
+          </button>
+        </div>
+      )}
     </article>
   );
 }
@@ -1255,6 +1292,7 @@ export default function App() {
     name: string;
   } | null>(null);
   const [moreVideo, setMoreVideo] = useState<Video | null>(null);
+  const [analyticsVideo, setAnalyticsVideo] = useState<Video | null>(null);
   const [watchMoreOpen, setWatchMoreOpen] = useState(false);
   const [watchMenuOpen, setWatchMenuOpen] = useState(false);
   const [miniPlayer, setMiniPlayer] = useState(false);
@@ -1946,7 +1984,7 @@ export default function App() {
     }
   };
 
-  const playVideo = async (video: Video) => {
+  const playVideo = async (video: Video, source?: TrafficSource) => {
     setPlaying(video);
     setMiniPlayer(false);
     setShortsOpen(false);
@@ -1967,6 +2005,20 @@ export default function App() {
     setAiNote("");
     setAiPack(loadAIPack(video.title));
 
+    const hasVideoParam =
+      typeof window !== "undefined" &&
+      Boolean(new URLSearchParams(window.location.search).get("video"));
+    const resolvedSource: TrafficSource =
+      source ||
+      (search.trim()
+        ? "search"
+        : hasVideoParam
+        ? document.referrer && !document.referrer.includes(window.location.host)
+          ? "external"
+          : "share"
+        : "home");
+
+    trackViewStart(video.id, resolvedSource);
     registerView(video);
     await loadVideoActions(video);
   };
@@ -2248,6 +2300,7 @@ export default function App() {
     if (!t) return;
 
     const url = window.location.origin + "/?video=" + t.id;
+    trackShare(t.id);
 
     try {
       if (navigator.share) {
@@ -2263,6 +2316,54 @@ export default function App() {
       console.log(error);
     }
   };
+
+  useEffect(() => {
+    const videoEl = playerRef.current;
+    const vidId = playing?.id;
+    if (!videoEl || !vidId) return;
+
+    let lastTime = videoEl.currentTime || 0;
+    const seenBuckets = new Set<number>();
+
+    const onTimeUpdate = () => {
+      const cur = videoEl.currentTime || 0;
+      const dur = videoEl.duration || 0;
+      const delta = cur - lastTime;
+
+      if (delta > 0 && delta < 3) {
+        trackWatchTime(vidId, delta);
+      } else if (delta > 3) {
+        trackSeek(vidId, "forward");
+      } else if (delta < -3) {
+        trackSeek(vidId, "back");
+      }
+
+      if (dur > 0) {
+        const b = Math.min(9, Math.max(0, Math.floor((cur / dur) * 10)));
+        if (!seenBuckets.has(b)) {
+          seenBuckets.add(b);
+          trackRetentionBucket(vidId, b);
+        }
+      }
+      lastTime = cur;
+    };
+
+    const onPause = () => {
+      const dur = videoEl.duration || 0;
+      const cur = videoEl.currentTime || 0;
+      if (dur > 0 && cur < dur * 0.95) {
+        const b = Math.min(9, Math.max(0, Math.floor((cur / dur) * 10)));
+        trackDropOff(vidId, b);
+      }
+    };
+
+    videoEl.addEventListener("timeupdate", onTimeUpdate);
+    videoEl.addEventListener("pause", onPause);
+    return () => {
+      videoEl.removeEventListener("timeupdate", onTimeUpdate);
+      videoEl.removeEventListener("pause", onPause);
+    };
+  }, [playing?.id]);
 
   const toggleSubscribe = async () => {
     if (!supabase) return;
@@ -2299,7 +2400,10 @@ export default function App() {
           return;
         }
         setSubscribed(true);
-        if (!error) setChannelSubCount(n => n + 1);
+        if (!error) {
+          setChannelSubCount(n => n + 1);
+          trackNewSubscriber(t.id);
+        }
         setSubIds(prev => prev.includes(t.user_id) ? prev : [...prev, t.user_id]);
       }
       await loadVideoActions(t, true);
@@ -2485,6 +2589,7 @@ export default function App() {
           onOpen={x => openVideo(x)}
           onChannel={x => openChannel(x)}
           onMore={x => setMoreVideo(x)}
+          onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
         />
       );
       if ((i + 1) % 4 === 0 && shortsF.length) {
@@ -2514,6 +2619,7 @@ export default function App() {
           onOpen={x => openVideo(x)}
           onChannel={x => openChannel(x)}
           onMore={x => setMoreVideo(x)}
+          onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
         />
       );
     });
@@ -3598,6 +3704,102 @@ export default function App() {
           background:none; border:0; color:#c4b5fd; font-size:13px; font-weight:600;
           padding:4px 6px;
         }
+        /* Creator-only Analytics button & report modal */
+        .card-analytics-btn {
+          background:#231b3a; color:#d8b4fe;
+          border:1px solid #6d28d9; border-radius:16px;
+          padding:5px 12px; font-size:12px; font-weight:700;
+          white-space:nowrap; flex:none;
+        }
+        .card-analytics-btn:hover { background:#35275c; color:#fff; }
+        .analytics-modal {
+          width:100%; max-width:620px; max-height:88dvh;
+          overflow-y:auto; -webkit-overflow-scrolling:touch;
+          background:#14141d; border-top:1px solid #3c3163;
+          border-radius:18px 18px 0 0;
+          padding:8px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+          color:#fff;
+        }
+        .an-header {
+          display:flex; align-items:flex-start; justify-content:space-between;
+          gap:10px; padding:4px 0 10px;
+          border-bottom:1px solid #282838;
+        }
+        .an-title { font-size:17px; font-weight:800; color:#fff; }
+        .an-subtitle {
+          font-size:12.5px; color:#a1a1aa; margin-top:2px;
+          white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+        }
+        .an-privacy {
+          margin:10px 0 12px; padding:8px 12px;
+          background:#1d1730; border:1px solid #4c3a80;
+          border-radius:10px; font-size:12px; color:#d8b4fe;
+        }
+        .an-grid {
+          display:grid; grid-template-columns:repeat(2, minmax(0, 1fr));
+          gap:8px; margin-bottom:14px;
+        }
+        @media(min-width:560px) {
+          .an-grid { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+        }
+        .an-kpi {
+          background:#1b1b26; border:1px solid #2d2d3d;
+          border-radius:12px; padding:10px 10px; text-align:center;
+        }
+        .an-kpi-val { font-size:18px; font-weight:800; color:#a78bfa; }
+        .an-kpi-lbl { font-size:11.5px; color:#a1a1aa; margin-top:2px; }
+        .an-section {
+          background:#191924; border:1px solid #2b2b3b;
+          border-radius:14px; padding:12px 14px; margin-bottom:12px;
+        }
+        .an-section h3 { margin:0 0 10px; font-size:14px; color:#fff; }
+        .an-svg { width:100%; height:110px; display:block; overflow:visible; }
+        .an-axis {
+          display:flex; justify-content:space-between;
+          font-size:10.5px; color:#9ca3af; margin-top:4px;
+        }
+        .an-mini-stats {
+          display:flex; flex-wrap:wrap; gap:10px;
+          margin-top:10px; font-size:12px; color:#d4d4d8;
+        }
+        .an-mini-stats strong { color:#c4b5fd; }
+        .an-bars {
+          display:grid; grid-template-columns:repeat(7, 1fr);
+          gap:6px; align-items:end; height:96px;
+        }
+        .an-bar-col {
+          display:flex; flex-direction:column; align-items:center; gap:4px;
+        }
+        .an-bar-pair {
+          display:flex; align-items:flex-end; gap:3px; height:78px;
+        }
+        .an-bar { width:9px; border-radius:4px 4px 0 0; }
+        .an-bar.imp { background:#4c3a80; }
+        .an-bar.view { background:#a78bfa; }
+        .an-bar-lbl { font-size:10px; color:#9ca3af; }
+        .an-legend {
+          display:flex; gap:14px; margin-top:8px; font-size:11.5px; color:#a1a1aa;
+        }
+        .an-legend .dot {
+          display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px;
+        }
+        .an-legend .dot.imp { background:#4c3a80; }
+        .an-legend .dot.view { background:#a78bfa; }
+        .an-row { margin-bottom:8px; }
+        .an-row-top {
+          display:flex; justify-content:space-between;
+          font-size:12.5px; color:#e4e4e7; margin-bottom:4px;
+        }
+        .an-track {
+          height:6px; background:#2b2b3b; border-radius:6px; overflow:hidden;
+        }
+        .an-fill { height:100%; background:#8b5cf6; border-radius:6px; }
+        .an-empty { margin:0; font-size:12.5px; color:#9ca3af; line-height:1.45; }
+        .an-note {
+          font-size:11.5px; color:#9ca3af; line-height:1.5;
+          padding:6px 2px 0;
+        }
+        .an-note code { color:#c4b5fd; }
       `}</style>
 
       {!(playing && !miniPlayer) && (
@@ -4220,9 +4422,19 @@ export default function App() {
                   </button>
 
                   {playing.user_id === userId && (
-                    <button className="pillbtn danger" onClick={() => deleteVideo(playing)}>
-                      <Ic d={P.trash} size={18} /> Delete
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="pillbtn"
+                        style={{ background: "#231b3a", border: "1px solid #6d28d9", color: "#d8b4fe" }}
+                        onClick={() => setAnalyticsVideo(playing)}
+                      >
+                        📊 Analytics
+                      </button>
+                      <button className="pillbtn danger" onClick={() => deleteVideo(playing)}>
+                        <Ic d={P.trash} size={18} /> Delete
+                      </button>
+                    </>
                   )}
                 </div>
 
@@ -4342,6 +4554,7 @@ export default function App() {
               watchLaterIds={watchLater}
               onRemoveWatchLater={toggleWatchLater}
               onOpenPlaylists={loadPlaylists}
+              onAnalytics={v => setAnalyticsVideo(v as Video)}
               fmt={fmt}
               timeAgo={timeAgo}
               fmtTime={fmtTime}
@@ -4858,6 +5071,15 @@ export default function App() {
           <span className="bn-label">Profile</span>
         </button>
       </nav>
+
+      {analyticsVideo && (
+        <VideoAnalyticsModal
+          video={analyticsVideo}
+          currentUserId={userId}
+          fmt={fmt}
+          onClose={() => setAnalyticsVideo(null)}
+        />
+      )}
     </div>
   );
 }

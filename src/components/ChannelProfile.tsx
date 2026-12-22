@@ -40,6 +40,7 @@ type Props = {
   onOpenVideo: (v: ChannelVideo) => void;
   onOpenShort: (v: ChannelVideo, list: ChannelVideo[]) => void;
   onMoreVideo?: (v: ChannelVideo) => void;
+  onAnalytics?: (v: ChannelVideo) => void;
   onRequireLogin: () => boolean;
   onLogout?: () => void;
 };
@@ -51,7 +52,8 @@ function ChannelVideoCard({
   fmtTime,
   onOpen,
   actionLabel,
-  onAction
+  onAction,
+  onAnalytics
 }: {
   video: ChannelVideo;
   fmt: (n: number) => string;
@@ -60,6 +62,7 @@ function ChannelVideoCard({
   onOpen: () => void;
   actionLabel?: string;
   onAction?: () => void;
+  onAnalytics?: () => void;
 }) {
   const [dur, setDur] = useState(0);
   return (
@@ -111,6 +114,20 @@ function ChannelVideoCard({
           </button>
         )}
       </div>
+      {onAnalytics && (
+        <div style={{ padding: "4px 12px 0" }}>
+          <button
+            type="button"
+            className="card-analytics-btn"
+            onClick={e => {
+              e.stopPropagation();
+              onAnalytics();
+            }}
+          >
+            📊 Analytics
+          </button>
+        </div>
+      )}
     </article>
   );
 }
@@ -138,6 +155,7 @@ export default function ChannelProfile({
   onBack,
   onOpenVideo,
   onOpenShort,
+  onAnalytics,
   onRequireLogin,
   onLogout
 }: Props) {
@@ -272,7 +290,7 @@ export default function ChannelProfile({
         </div>
       </div>
 
-      <div className="ch-actions">
+      <div className="ch-actions" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         {!isOwner ? (
           <button
             type="button"
@@ -282,11 +300,25 @@ export default function ChannelProfile({
             {subscribed ? "Subscribed" : "Subscribe"}
           </button>
         ) : (
-          onLogout && (
-            <button type="button" className="ch-sub-btn is-sub" onClick={onLogout}>
-              Logout
+          <>
+            <button
+              type="button"
+              className="ch-sub-btn"
+              onClick={() => setTab("dashboard")}
+            >
+              📊 Creator Studio
             </button>
-          )
+            {onLogout && (
+              <button
+                type="button"
+                className="ch-sub-btn is-sub"
+                style={{ width: "auto", padding: "10px 20px" }}
+                onClick={onLogout}
+              >
+                Logout
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -361,6 +393,7 @@ export default function ChannelProfile({
                 timeAgo={timeAgo}
                 fmtTime={fmtTime}
                 onOpen={() => onOpenVideo(v)}
+                onAnalytics={isOwner && onAnalytics ? () => onAnalytics(v) : undefined}
               />
             ))
           )}
@@ -470,7 +503,7 @@ export default function ChannelProfile({
             </div>
           </div>
 
-          <h3 style={{ margin: "18px 0 10px", fontSize: 15 }}>Top videos</h3>
+          <h3 style={{ margin: "18px 0 10px", fontSize: 15 }}>Your videos analytics</h3>
           {topVideos.length === 0 ? (
             <p className="ch-empty" style={{ padding: "8px 0" }}>
               अभी कोई वीडियो upload नहीं है।
@@ -478,35 +511,41 @@ export default function ChannelProfile({
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {topVideos.map(v => (
-                <button
+                <div
                   key={v.id}
-                  type="button"
-                  onClick={() => (v.is_short ? onOpenShort(v, shortVideos) : onOpenVideo(v))}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    gap: 12,
+                    gap: 10,
                     background: "#1b1b26",
                     border: "1px solid #2e2e40",
                     borderRadius: 12,
                     padding: "11px 14px",
-                    color: "#fff",
-                    textAlign: "left"
+                    color: "#fff"
                   }}
                 >
-                  <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{ minWidth: 0, flex: 1, cursor: "pointer" }}
+                    onClick={() => (v.is_short ? onOpenShort(v, shortVideos) : onOpenVideo(v))}
+                  >
                     <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {v.title}
                     </div>
                     <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
-                      {v.is_short ? "Short" : "Long video"} · {timeAgo(v.created_at)}
+                      {v.is_short ? "Short" : "Long video"} · {fmt(v.views || 0)} views · {timeAgo(v.created_at)}
                     </div>
                   </div>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "#a78bfa", flex: "none" }}>
-                    {fmt(v.views || 0)} views
-                  </div>
-                </button>
+                  {onAnalytics && (
+                    <button
+                      type="button"
+                      className="card-analytics-btn"
+                      onClick={() => onAnalytics(v)}
+                    >
+                      📊 Analytics
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
           )}
