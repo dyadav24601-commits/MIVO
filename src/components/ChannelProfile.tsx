@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { CommunityPost } from "./CommunityPostModal";
+import SubscriptionBellButton from "./SubscriptionBellButton";
 
 export type ChannelVideo = {
   id: string;
@@ -434,13 +435,14 @@ export default function ChannelProfile({
 
       <div className="ch-actions" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         {!isOwner ? (
-          <button
-            type="button"
-            className={`ch-sub-btn${subscribed ? " is-sub" : ""}`}
-            onClick={toggleSub}
-          >
-            {subscribed ? "Subscribed" : "Subscribe"}
-          </button>
+          <SubscriptionBellButton
+            subscribed={subscribed}
+            channelId={channelId}
+            channelName={channelName}
+            userId={currentUserId}
+            className="ch-sub-btn"
+            onToggleSubscribe={toggleSub}
+          />
         ) : (
           <>
             {onEditProfile && (

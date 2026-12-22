@@ -18,6 +18,7 @@ import YTVideoPlayer, {
 } from "./components/VideoPlayer";
 import ChannelProfile from "./components/ChannelProfile";
 import CommunityPostModal from "./components/CommunityPostModal";
+import SubscriptionBellButton from "./components/SubscriptionBellButton";
 import AIStudioPanel from "./components/AIStudioPanel";
 import VideoAnalyticsModal from "./components/VideoAnalyticsModal";
 import EditProfileModal, { type EditableProfile } from "./components/EditProfileModal";
@@ -540,6 +541,7 @@ type ShortUI = {
   commentCount: number;
   subscribed: boolean;
   isMine: boolean;
+  userId: string | null;
 };
 
 type ShortActions = {
@@ -727,9 +729,14 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   <span className="short-ch-name">{channelNameOf(video)}</span>
                 </button>
                 {!ui.isMine && (
-                  <button className={`subbtn${ui.subscribed ? " is-sub" : ""}`} onClick={actions.onSub}>
-                    {ui.subscribed ? "Subscribed" : "Subscribe"}
-                  </button>
+                  <SubscriptionBellButton
+                    subscribed={ui.subscribed}
+                    channelId={video.user_id}
+                    channelName={channelNameOf(video)}
+                    userId={ui.userId}
+                    className="subbtn"
+                    onToggleSubscribe={actions.onSub}
+                  />
                 )}
               </div>
               <div className="shorttitle">
@@ -897,7 +904,8 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
             ui={i === idx ? ui : {
               liked: false, likeCount: 0,
               disliked: false, dislikeCount: 0,
-              commentCount: 0, subscribed: false, isMine: false
+              commentCount: 0, subscribed: false, isMine: false,
+              userId: null
             }}
             actions={wrappedActions}
           />
@@ -2885,7 +2893,8 @@ export default function App() {
     dislikeCount,
     commentCount: comments.length,
     subscribed,
-    isMine: !!curShort && curShort.user_id === userId
+    isMine: !!curShort && curShort.user_id === userId,
+    userId
   };
 
   const shortActions: ShortActions = {
@@ -5071,13 +5080,14 @@ export default function App() {
 
                 <div className="actionrow">
                   {playing.user_id !== userId && (
-                    <button
-                      type="button"
-                      className={`watch-sub-pill${subscribed ? " is-sub" : ""}`}
-                      onClick={toggleSubscribe}
-                    >
-                      {subscribed ? "Subscribed" : "Subscribe"}
-                    </button>
+                    <SubscriptionBellButton
+                      subscribed={subscribed}
+                      channelId={playing.user_id}
+                      channelName={channelNameOf(playing)}
+                      userId={userId}
+                      className="watch-sub-pill"
+                      onToggleSubscribe={toggleSubscribe}
+                    />
                   )}
 
                   <div className="pillgroup">
