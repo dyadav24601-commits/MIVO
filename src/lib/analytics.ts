@@ -1,7 +1,9 @@
-// Privacy-safe, non-PII, anonymous analytics tracker for MIVO creators.
-// IMPORTANT: Never stores viewer user_id, email, name, or IP address.
-// Uses only anonymous random session token, device class, traffic source,
-// and timezone-based approximate region (labeled "अंदाज़न").
+// Privacy-safe, non-PII analytics client connected to:
+// - Write: POST /api/analytics (server-side validation + rate limiting + service_role insert)
+// - Read:  public.video_analytics_events (strict creator-only RLS via authenticated Supabase session)
+// NEVER stores viewer user_id, email, name, or IP address. Zero fake numbers.
+
+import { supabase } from "./supabase";
 
 export type TrafficSource =
   | "home"
@@ -15,7 +17,7 @@ export type DeviceType = "mobile" | "desktop";
 
 export type VideoAnalyticsData = {
   views: number;
-  uniqueViewers: string[]; // random anonymous browser session IDs (no PII)
+  uniqueViewers: number;
   impressions: number;
   watchTimeSec: number;
   completedViews: number;
@@ -27,17 +29,28 @@ export type VideoAnalyticsData = {
   seekBackCount: number; // replays / rewind
   traffic: Record<TrafficSource, number>;
   devices: Record<DeviceType, number>;
-  regions: Record<string, number>; // e.g. "India · Asia/Kolkata (अंदाज़न)"
+  regions: Record<string, number>;
   daily: Record<string, { views: number; impressions: number }>; // YYYY-MM-DD
 };
 
-const STORAGE_KEY = "mivo_analytics_v1";
+type AnalyticsRow = {
+  event_type: string;
+  anon_session: string | null;
+  traffic_source: string | null;
+  device_type: string | null;
+  approx_country: string | null;
+  approx_state: string | null;
+  bucket: number | null;
+  watch_seconds: number | null;
+  created_at: string;
+};
+
 const SESSION_KEY = "mivo_anon_session";
 
-function emptyAnalytics(): VideoAnalyticsData {
+export function emptyAnalytics(): VideoAnalyticsData {
   return {
     views: 0,
-    uniqueViewers: [],
+    uniqueViewers: 0,
     impressions: 0,
     watchTimeSec: 0,
     completedViews: 0,
@@ -68,21 +81,16 @@ function getAnonSessionId(): string {
   try {
     let id = sessionStorage.getItem(SESSION_KEY);
     if (!id) {
-      id = "s_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      id =
+        "s_" +
+        Math.random().toString(36).slice(2, 10) +
+        Date.now().toString(36);
       sessionStorage.setItem(SESSION_KEY, id);
     }
     return id;
   } catch {
-    return "s_anon";
+    return "s_anon_" + Date.now().toString(36);
   }
-}
-
-function todayKey(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
 }
 
 export function detectDevice(): DeviceType {
@@ -94,167 +102,125 @@ export function detectDevice(): DeviceType {
   return "desktop";
 }
 
-export function detectApproxRegion(): string {
+function detectTimezoneHint(): { country: string | null; state: string | null } {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-    if (!tz) return "Unknown";
-    if (tz.includes("Kolkata") || tz.includes("Calcutta")) return "India (IST · अंदाज़न)";
-    if (tz.startsWith("Asia/")) return `Asia · ${tz.split("/")[1]?.replace(/_/g, " ") || tz}`;
-    if (tz.startsWith("America/")) return `Americas · ${tz.split("/")[1]?.replace(/_/g, " ") || tz}`;
-    if (tz.startsWith("Europe/")) return `Europe · ${tz.split("/")[1]?.replace(/_/g, " ") || tz}`;
-    return tz.replace(/_/g, " ");
+    if (!tz) return { country: null, state: null };
+    if (tz.includes("Kolkata") || tz.includes("Calcutta")) {
+      return { country: "India", state: "IST (अंदाज़न)" };
+    }
+    const parts = tz.split("/");
+    return {
+      country: parts[0]?.replace(/_/g, " ") || tz,
+      state: parts[1]?.replace(/_/g, " ") || null
+    };
   } catch {
-    return "Unknown";
+    return { country: null, state: null };
   }
 }
 
-function loadStore(): Record<string, VideoAnalyticsData> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveStore(store: Record<string, VideoAnalyticsData>) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-  } catch {}
-}
-
-function ensureEntry(
-  store: Record<string, VideoAnalyticsData>,
-  videoId: string
-): VideoAnalyticsData {
-  if (!store[videoId]) {
-    store[videoId] = emptyAnalytics();
-  }
-  const base = emptyAnalytics();
-  const cur = store[videoId];
-  return {
-    ...base,
-    ...cur,
-    traffic: { ...base.traffic, ...(cur.traffic || {}) },
-    devices: { ...base.devices, ...(cur.devices || {}) },
-    regions: cur.regions || {},
-    daily: cur.daily || {},
-    retentionBuckets:
-      Array.isArray(cur.retentionBuckets) && cur.retentionBuckets.length === 10
-        ? cur.retentionBuckets
-        : base.retentionBuckets,
-    dropOffBuckets:
-      Array.isArray(cur.dropOffBuckets) && cur.dropOffBuckets.length === 10
-        ? cur.dropOffBuckets
-        : base.dropOffBuckets,
-    uniqueViewers: Array.isArray(cur.uniqueViewers) ? cur.uniqueViewers : []
+function sendEvent(payload: Record<string, unknown>) {
+  const { country, state } = detectTimezoneHint();
+  const body = {
+    anon_session: getAnonSessionId(),
+    device_type: detectDevice(),
+    approx_country: country,
+    approx_state: state,
+    ...payload
   };
+
+  fetch("/api/analytics", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    keepalive: true
+  }).catch(() => {
+    // Non-blocking: never interrupt video playback
+  });
 }
 
-export function getVideoAnalytics(videoId: string): VideoAnalyticsData {
-  const store = loadStore();
-  return ensureEntry(store, videoId);
+// Batch watch-time seconds per video to stay gentle on rate limits
+const watchAccum = new Map<string, number>();
+
+export function flushWatchTime(videoId: string) {
+  const pending = Math.round(watchAccum.get(videoId) || 0);
+  if (pending < 1) return;
+  watchAccum.set(videoId, 0);
+  const clamped = Math.min(60, pending);
+  sendEvent({
+    video_id: videoId,
+    event_type: "watch_time",
+    watch_seconds: clamped
+  });
 }
 
 export function trackImpression(videoId: string) {
   if (!videoId) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  entry.impressions += 1;
-  const day = todayKey();
-  const d = entry.daily[day] || { views: 0, impressions: 0 };
-  d.impressions += 1;
-  entry.daily[day] = d;
-  store[videoId] = entry;
-  saveStore(store);
+  sendEvent({ video_id: videoId, event_type: "impression" });
 }
 
 export function trackViewStart(videoId: string, source: TrafficSource) {
   if (!videoId) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  entry.views += 1;
-
-  const sid = getAnonSessionId();
-  if (!entry.uniqueViewers.includes(sid)) {
-    entry.uniqueViewers.push(sid);
-    if (entry.uniqueViewers.length > 500) {
-      entry.uniqueViewers = entry.uniqueViewers.slice(-500);
-    }
-  }
-
-  entry.traffic[source] = (entry.traffic[source] || 0) + 1;
-  const device = detectDevice();
-  entry.devices[device] = (entry.devices[device] || 0) + 1;
-
-  const region = detectApproxRegion();
-  entry.regions[region] = (entry.regions[region] || 0) + 1;
-
-  const day = todayKey();
-  const d = entry.daily[day] || { views: 0, impressions: 0 };
-  d.views += 1;
-  entry.daily[day] = d;
-
-  store[videoId] = entry;
-  saveStore(store);
+  sendEvent({
+    video_id: videoId,
+    event_type: "view",
+    traffic_source: source
+  });
 }
 
 export function trackWatchTime(videoId: string, seconds: number) {
   if (!videoId || !Number.isFinite(seconds) || seconds <= 0) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  entry.watchTimeSec += Math.min(seconds, 60);
-  store[videoId] = entry;
-  saveStore(store);
+  const next = (watchAccum.get(videoId) || 0) + seconds;
+  watchAccum.set(videoId, next);
+  if (next >= 10) {
+    flushWatchTime(videoId);
+  }
 }
 
 export function trackRetentionBucket(videoId: string, bucketIdx: number) {
   if (!videoId || bucketIdx < 0 || bucketIdx > 9) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  entry.retentionBuckets[bucketIdx] = (entry.retentionBuckets[bucketIdx] || 0) + 1;
-  if (bucketIdx === 9) entry.completedViews += 1;
-  store[videoId] = entry;
-  saveStore(store);
+  sendEvent({
+    video_id: videoId,
+    event_type: "retention",
+    bucket: bucketIdx
+  });
 }
 
 export function trackDropOff(videoId: string, bucketIdx: number) {
   if (!videoId || bucketIdx < 0 || bucketIdx > 9) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  entry.dropOffBuckets[bucketIdx] = (entry.dropOffBuckets[bucketIdx] || 0) + 1;
-  store[videoId] = entry;
-  saveStore(store);
+  flushWatchTime(videoId);
+  sendEvent({
+    video_id: videoId,
+    event_type: "dropoff",
+    bucket: bucketIdx
+  });
 }
 
 export function trackSeek(videoId: string, direction: "forward" | "back") {
   if (!videoId) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  if (direction === "forward") entry.seekForwardCount += 1;
-  else entry.seekBackCount += 1;
-  store[videoId] = entry;
-  saveStore(store);
+  sendEvent({
+    video_id: videoId,
+    event_type: direction === "forward" ? "seek_forward" : "seek_back"
+  });
 }
 
 export function trackShare(videoId: string) {
   if (!videoId) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  entry.shares += 1;
-  store[videoId] = entry;
-  saveStore(store);
+  sendEvent({ video_id: videoId, event_type: "share" });
 }
 
 export function trackNewSubscriber(videoId: string) {
   if (!videoId) return;
-  const store = loadStore();
-  const entry = ensureEntry(store, videoId);
-  entry.newSubscribers += 1;
-  store[videoId] = entry;
-  saveStore(store);
+  sendEvent({ video_id: videoId, event_type: "subscribe" });
+}
+
+function dayKeyFromISO(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 export function lastNDaysKeys(days = 7): string[] {
@@ -279,4 +245,100 @@ export function fmtWatchTime(sec: number): string {
   if (h > 0) return `${h}h ${m}m`;
   if (m > 0) return `${m}m ${rem}s`;
   return `${rem}s`;
+}
+
+export async function fetchVideoAnalytics(
+  videoId: string
+): Promise<{ data: VideoAnalyticsData; error: string | null }> {
+  const sb = supabase;
+  if (!sb) {
+    return { data: emptyAnalytics(), error: "Supabase configured नहीं है।" };
+  }
+
+  const { data: rows, error } = await sb
+    .from("video_analytics_events")
+    .select(
+      "event_type, anon_session, traffic_source, device_type, approx_country, approx_state, bucket, watch_seconds, created_at"
+    )
+    .eq("video_id", videoId)
+    .order("created_at", { ascending: false })
+    .limit(5000);
+
+  if (error) {
+    return { data: emptyAnalytics(), error: error.message };
+  }
+
+  const agg = emptyAnalytics();
+  const uniqueSessions = new Set<string>();
+
+  for (const r of (rows || []) as AnalyticsRow[]) {
+    const day = dayKeyFromISO(r.created_at);
+
+    switch (r.event_type) {
+      case "impression": {
+        agg.impressions += 1;
+        const d = agg.daily[day] || { views: 0, impressions: 0 };
+        d.impressions += 1;
+        agg.daily[day] = d;
+        break;
+      }
+      case "view": {
+        agg.views += 1;
+        if (r.anon_session) uniqueSessions.add(r.anon_session);
+        if (
+          r.traffic_source &&
+          r.traffic_source in agg.traffic
+        ) {
+          agg.traffic[r.traffic_source as TrafficSource] += 1;
+        }
+        if (r.device_type === "mobile" || r.device_type === "desktop") {
+          agg.devices[r.device_type] += 1;
+        }
+        if (r.approx_country) {
+          const label = r.approx_state
+            ? `${r.approx_country} · ${r.approx_state}`
+            : r.approx_country;
+          agg.regions[label] = (agg.regions[label] || 0) + 1;
+        }
+        const d = agg.daily[day] || { views: 0, impressions: 0 };
+        d.views += 1;
+        agg.daily[day] = d;
+        break;
+      }
+      case "watch_time": {
+        agg.watchTimeSec += Number(r.watch_seconds || 0);
+        break;
+      }
+      case "retention": {
+        if (r.bucket !== null && r.bucket >= 0 && r.bucket <= 9) {
+          agg.retentionBuckets[r.bucket] += 1;
+          if (r.bucket === 9) agg.completedViews += 1;
+        }
+        break;
+      }
+      case "dropoff": {
+        if (r.bucket !== null && r.bucket >= 0 && r.bucket <= 9) {
+          agg.dropOffBuckets[r.bucket] += 1;
+        }
+        break;
+      }
+      case "seek_forward":
+        agg.seekForwardCount += 1;
+        break;
+      case "seek_back":
+        agg.seekBackCount += 1;
+        break;
+      case "share":
+        agg.shares += 1;
+        break;
+      case "subscribe":
+        agg.newSubscribers += 1;
+        break;
+      default:
+        break;
+    }
+  }
+
+  agg.uniqueViewers = uniqueSessions.size;
+  return { data: agg, error: null };
 }

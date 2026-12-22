@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import {
+  emptyAnalytics,
+  fetchVideoAnalytics,
   fmtWatchTime,
-  getVideoAnalytics,
   lastNDaysKeys,
   type TrafficSource,
   type VideoAnalyticsData
@@ -40,37 +41,49 @@ export default function VideoAnalyticsModal({
   onClose
 }: Props) {
   const isCreator = Boolean(currentUserId && video.user_id === currentUserId);
-  const [data, setData] = useState<VideoAnalyticsData>(() => getVideoAnalytics(video.id));
+  const [data, setData] = useState<VideoAnalyticsData>(emptyAnalytics);
   const [liveLikes, setLiveLikes] = useState<number>(0);
   const [liveComments, setLiveComments] = useState<number>(0);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string>("");
 
   useEffect(() => {
     if (!isCreator) return;
-    setData(getVideoAnalytics(video.id));
-
-    const sb = supabase;
-    if (!sb) return;
     let cancelled = false;
+    setLoading(true);
+    setErrorMsg("");
 
-    const loadLiveCounts = async () => {
-      const [likesRes, commentsRes] = await Promise.all([
-        sb
-          .from("likes")
-          .select("user_id", { count: "exact", head: true })
-          .eq("video_id", video.id)
-          .eq("value", 1),
-        sb
-          .from("comments")
-          .select("id", { count: "exact", head: true })
-          .eq("video_id", video.id)
-      ]);
-      if (!cancelled) {
-        setLiveLikes(likesRes.count || 0);
-        setLiveComments(commentsRes.count || 0);
+    const loadAll = async () => {
+      const analyticsRes = await fetchVideoAnalytics(video.id);
+      if (cancelled) return;
+      setData(analyticsRes.data);
+      if (analyticsRes.error) {
+        setErrorMsg(analyticsRes.error);
       }
+
+      const sb = supabase;
+      if (sb) {
+        const [likesRes, commentsRes] = await Promise.all([
+          sb
+            .from("likes")
+            .select("user_id", { count: "exact", head: true })
+            .eq("video_id", video.id)
+            .eq("value", 1),
+          sb
+            .from("comments")
+            .select("id", { count: "exact", head: true })
+            .eq("video_id", video.id)
+        ]);
+        if (!cancelled) {
+          setLiveLikes(likesRes.count || 0);
+          setLiveComments(commentsRes.count || 0);
+        }
+      }
+
+      if (!cancelled) setLoading(false);
     };
 
-    loadLiveCounts();
+    loadAll();
     return () => {
       cancelled = true;
     };
@@ -87,7 +100,7 @@ export default function VideoAnalyticsModal({
   if (!isCreator) return null;
 
   const totalViewsDisplay = Math.max(Number(video.views || 0), data.views);
-  const uniqueViewers = data.uniqueViewers.length;
+  const uniqueViewers = data.uniqueViewers;
   const ctr =
     data.impressions > 0
       ? ((data.views / data.impressions) * 100).toFixed(1) + "%"
@@ -96,13 +109,15 @@ export default function VideoAnalyticsModal({
   const maxRetention = Math.max(1, ...data.retentionBuckets);
   const hasRetentionData = data.retentionBuckets.some(n => n > 0);
   const totalDropOffs = data.dropOffBuckets.reduce((a, b) => a + b, 0);
-  const peakDropIdx = totalDropOffs > 0
-    ? data.dropOffBuckets.indexOf(Math.max(...data.dropOffBuckets))
-    : -1;
+  const peakDropIdx =
+    totalDropOffs > 0
+      ? data.dropOffBuckets.indexOf(Math.max(...data.dropOffBuckets))
+      : -1;
 
   const totalTraffic = Object.values(data.traffic).reduce((a, b) => a + b, 0);
   const totalDevices = (data.devices.mobile || 0) + (data.devices.desktop || 0);
-  const mobilePct = totalDevices > 0 ? Math.round((data.devices.mobile / totalDevices) * 100) : 0;
+  const mobilePct =
+    totalDevices > 0 ? Math.round((data.devices.mobile / totalDevices) * 100) : 0;
   const desktopPct = totalDevices > 0 ? 100 - mobilePct : 0;
 
   const regionEntries = Object.entries(data.regions).sort((a, b) => b[1] - a[1]);
@@ -111,10 +126,11 @@ export default function VideoAnalyticsModal({
   const days = lastNDaysKeys(7);
   const maxDayVal = Math.max(
     1,
-    ...days.map(k => Math.max(data.daily[k]?.views || 0, data.daily[k]?.impressions || 0))
+    ...days.map(k =>
+      Math.max(data.daily[k]?.views || 0, data.daily[k]?.impressions || 0)
+    )
   );
 
-  // Build SVG retention polyline points
   const chartW = 300;
   const chartH = 110;
   const retPoints = data.retentionBuckets
@@ -150,8 +166,30 @@ export default function VideoAnalyticsModal({
         </div>
 
         <div className="an-privacy">
-          🔒 सिर्फ़ creator देख सकता है · किसी viewer की निजी पहचान या IP store नहीं होता।
+          🔒 सिर्फ़ creator देख सकता है (Supabase RLS) · किसी viewer की निजी पहचान या IP store नहीं होता।
         </div>
+
+        {loading && (
+          <p className="an-empty" style={{ padding: "8px 0 12px", color: "#c4b5fd" }}>
+            Live Supabase analytics लोड हो रही है...
+          </p>
+        )}
+
+        {errorMsg && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: "10px 12px",
+              background: "#3a1d1d",
+              border: "1px solid #ef4444",
+              borderRadius: 10,
+              color: "#fecaca",
+              fontSize: 12.5
+            }}
+          >
+            Analytics load error: {errorMsg}
+          </div>
+        )}
 
         {/* Key metrics grid */}
         <div className="an-grid">
@@ -229,7 +267,9 @@ export default function VideoAnalyticsModal({
                 <span>
                   छोड़ा (Drop-off):{" "}
                   <strong>
-                    {peakDropIdx >= 0 ? `${peakDropIdx * 10}–${(peakDropIdx + 1) * 10}%` : "—"}
+                    {peakDropIdx >= 0
+                      ? `${peakDropIdx * 10}–${(peakDropIdx + 1) * 10}%`
+                      : "—"}
                   </strong>
                 </span>
                 <span>
@@ -276,8 +316,12 @@ export default function VideoAnalyticsModal({
             })}
           </div>
           <div className="an-legend">
-            <span><i className="dot imp" /> Impressions</span>
-            <span><i className="dot view" /> Views</span>
+            <span>
+              <i className="dot imp" /> Impressions
+            </span>
+            <span>
+              <i className="dot view" /> Views
+            </span>
           </div>
         </section>
 
@@ -331,7 +375,8 @@ export default function VideoAnalyticsModal({
           ) : (
             <div style={{ marginTop: 10 }}>
               {regionEntries.map(([region, count]) => {
-                const pct = totalRegions > 0 ? Math.round((count / totalRegions) * 100) : 0;
+                const pct =
+                  totalRegions > 0 ? Math.round((count / totalRegions) * 100) : 0;
                 return (
                   <div key={region} className="an-row">
                     <div className="an-row-top">
@@ -351,9 +396,9 @@ export default function VideoAnalyticsModal({
         </section>
 
         <div className="an-note">
-          Live DB counts: Views, Likes, Comments। बाकी anonymous metrics अभी इस डिवाइस पर
-          स्थानीय रूप से रिकॉर्ड होते हैं। सभी डिवाइसों का संयुक्त data देखने के लिए{" "}
-          <code>supabase/analytics_schema.sql</code> को Supabase SQL Editor में चलाएँ।
+          Source: live <code>video_analytics_events</code> table (writes validated &amp;
+          rate-limited by server endpoint <code>/api/analytics</code>, reads protected by
+          creator-only RLS). No fake numbers, no viewer PII or IP stored.
         </div>
       </div>
     </div>
