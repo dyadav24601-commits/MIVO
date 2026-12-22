@@ -141,6 +141,14 @@ export default function VideoAnalyticsModal({
     })
     .join(" ");
 
+  const displayTitle = (() => {
+    const raw = (video.title || "").trim();
+    if (!raw || raw === video.id || (/^[A-Za-z0-9_-]{14,}$/.test(raw) && !raw.includes(" "))) {
+      return video.is_short ? "Short video" : "Video performance";
+    }
+    return raw;
+  })();
+
   return (
     <div className="sheet-backdrop" onClick={onClose} style={{ zIndex: 90 }}>
       <div
@@ -153,7 +161,7 @@ export default function VideoAnalyticsModal({
         <div className="an-header">
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="an-title">📊 Video Analytics</div>
-            <div className="an-subtitle">{video.title}</div>
+            <div className="an-subtitle">{displayTitle}</div>
           </div>
           <button
             type="button"
@@ -166,12 +174,12 @@ export default function VideoAnalyticsModal({
         </div>
 
         <div className="an-privacy">
-          🔒 सिर्फ़ creator देख सकता है (Supabase RLS) · किसी viewer की निजी पहचान या IP store नहीं होता।
+          🔒 Private to creator · Viewer identities and IP addresses are never stored.
         </div>
 
         {loading && (
           <p className="an-empty" style={{ padding: "8px 0 12px", color: "#c4b5fd" }}>
-            Live Supabase analytics लोड हो रही है...
+            Loading analytics...
           </p>
         )}
 
@@ -187,7 +195,7 @@ export default function VideoAnalyticsModal({
               fontSize: 12.5
             }}
           >
-            Analytics load error: {errorMsg}
+            {errorMsg}
           </div>
         )}
 
@@ -396,9 +404,8 @@ export default function VideoAnalyticsModal({
         </section>
 
         <div className="an-note">
-          Source: live <code>video_analytics_events</code> table (writes validated &amp;
-          rate-limited by server endpoint <code>/api/analytics</code>, reads protected by
-          creator-only RLS). No fake numbers, no viewer PII or IP stored.
+          Analytics are private to you as the creator. No personal viewer data or IP
+          addresses are stored.
         </div>
       </div>
     </div>

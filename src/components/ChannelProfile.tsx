@@ -197,8 +197,48 @@ export default function ChannelProfile({
   }, [likedPostsKey]);
 
   const channelVideos = videos.filter(v => v.user_id === channelId);
-  const longVideos = channelVideos.filter(v => !v.is_short);
-  const shortVideos = channelVideos.filter(v => v.is_short);
+  const [durationsMap, setDurationsMap] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const candidates = channelVideos.filter(
+      v => v.is_short && durationsMap[v.id] === undefined && v.video_url
+    );
+    if (candidates.length === 0) return;
+
+    let cancelled = false;
+    candidates.forEach(v => {
+      const probe = document.createElement("video");
+      probe.preload = "metadata";
+      probe.muted = true;
+      probe.onloadedmetadata = () => {
+        const d = Number.isFinite(probe.duration) ? probe.duration : 0;
+        if (!cancelled) {
+          setDurationsMap(prev => (prev[v.id] === d ? prev : { ...prev, [v.id]: d }));
+        }
+        probe.src = "";
+      };
+      probe.onerror = () => {
+        if (!cancelled) {
+          setDurationsMap(prev => (prev[v.id] === 0 ? prev : { ...prev, [v.id]: 0 }));
+        }
+      };
+      probe.src = v.video_url;
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [channelId, channelVideos.length]);
+
+  const isEffectiveShort = (v: ChannelVideo) => {
+    if (!v.is_short) return false;
+    const dur = durationsMap[v.id];
+    if (typeof dur === "number" && dur > 60) return false;
+    return true;
+  };
+
+  const longVideos = channelVideos.filter(v => !isEffectiveShort(v));
+  const shortVideos = channelVideos.filter(v => isEffectiveShort(v));
   const totalViews = channelVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
   const shortsViews = shortVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
   const totalWatchHours = totalWatchSec / 3600;
@@ -215,18 +255,54 @@ export default function ChannelProfile({
       return;
     }
     let cancelled = false;
-    sb.from("video_analytics_events")
-      .select("watch_seconds")
-      .in("video_id", videoIds)
-      .eq("event_type", "watch_time")
-      .then(({ data, error }) => {
-        if (cancelled || error || !data) return;
-        const sum = (data as { watch_seconds: number | null }[]).reduce(
-          (acc, r) => acc + Number(r.watch_seconds || 0),
-          0
+    sb.auth.getSession().then(async ({ data: sessionData }) => {
+      const token = sessionData?.session?.access_token;
+      let sum = 0;
+      let loaded = false;
+
+      if (token) {
+        const results = await Promise.all(
+          videoIds.map(async vid => {
+            try {
+              const r = await fetch(`/api/analytics?video_id=${encodeURIComponent(vid)}`, {
+                headers: { Authorization: `Bearer ${token}` }
+              });
+              if (!r.ok) return 0;
+              const j = (await r.json().catch(() => null)) as {
+                rows?: { event_type?: string; watch_seconds?: number | null }[];
+              } | null;
+              return (j?.rows || []).reduce(
+                (acc, row) =>
+                  row.event_type === "watch_time"
+                    ? acc + Number(row.watch_seconds || 0)
+                    : acc,
+                0
+              );
+            } catch {
+              return 0;
+            }
+          })
         );
-        setTotalWatchSec(sum);
-      });
+        sum = results.reduce((a, b) => a + b, 0);
+        loaded = true;
+      }
+
+      if (!loaded) {
+        const { data, error } = await sb
+          .from("video_analytics_events")
+          .select("watch_seconds")
+          .in("video_id", videoIds)
+          .eq("event_type", "watch_time");
+        if (!error && data) {
+          sum = (data as { watch_seconds: number | null }[]).reduce(
+            (acc, r) => acc + Number(r.watch_seconds || 0),
+            0
+          );
+        }
+      }
+
+      if (!cancelled) setTotalWatchSec(sum);
+    });
     return () => {
       cancelled = true;
     };
@@ -941,7 +1017,7 @@ export default function ChannelProfile({
                       {v.title}
                     </div>
                     <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
-                      {v.is_short ? "Short" : "Long video"} · {fmt(v.views || 0)} views · {timeAgo(v.created_at)}
+                      {isEffectiveShort(v) ? "Short" : "Long video"} · {fmt(v.views || 0)} views · {timeAgo(v.created_at)}
                     </div>
                   </div>
                   {onAnalytics && (

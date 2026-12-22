@@ -125,10 +125,6 @@ function isAllowedOrigin(origin: string, host: string): boolean {
 export default async function handler(req: VercelReq, res: VercelRes) {
   res.setHeader("Content-Type", "application/json");
 
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed. Use POST." });
-  }
-
   // Strict same-origin check (optional extra domains via ALLOWED_ORIGINS env var)
   const origin = getHeader(req, "origin");
   const host = getHeader(req, "host");
@@ -141,9 +137,89 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   if (!supabaseUrl || !serviceKey) {
     return res.status(503).json({
       setupRequired: true,
-      error:
-        "Server analytics key (SUPABASE_SERVICE_ROLE_KEY) सेट नहीं है। Vercel → Settings → Environment Variables में जोड़कर redeploy करें।"
+      error: "Analytics service is temporarily unavailable."
     });
+  }
+
+  const baseUrl = supabaseUrl.replace(/\/+$/, "");
+  const isLegacyJwt = serviceKey.startsWith("eyJ");
+  const serviceHeaders: Record<string, string> = {
+    apikey: serviceKey,
+    "Content-Type": "application/json",
+    ...(isLegacyJwt ? { Authorization: `Bearer ${serviceKey}` } : {})
+  };
+
+  // Authenticated creator-only READ: GET /api/analytics?video_id=<uuid>
+  if (req.method === "GET") {
+    const reqUrl = (req as unknown as { url?: string }).url || "";
+    const videoIdParam = (() => {
+      try {
+        return new URL(reqUrl, "http://localhost").searchParams.get("video_id") || "";
+      } catch {
+        return "";
+      }
+    })();
+
+    if (!UUID_RE.test(videoIdParam)) {
+      return res.status(400).json({ error: "Invalid video_id." });
+    }
+
+    const authHeader = getHeader(req, "authorization");
+    const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!bearerToken) {
+      return res.status(401).json({ error: "Please sign in to view analytics." });
+    }
+
+    try {
+      // 1) Verify caller JWT with Supabase Auth
+      const userRes = await fetch(`${baseUrl}/auth/v1/user`, {
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${bearerToken}`
+        }
+      });
+      if (!userRes.ok) {
+        return res.status(401).json({ error: "Session expired. Please sign in again." });
+      }
+      const userData = (await userRes.json().catch(() => null)) as { id?: string } | null;
+      const callerId = userData?.id || "";
+      if (!callerId) {
+        return res.status(401).json({ error: "Unauthorized." });
+      }
+
+      // 2) Verify caller owns this video
+      const videoRes = await fetch(
+        `${baseUrl}/rest/v1/videos?id=eq.${encodeURIComponent(videoIdParam)}&select=id,user_id&limit=1`,
+        { headers: serviceHeaders }
+      );
+      if (!videoRes.ok) {
+        return res.status(502).json({ error: "Could not verify video ownership." });
+      }
+      const videoRows = (await videoRes.json().catch(() => [])) as { id: string; user_id: string }[];
+      if (!Array.isArray(videoRows) || videoRows.length === 0) {
+        return res.status(404).json({ error: "Video not found." });
+      }
+      if (videoRows[0].user_id !== callerId) {
+        return res.status(403).json({ error: "Only the video creator can view analytics." });
+      }
+
+      // 3) Fetch analytics rows strictly for this verified owner's video
+      const eventsRes = await fetch(
+        `${baseUrl}/rest/v1/video_analytics_events?video_id=eq.${encodeURIComponent(videoIdParam)}&select=event_type,anon_session,traffic_source,device_type,approx_country,approx_state,bucket,watch_seconds,created_at&order=created_at.desc&limit=5000`,
+        { headers: serviceHeaders }
+      );
+      if (!eventsRes.ok) {
+        return res.status(502).json({ error: "Could not load analytics data right now." });
+      }
+      const rows = await eventsRes.json().catch(() => []);
+      return res.status(200).json({ rows: Array.isArray(rows) ? rows : [] });
+    } catch {
+      return res.status(500).json({ error: "Unable to load analytics right now." });
+    }
+  }
+
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed. Use GET or POST." });
   }
 
   let body: AnalyticsPayload = {};

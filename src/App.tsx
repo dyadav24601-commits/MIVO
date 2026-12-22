@@ -554,6 +554,10 @@ type ShortUI = {
   subscribed: boolean;
   isMine: boolean;
   userId: string | null;
+  creatorName?: string;
+  creatorHandle?: string;
+  creatorAvatarUrl?: string;
+  channelSubCount?: number;
 };
 
 type ShortActions = {
@@ -736,15 +740,27 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   type="button"
                   className="short-ch-btn"
                   onClick={e => { e.stopPropagation(); actions.onChannel(video); }}
+                  style={{ minWidth: 0, textAlign: "left" }}
                 >
-                  <Avatar id={video.user_id} name={video.channel_name} size={34} />
-                  <span className="short-ch-name">{channelNameOf(video)}</span>
+                  <Avatar
+                    id={video.user_id}
+                    name={ui.creatorName || video.channel_name}
+                    avatarUrl={ui.creatorAvatarUrl || undefined}
+                    size={36}
+                  />
+                  <span style={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: 1.2 }}>
+                    <span className="short-ch-name">{ui.creatorName || channelNameOf(video)}</span>
+                    <span style={{ fontSize: 11, color: "rgba(255,255,255,0.78)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {ui.creatorHandle || handleOf(video.user_id)}
+                      {typeof ui.channelSubCount === "number" ? ` · ${fmt(ui.channelSubCount)} subs` : ""}
+                    </span>
+                  </span>
                 </button>
                 {!ui.isMine && (
                   <SubscriptionBellButton
                     subscribed={ui.subscribed}
                     channelId={video.user_id}
-                    channelName={channelNameOf(video)}
+                    channelName={ui.creatorName || channelNameOf(video)}
                     userId={ui.userId}
                     className="subbtn"
                     onToggleSubscribe={actions.onSub}
@@ -1913,12 +1929,24 @@ export default function App() {
       setUploadProgress(96);
       setUploadMsg("Saving video...");
 
+      let isShortUpload = uploadKind === "short";
+      if (isShortUpload) {
+        try {
+          const dur = await readDuration(file);
+          if (dur > 60) {
+            isShortUpload = false;
+          }
+        } catch {
+          // If metadata cannot be read, keep user's selected format
+        }
+      }
+
       const basePayload = {
         user_id: userId,
         title: title.trim(),
         description: uploadDescription.trim() || null,
         category: uploadCategory,
-        is_short: uploadKind === "short",
+        is_short: isShortUpload,
         video_url: videoPublicData.publicUrl,
         thumbnail_url: thumbnailUrl,
         allow_download: allowDownload
@@ -2929,6 +2957,7 @@ export default function App() {
     });
   }
 
+  const curShortProfile = curShort ? profileInfoOf(curShort.user_id, curShort.channel_name) : null;
   const shortUI: ShortUI = {
     liked,
     likeCount,
@@ -2937,7 +2966,11 @@ export default function App() {
     commentCount: comments.length,
     subscribed,
     isMine: !!curShort && curShort.user_id === userId,
-    userId
+    userId,
+    creatorName: curShortProfile?.name,
+    creatorHandle: curShortProfile?.handle,
+    creatorAvatarUrl: curShortProfile?.avatarUrl || undefined,
+    channelSubCount: curShort ? channelSubCount : undefined
   };
 
   const shortActions: ShortActions = {
@@ -5086,26 +5119,100 @@ export default function App() {
                   {playing.title}
                 </h2>
 
-                <div className="watch-meta-line">
-                  <span className="watch-meta-text">
-                    <span
-                      className="watch-meta-ch"
-                      onClick={() => openChannel(playing)}
-                    >
-                      {channelNameOf(playing)}
-                    </span>
-                    {" · "}{fmt(playing.views || 0)} views
-                    {" · "}{fmt(likeCount)} likes
-                    {" · "}{timeAgo(playing.created_at)}
-                  </span>
-                  <button
-                    type="button"
-                    className="watch-more-btn"
-                    onClick={() => setWatchMoreOpen(o => !o)}
-                  >
-                    {watchMoreOpen ? "less" : "...more"}
-                  </button>
-                </div>
+                {(() => {
+                  const creator = profileInfoOf(playing.user_id, playing.channel_name);
+                  return (
+                    <>
+                      <div className="watch-meta-line">
+                        <span className="watch-meta-text">
+                          {fmt(playing.views || 0)} views
+                          {" · "}{fmt(likeCount)} likes
+                          {" · "}{timeAgo(playing.created_at)}
+                        </span>
+                        <button
+                          type="button"
+                          className="watch-more-btn"
+                          onClick={() => setWatchMoreOpen(o => !o)}
+                        >
+                          {watchMoreOpen ? "less" : "...more"}
+                        </button>
+                      </div>
+
+                      {/* YouTube-style clickable creator row */}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          margin: "10px 0 12px"
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openChannel(playing)}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 10,
+                            background: "none",
+                            border: 0,
+                            padding: 0,
+                            color: "#fff",
+                            cursor: "pointer",
+                            minWidth: 0,
+                            flex: 1,
+                            textAlign: "left"
+                          }}
+                          aria-label={`Open ${creator.name}'s channel`}
+                        >
+                          <Avatar
+                            id={playing.user_id}
+                            name={creator.name}
+                            avatarUrl={creator.avatarUrl || undefined}
+                            size={38}
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                fontSize: 15,
+                                fontWeight: 700,
+                                color: "#fff",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis"
+                              }}
+                            >
+                              {creator.name}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: "#a1a1aa",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis"
+                              }}
+                            >
+                              {creator.handle} · {fmt(channelSubCount)} subscribers
+                            </div>
+                          </div>
+                        </button>
+
+                        {playing.user_id !== userId && (
+                          <SubscriptionBellButton
+                            subscribed={subscribed}
+                            channelId={playing.user_id}
+                            channelName={creator.name}
+                            userId={userId}
+                            className="watch-sub-pill"
+                            onToggleSubscribe={toggleSubscribe}
+                          />
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {watchMoreOpen && (
                   <div className="watch-desc-box">
@@ -5153,16 +5260,6 @@ export default function App() {
                 )}
 
                 <div className="actionrow">
-                  {playing.user_id !== userId && (
-                    <SubscriptionBellButton
-                      subscribed={subscribed}
-                      channelId={playing.user_id}
-                      channelName={channelNameOf(playing)}
-                      userId={userId}
-                      className="watch-sub-pill"
-                      onToggleSubscribe={toggleSubscribe}
-                    />
-                  )}
 
                   <div className="pillgroup">
                     <button

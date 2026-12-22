@@ -252,20 +252,53 @@ export async function fetchVideoAnalytics(
 ): Promise<{ data: VideoAnalyticsData; error: string | null }> {
   const sb = supabase;
   if (!sb) {
-    return { data: emptyAnalytics(), error: "Supabase configured नहीं है।" };
+    return { data: emptyAnalytics(), error: "Analytics service is unavailable." };
   }
 
-  const { data: rows, error } = await sb
-    .from("video_analytics_events")
-    .select(
-      "event_type, anon_session, traffic_source, device_type, approx_country, approx_state, bucket, watch_seconds, created_at"
-    )
-    .eq("video_id", videoId)
-    .order("created_at", { ascending: false })
-    .limit(5000);
+  let rows: AnalyticsRow[] = [];
+  let loadError: string | null = null;
 
-  if (error) {
-    return { data: emptyAnalytics(), error: error.message };
+  try {
+    const { data: sessionData } = await sb.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    if (token) {
+      const res = await fetch(`/api/analytics?video_id=${encodeURIComponent(videoId)}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as { rows?: AnalyticsRow[] } | null;
+        rows = Array.isArray(json?.rows) ? json.rows : [];
+      } else {
+        const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+        loadError = errJson?.error || "Could not load analytics data.";
+      }
+    } else {
+      loadError = "Please sign in to view analytics.";
+    }
+  } catch {
+    loadError = "Network error while loading analytics.";
+  }
+
+  // Fallback to direct Supabase query only if API endpoint was unreachable
+  if (loadError && rows.length === 0) {
+    const { data: directRows, error: directError } = await sb
+      .from("video_analytics_events")
+      .select(
+        "event_type, anon_session, traffic_source, device_type, approx_country, approx_state, bucket, watch_seconds, created_at"
+      )
+      .eq("video_id", videoId)
+      .order("created_at", { ascending: false })
+      .limit(5000);
+
+    if (!directError && Array.isArray(directRows)) {
+      rows = directRows as AnalyticsRow[];
+      loadError = null;
+    }
+  }
+
+  if (loadError && rows.length === 0) {
+    return { data: emptyAnalytics(), error: loadError };
   }
 
   const agg = emptyAnalytics();
