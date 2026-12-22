@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import type { CommunityPost } from "./CommunityPostModal";
 
 export type ChannelVideo = {
   id: string;
@@ -32,6 +33,9 @@ type Props = {
   userEmail?: string;
   historyIds?: string[];
   watchLaterIds?: string[];
+  initialTab?: "videos" | "shorts" | "posts" | "history" | "watchlater" | "playlists" | "dashboard";
+  postsRefreshKey?: number;
+  onCreatePost?: () => void;
   onRemoveWatchLater?: (id: string) => void;
   onOpenPlaylists?: () => void;
   onEditProfile?: () => void;
@@ -134,7 +138,7 @@ function ChannelVideoCard({
   );
 }
 
-type TabId = "videos" | "shorts" | "history" | "watchlater" | "playlists" | "dashboard";
+type TabId = "videos" | "shorts" | "posts" | "history" | "watchlater" | "playlists" | "dashboard";
 
 export default function ChannelProfile({
   channelId,
@@ -150,6 +154,9 @@ export default function ChannelProfile({
   userEmail,
   historyIds = [],
   watchLaterIds = [],
+  initialTab,
+  postsRefreshKey = 0,
+  onCreatePost,
   onRemoveWatchLater,
   onOpenPlaylists,
   onEditProfile,
@@ -163,10 +170,29 @@ export default function ChannelProfile({
   onRequireLogin,
   onLogout
 }: Props) {
-  const [tab, setTab] = useState<TabId>("videos");
+  const [tab, setTab] = useState<TabId>(initialTab || "videos");
   const [subCount, setSubCount] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
   const [subError, setSubError] = useState("");
+  const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [postsLoading, setPostsLoading] = useState(false);
+  const [postsError, setPostsError] = useState("");
+  const likedPostsKey = `mivo_liked_posts_${currentUserId || "anon"}`;
+  const [likedPostIds, setLikedPostIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(`mivo_liked_posts_${currentUserId || "anon"}`) || "[]");
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      setLikedPostIds(JSON.parse(localStorage.getItem(likedPostsKey) || "[]"));
+    } catch {
+      setLikedPostIds([]);
+    }
+  }, [likedPostsKey]);
 
   const channelVideos = videos.filter(v => v.user_id === channelId);
   const longVideos = channelVideos.filter(v => !v.is_short);
@@ -185,8 +211,108 @@ export default function ChannelProfile({
     .sort((a, b) => Number(b.views || 0) - Number(a.views || 0));
 
   useEffect(() => {
-    setTab(longVideos.length > 0 || shortVideos.length === 0 ? "videos" : "shorts");
-  }, [channelId]);
+    if (initialTab) {
+      setTab(initialTab);
+    } else {
+      setTab(longVideos.length > 0 || shortVideos.length === 0 ? "videos" : "shorts");
+    }
+  }, [channelId, initialTab]);
+
+  useEffect(() => {
+    const sb = supabase;
+    if (!sb || !channelId) return;
+    let cancelled = false;
+    setPostsLoading(true);
+    setPostsError("");
+
+    const loadPosts = async () => {
+      const { data, error } = await sb
+        .from("community_posts")
+        .select("id, user_id, content, image_url, likes_count, created_at")
+        .eq("user_id", channelId)
+        .order("created_at", { ascending: false });
+
+      if (cancelled) return;
+      if (error) {
+        setPostsError("Posts load error: " + error.message);
+        setPosts([]);
+      } else {
+        setPosts((data || []) as CommunityPost[]);
+      }
+      setPostsLoading(false);
+    };
+
+    loadPosts();
+    return () => {
+      cancelled = true;
+    };
+  }, [channelId, postsRefreshKey]);
+
+  const togglePostLike = async (post: CommunityPost) => {
+    const sb = supabase;
+    if (!sb || !onRequireLogin()) return;
+
+    const alreadyLiked = likedPostIds.includes(post.id);
+    const nextLikes = Math.max(0, Number(post.likes_count || 0) + (alreadyLiked ? -1 : 1));
+    const nextLikedIds = alreadyLiked
+      ? likedPostIds.filter(id => id !== post.id)
+      : [...likedPostIds, post.id];
+
+    setPostsError("");
+    setLikedPostIds(nextLikedIds);
+    setPosts(prev => prev.map(p => (p.id === post.id ? { ...p, likes_count: nextLikes } : p)));
+    try {
+      localStorage.setItem(likedPostsKey, JSON.stringify(nextLikedIds));
+    } catch {}
+
+    const { error } = await sb
+      .from("community_posts")
+      .update({ likes_count: nextLikes })
+      .eq("id", post.id);
+
+    if (error) {
+      // Revert optimistic state on error
+      setLikedPostIds(likedPostIds);
+      setPosts(prev => prev.map(p => (p.id === post.id ? { ...p, likes_count: post.likes_count } : p)));
+      try {
+        localStorage.setItem(likedPostsKey, JSON.stringify(likedPostIds));
+      } catch {}
+      setPostsError("Like update error: " + error.message);
+    }
+  };
+
+  const deletePost = async (post: CommunityPost) => {
+    const sb = supabase;
+    if (!sb || !onRequireLogin()) return;
+    if (!isOwner || post.user_id !== currentUserId) return;
+    if (!window.confirm("क्या आप यह post हटाना चाहते हैं?")) return;
+
+    setPostsError("");
+    const { error } = await sb
+      .from("community_posts")
+      .delete()
+      .eq("id", post.id)
+      .eq("user_id", currentUserId);
+
+    if (error) {
+      setPostsError("Delete post error: " + error.message);
+      return;
+    }
+
+    // Best-effort Storage cleanup if post had an uploaded image in current user's folder
+    if (post.image_url) {
+      const marker = "/storage/v1/object/public/videos/";
+      const idx = post.image_url.indexOf(marker);
+      if (idx !== -1) {
+        const rawPath = decodeURIComponent(post.image_url.slice(idx + marker.length).split("?")[0]);
+        if (rawPath.startsWith(`${currentUserId}/posts/`)) {
+          await sb.storage.from("videos").remove([rawPath]).catch(() => {});
+        }
+      }
+    }
+
+    setPosts(prev => prev.filter(p => p.id !== post.id));
+  };
 
   useEffect(() => {
     const sb = supabase;
@@ -372,6 +498,14 @@ export default function ChannelProfile({
         >
           Shorts {shortVideos.length > 0 ? `(${shortVideos.length})` : ""}
         </button>
+        <button
+          type="button"
+          className={tab === "posts" ? "on" : ""}
+          style={{ flex: "none", whiteSpace: "nowrap" }}
+          onClick={() => setTab("posts")}
+        >
+          Posts {posts.length > 0 ? `(${posts.length})` : ""}
+        </button>
         {isOwner && (
           <>
             <button
@@ -467,6 +601,152 @@ export default function ChannelProfile({
                 </div>
               </div>
             ))
+          )}
+        </div>
+      )}
+
+      {tab === "posts" && (
+        <div style={{ padding: "14px", display: "flex", flexDirection: "column", gap: 14 }}>
+          {isOwner && onCreatePost && (
+            <button
+              type="button"
+              className="ch-sub-btn"
+              style={{ width: "fit-content", padding: "9px 18px" }}
+              onClick={onCreatePost}
+            >
+              + Create a post
+            </button>
+          )}
+
+          {postsError && (
+            <p style={{ color: "#fca5a5", fontSize: 12.5, margin: 0 }}>{postsError}</p>
+          )}
+
+          {postsLoading ? (
+            <p className="ch-empty">Loading posts...</p>
+          ) : posts.length === 0 ? (
+            <p className="ch-empty">
+              {isOwner ? "अभी कोई post नहीं है। अपना पहला community post share करें!" : "No posts yet."}
+            </p>
+          ) : (
+            posts.map(post => {
+              const isLiked = likedPostIds.includes(post.id);
+              const isPostOwner = isOwner && currentUserId === post.user_id;
+              return (
+                <article
+                  key={post.id}
+                  style={{
+                    background: "#171722",
+                    border: "1px solid #2e2e40",
+                    borderRadius: 14,
+                    padding: 14,
+                    color: "#fff"
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={channelName}
+                        style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", flex: "none" }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: "50%",
+                          background: color,
+                          color: "#fff",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontWeight: 700,
+                          fontSize: 14,
+                          flex: "none"
+                        }}
+                      >
+                        {(avatarLetter || "U").replace(/^@+/, "").charAt(0).toUpperCase() || "U"}
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {channelName}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: "#9ca3af" }}>
+                        {timeAgo(post.created_at)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {post.content && (
+                    <p style={{ margin: "0 0 10px", fontSize: 14, lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "#f4f4f5" }}>
+                      {post.content}
+                    </p>
+                  )}
+
+                  {post.image_url && (
+                    <img
+                      src={post.image_url}
+                      alt="Community post"
+                      loading="lazy"
+                      style={{
+                        width: "100%",
+                        maxHeight: 420,
+                        objectFit: "cover",
+                        borderRadius: 12,
+                        border: "1px solid #2e2e40",
+                        display: "block",
+                        marginBottom: 10
+                      }}
+                    />
+                  )}
+
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, paddingTop: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => togglePostLike(post)}
+                      style={{
+                        background: isLiked ? "#3b2766" : "#252535",
+                        color: isLiked ? "#e9d5ff" : "#e4e4e7",
+                        border: `1px solid ${isLiked ? "#8b5cf6" : "#39394b"}`,
+                        borderRadius: 18,
+                        padding: "6px 14px",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6
+                      }}
+                    >
+                      <span>{isLiked ? "👍" : "👍"}</span>
+                      <span>{fmt(post.likes_count || 0)}</span>
+                    </button>
+
+                    {isPostOwner && (
+                      <button
+                        type="button"
+                        onClick={() => deletePost(post)}
+                        style={{
+                          background: "#3b2230",
+                          color: "#fecaca",
+                          border: "1px solid #7f1d1d",
+                          borderRadius: 18,
+                          padding: "6px 12px",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          marginLeft: "auto"
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })
           )}
         </div>
       )}

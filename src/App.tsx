@@ -17,6 +17,7 @@ import YTVideoPlayer, {
   type SpeedOption
 } from "./components/VideoPlayer";
 import ChannelProfile from "./components/ChannelProfile";
+import CommunityPostModal from "./components/CommunityPostModal";
 import AIStudioPanel from "./components/AIStudioPanel";
 import VideoAnalyticsModal from "./components/VideoAnalyticsModal";
 import EditProfileModal, { type EditableProfile } from "./components/EditProfileModal";
@@ -1120,6 +1121,9 @@ export default function App() {
   });
 
   const [showCreateSheet, setShowCreateSheet] = useState(false);
+  const [showPostComposer, setShowPostComposer] = useState(false);
+  const [postsRefreshKey, setPostsRefreshKey] = useState(0);
+  const [channelInitialTab, setChannelInitialTab] = useState<"videos" | "shorts" | "posts" | undefined>(undefined);
   const [showUpload, setShowUpload] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [videoPreview, setVideoPreview] = useState("");
@@ -1717,6 +1721,12 @@ export default function App() {
 
   const openUpload = () => {
     openCreateSheet();
+  };
+
+  const openPostComposer = () => {
+    setShowCreateSheet(false);
+    if (!requireLogin()) return;
+    setShowPostComposer(true);
   };
 
   // Upload file to Supabase Storage with real-time XHR progress (falls back cleanly to SDK upload)
@@ -5234,6 +5244,9 @@ export default function App() {
                 userEmail={userEmail}
                 historyIds={history}
                 watchLaterIds={watchLater}
+                initialTab={channelInitialTab}
+                postsRefreshKey={postsRefreshKey}
+                onCreatePost={openPostComposer}
                 onRemoveWatchLater={toggleWatchLater}
                 onOpenPlaylists={loadPlaylists}
                 onEditProfile={() => setEditProfileOpen(true)}
@@ -5887,8 +5900,49 @@ export default function App() {
                 <span style={{ fontSize: 12, color: "#a1a1aa" }}>16:9 long video</span>
               </span>
             </button>
+
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={openPostComposer}
+            >
+              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#c4b5fd" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+                <span style={{ fontWeight: 600 }}>Create a post</span>
+                <span style={{ fontSize: 12, color: "#a1a1aa" }}>Share a photo or text update</span>
+              </span>
+            </button>
           </div>
         </div>
+      )}
+
+      {showPostComposer && userId && (
+        <CommunityPostModal
+          userId={userId}
+          displayName={userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))}
+          avatarUrl={userAvatarUrl || undefined}
+          color={colorOf(userId)}
+          onCreated={() => {
+            setShowPostComposer(false);
+            setPostsRefreshKey(k => k + 1);
+            setChannelInitialTab("posts");
+            setPlaying(null);
+            setShortsOpen(false);
+            setShowUpload(false);
+            setShowAuth(false);
+            setSelectedChannel({
+              id: userId,
+              name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+            });
+            setMessage("Post publish हो गया!");
+          }}
+          onClose={() => setShowPostComposer(false)}
+        />
       )}
 
       <nav className="bottomnav" aria-label="Bottom navigation">
