@@ -240,11 +240,12 @@ const Avatar = ({ id, name, size = 36 }:
 };
 
 /* ---------- Home feed: long video card (manual play only) ---------- */
-function FeedCard({ video, onOpen, onChannel, onMore }: {
+function FeedCard({ video, onOpen, onChannel, onMore, alwaysReadDuration }: {
   video: Video;
   onOpen: (v: Video) => void;
   onChannel: (v: Video) => void;
   onMore: (v: Video) => void;
+  alwaysReadDuration?: boolean;
 }) {
   const [dur, setDur] = useState(0);
 
@@ -252,11 +253,23 @@ function FeedCard({ video, onOpen, onChannel, onMore }: {
     <article className="feedcard">
       <div className="feedthumb" onClick={() => onOpen(video)}>
         {video.thumbnail_url ? (
-          <img
-            src={video.thumbnail_url}
-            alt={video.title}
-            loading="lazy"
-          />
+          <>
+            <img
+              src={video.thumbnail_url}
+              alt={video.title}
+              loading="lazy"
+            />
+            {alwaysReadDuration && (
+              <video
+                src={video.video_url}
+                preload="metadata"
+                muted
+                aria-hidden="true"
+                style={{ display: "none" }}
+                onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
+              />
+            )}
+          </>
         ) : (
           <video
             src={`${video.video_url}#t=0.5`}
@@ -1023,6 +1036,8 @@ export default function App() {
     name: string;
   } | null>(null);
   const [moreVideo, setMoreVideo] = useState<Video | null>(null);
+  const [watchMoreOpen, setWatchMoreOpen] = useState(false);
+  const [watchMenuOpen, setWatchMenuOpen] = useState(false);
 
   const viewed = useRef<Set<string>>(new Set());
   const deepLinked = useRef(false);
@@ -1614,6 +1629,8 @@ export default function App() {
     setShowReport(false);
     setSelectedChannel(null);
     setMoreVideo(null);
+    setWatchMoreOpen(false);
+    setWatchMenuOpen(false);
     resetActions();
     setMessage("");
     window.scrollTo(0, 0);
@@ -2222,12 +2239,15 @@ export default function App() {
   }
 
   return (
-    <div style={{
-      minHeight: "100vh",
-      background: "#0f0f0f",
-      color: "white",
-      fontFamily: "Roboto,Arial,sans-serif"
-    }}>
+    <div
+      className={playing ? "is-watching" : ""}
+      style={{
+        minHeight: "100vh",
+        background: "#0f0f0f",
+        color: "white",
+        fontFamily: "Roboto,Arial,sans-serif"
+      }}
+    >
       <style>{`
         * { box-sizing: border-box; }
         button { cursor: pointer; font-family: inherit; }
@@ -2797,19 +2817,32 @@ export default function App() {
         .yt-controls.show { opacity:1; pointer-events:auto; }
         .yt-top-bar {
           display:flex; align-items:center; justify-content:space-between;
-          padding:8px 10px 0; gap:8px;
+          padding:6px 8px 0; gap:8px;
+        }
+        .yt-top-left {
+          display:flex; align-items:center; gap:4px; min-width:0; flex:1;
         }
         .yt-top-title {
           font-size:14px; font-weight:600; color:#fff;
           white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-left:4px;
         }
-        .yt-top-actions { display:flex; align-items:center; gap:4px; }
+        .yt-top-actions { display:flex; align-items:center; gap:2px; flex:none; }
+        .yt-cc-btn.is-on .yt-cc-box {
+          border-color:#a78bfa; color:#fff;
+          box-shadow:0 2px 0 #a78bfa;
+        }
+        .yt-cc-box {
+          border:1.5px solid rgba(255,255,255,0.85);
+          border-radius:4px; padding:1px 4px;
+          font-size:10px; font-weight:800; line-height:1.2;
+          letter-spacing:0.3px;
+        }
         .yt-icon-btn {
           width:38px; height:38px; border-radius:50%;
           background:rgba(0,0,0,0.28); border:0; color:#fff;
           display:flex; align-items:center; justify-content:center;
         }
-        .yt-icon-btn.sm { width:32px; height:32px; background:none; }
+        .yt-icon-btn.sm { width:34px; height:34px; background:none; }
         .yt-icon-btn:hover { background:rgba(139,92,246,0.35); }
         .yt-center-controls {
           display:flex; align-items:center; justify-content:center;
@@ -2822,18 +2855,64 @@ export default function App() {
           backdrop-filter:blur(4px);
         }
         .yt-bottom-bar { padding:0 12px 8px; }
+        .yt-bottom-bar.yt-bottom-flush { padding:0; }
+        .yt-bottom-bar.yt-bottom-flush .yt-time-row { padding:0 10px 2px; margin-bottom:0; }
         .yt-time-row { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
         .yt-time { font-size:12px; font-weight:600; color:#fff; font-variant-numeric:tabular-nums; }
         .yt-time-dim { color:#d4d4d8; font-weight:400; }
-        .yt-bottom-right { display:flex; align-items:center; gap:6px; }
+        .yt-bottom-right { display:flex; align-items:center; gap:2px; }
         .yt-mini-badge {
           background:rgba(139,92,246,0.85); color:#fff;
           border-radius:10px; padding:2px 7px; font-size:10.5px; font-weight:700;
+          margin-right:2px;
         }
         .yt-seek-wrap { position:relative; height:22px; display:flex; align-items:center; }
+        .yt-seek-wrap.yt-seek-flush { height:14px; align-items:flex-end; }
+        .yt-seek-wrap.yt-seek-flush .yt-seek-track { border-radius:0; height:3.5px; }
         .yt-seek-track {
           position:relative; width:100%; height:4px;
           background:rgba(255,255,255,0.28); border-radius:4px; overflow:hidden;
+        }
+        .watch-meta-line {
+          display:flex; align-items:center; flex-wrap:nowrap;
+          gap:4px; font-size:12.5px; color:#aaa;
+          margin:0 0 10px; min-width:0;
+        }
+        .watch-meta-text {
+          overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+          min-width:0; flex:0 1 auto;
+        }
+        .watch-meta-ch {
+          color:#e4e4e7; font-weight:600; cursor:pointer;
+        }
+        .watch-meta-ch:hover { color:#a78bfa; }
+        .watch-more-btn {
+          background:none; border:0; color:#fff;
+          font-size:12.5px; font-weight:700;
+          padding:0 2px; flex:none; white-space:nowrap;
+        }
+        .watch-desc-box {
+          background:#1c1c24; border:1px solid #2d2d3b;
+          border-radius:12px; padding:12px 14px;
+          margin:0 0 12px; font-size:13px; color:#e4e4e7;
+          line-height:1.5;
+        }
+        .watch-desc-stats {
+          font-size:12px; font-weight:600; color:#c4b5fd;
+          margin-bottom:6px; display:flex; flex-wrap:wrap; gap:8px;
+        }
+        .watch-sub-pill {
+          flex:none; background:#8b5cf6; color:#fff; border:0;
+          border-radius:20px; padding:9px 15px;
+          font-size:13px; font-weight:700; white-space:nowrap;
+        }
+        .watch-sub-pill.is-sub {
+          background:#272732; color:#e4e4e7; border:1px solid #3d3d4e;
+        }
+        @media(max-width:768px) {
+          .is-watching .mivo-header,
+          .is-watching .mivo-searchbar { display:none; }
+          .is-watching .layout { min-height:100vh; }
         }
         .yt-seek-buf { position:absolute; left:0; top:0; bottom:0; background:rgba(255,255,255,0.45); }
         .yt-seek-fill { position:absolute; left:0; top:0; bottom:0; background:#a78bfa; }
@@ -3400,6 +3479,7 @@ export default function App() {
                 src={playing.video_url}
                 poster={playing.thumbnail_url || undefined}
                 title={playing.title}
+                onMinimize={() => setPlaying(null)}
               />
 
               <div className="pad">
@@ -3407,53 +3487,81 @@ export default function App() {
                   {playing.title}
                 </h2>
 
-                <p style={{ color: "#aaa", margin: "0 0 12px", fontSize: 12.5 }}>
-                  {fmt(playing.views || 0)} views · {timeAgo(playing.created_at)}
-                  {playing.category ? ` · ${playing.category}` : ""}
-                </p>
-
-                <div style={{
-                  display: "flex", alignItems: "center", gap: 10,
-                  marginBottom: 12
-                }}>
+                <div className="watch-meta-line">
+                  <span className="watch-meta-text">
+                    <span
+                      className="watch-meta-ch"
+                      onClick={() => openChannel(playing)}
+                    >
+                      {channelNameOf(playing)}
+                    </span>
+                    {" · "}{fmt(playing.views || 0)} views
+                    {" · "}{fmt(likeCount)} likes
+                    {" · "}{timeAgo(playing.created_at)}
+                  </span>
                   <button
                     type="button"
-                    className="avatar-btn"
-                    onClick={() => openChannel(playing)}
-                    aria-label={`Open ${channelNameOf(playing)}`}
+                    className="watch-more-btn"
+                    onClick={() => setWatchMoreOpen(o => !o)}
                   >
-                    <Avatar id={playing.user_id} name={playing.channel_name} size={40} />
+                    {watchMoreOpen ? "less" : "...more"}
                   </button>
-                  <div
-                    style={{ flex: 1, minWidth: 0, cursor: "pointer" }}
-                    onClick={() => openChannel(playing)}
-                  >
-                    <div style={{ fontWeight: 600, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {channelNameOf(playing)}
+                </div>
+
+                {watchMoreOpen && (
+                  <div className="watch-desc-box">
+                    <div className="watch-desc-stats">
+                      <span>{fmt(playing.views || 0)} views</span>
+                      <span>{fmt(likeCount)} likes</span>
+                      <span>{fmt(channelSubCount)} subscribers</span>
+                      {playing.category && <span>#{playing.category}</span>}
                     </div>
-                    <div style={{ fontSize: 12, color: "#aaa" }}>
-                      {fmt(channelSubCount)} subscriber{channelSubCount === 1 ? "" : "s"}
+                    {playing.description ? (
+                      <p style={{ margin: "0 0 10px", whiteSpace: "pre-wrap" }}>
+                        {playing.description}
+                      </p>
+                    ) : (
+                      <p style={{ margin: "0 0 10px", color: "#9ca3af" }}>
+                        No description added.
+                      </p>
+                    )}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={() => openChannel(playing)}
+                        style={{
+                          display: "inline-flex", alignItems: "center", gap: 8,
+                          background: "none", border: 0, color: "#fff", padding: 0, fontWeight: 600, fontSize: 13
+                        }}
+                      >
+                        <Avatar id={playing.user_id} name={playing.channel_name} size={26} />
+                        <span>{channelNameOf(playing)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="watch-more-btn"
+                        onClick={() => setWatchMoreOpen(false)}
+                      >
+                        Show less
+                      </button>
                     </div>
                   </div>
+                )}
+
+                <div className="actionrow">
                   {playing.user_id !== userId && (
                     <button
-                      className={`subbtn${subscribed ? " is-sub" : ""}`}
+                      type="button"
+                      className={`watch-sub-pill${subscribed ? " is-sub" : ""}`}
                       onClick={toggleSubscribe}
                     >
                       {subscribed ? "Subscribed" : "Subscribe"}
                     </button>
                   )}
-                </div>
 
-                {playing.description && (
-                  <p style={{ color: "#d4d4d8", fontSize: 14, lineHeight: 1.5, margin: "0 0 12px" }}>
-                    {playing.description}
-                  </p>
-                )}
-
-                <div className="actionrow">
                   <div className="pillgroup">
                     <button
+                      type="button"
                       className={`pillbtn${liked ? " active" : ""}`}
                       onClick={toggleLike}
                       aria-label="Like"
@@ -3463,6 +3571,7 @@ export default function App() {
                     </button>
                     <span className="pilldiv" />
                     <button
+                      type="button"
                       className={`pillbtn${disliked ? " active" : ""}`}
                       onClick={toggleDislike}
                       aria-label="Dislike"
@@ -3472,40 +3581,99 @@ export default function App() {
                     </button>
                   </div>
 
-                  <button className="pillbtn" onClick={shareVideo}>
+                  <button type="button" className="pillbtn" onClick={shareVideo}>
                     <Ic d={P.share} size={18} /> Share
                   </button>
 
-                  {playing.allow_download === true && (
-                    <a
-                      className="pillbtn"
-                      href={downloadUrlOf(playing.video_url)}
-                      download
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <Ic d={P.download} size={18} /> Download
-                    </a>
-                  )}
-
-                  <button className="pillbtn" onClick={loadPlaylists}>
-                    <Ic d={P.save} size={18} /> Save
+                  <button type="button" className="pillbtn ai" onClick={openWatchAI}>
+                    ✨ AI
                   </button>
 
-                  <button className="pillbtn ai" onClick={openWatchAI}>
-                    ✨ AI Key Moments
+                  <button
+                    type="button"
+                    className="pillbtn"
+                    onClick={() => setWatchMenuOpen(true)}
+                    aria-label="More options"
+                    style={{ padding: "9px 12px" }}
+                  >
+                    <Ic d={P.more} size={18} />
                   </button>
-
-                  <button className="pillbtn" onClick={openReport}>
-                    <Ic d={P.flag} size={18} /> Report
-                  </button>
-
-                  {playing.user_id === userId && (
-                    <button className="pillbtn danger" onClick={() => deleteVideo(playing)}>
-                      <Ic d={P.trash} size={18} /> Delete
-                    </button>
-                  )}
                 </div>
+
+                {watchMenuOpen && (
+                  <div
+                    className="sheet-backdrop"
+                    onClick={() => setWatchMenuOpen(false)}
+                  >
+                    <div className="yt-sheet" onClick={e => e.stopPropagation()}>
+                      <div className="sheet-handle" />
+                      <button
+                        type="button"
+                        className="yt-sheet-row"
+                        onClick={() => {
+                          setWatchMenuOpen(false);
+                          loadPlaylists();
+                        }}
+                      >
+                        <span className="yt-sheet-ico"><Ic d={P.save} size={20} /></span>
+                        <span className="yt-sheet-label">Save to playlist</span>
+                      </button>
+
+                      {playing.allow_download === true && (
+                        <a
+                          className="yt-sheet-row"
+                          href={downloadUrlOf(playing.video_url)}
+                          download
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ textDecoration: "none" }}
+                          onClick={() => setWatchMenuOpen(false)}
+                        >
+                          <span className="yt-sheet-ico"><Ic d={P.download} size={20} /></span>
+                          <span className="yt-sheet-label">Download</span>
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        className="yt-sheet-row"
+                        onClick={() => {
+                          setWatchMenuOpen(false);
+                          openChannel(playing);
+                        }}
+                      >
+                        <span className="yt-sheet-ico"><Ic d={P.user} size={20} /></span>
+                        <span className="yt-sheet-label">Open channel</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="yt-sheet-row"
+                        onClick={() => {
+                          setWatchMenuOpen(false);
+                          openReport();
+                        }}
+                      >
+                        <span className="yt-sheet-ico"><Ic d={P.flag} size={20} /></span>
+                        <span className="yt-sheet-label">Report</span>
+                      </button>
+
+                      {playing.user_id === userId && (
+                        <button
+                          type="button"
+                          className="yt-sheet-row danger"
+                          onClick={() => {
+                            setWatchMenuOpen(false);
+                            deleteVideo(playing);
+                          }}
+                        >
+                          <span className="yt-sheet-ico"><Ic d={P.trash} size={20} /></span>
+                          <span className="yt-sheet-label">Delete video</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {aiOpen && aiPack && (
                   <div className="aikeys">
@@ -3623,6 +3791,7 @@ export default function App() {
                       <FeedCard
                         key={rv.id}
                         video={rv}
+                        alwaysReadDuration
                         onOpen={x => openVideo(x)}
                         onChannel={x => openChannel(x)}
                         onMore={x => setMoreVideo(x)}

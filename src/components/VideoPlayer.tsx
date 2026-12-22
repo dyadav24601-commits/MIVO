@@ -42,6 +42,7 @@ type Props = {
   poster?: string;
   title?: string;
   onEnded?: () => void;
+  onMinimize?: () => void;
 };
 
 type SeekFeedback = {
@@ -51,7 +52,7 @@ type SeekFeedback = {
 } | null;
 
 const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
-  ({ src, poster, title, onEnded }, ref) => {
+  ({ src, poster, title, onEnded, onMinimize }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
     const hideTimerRef = useRef<number | null>(null);
@@ -73,6 +74,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [zoomFill, setZoomFill] = useState(false);
     const [zoomToast, setZoomToast] = useState<string | null>(null);
+    const [muted, setMuted] = useState(false);
+    const [captionsOn, setCaptionsOn] = useState(false);
 
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [settingsTab, setSettingsTab] = useState<"main" | "quality" | "speed">("main");
@@ -350,6 +353,52 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       }
     };
 
+    const toggleMute = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      const v = videoRef.current;
+      if (!v) return;
+      v.muted = !v.muted;
+      setMuted(v.muted);
+      showZoomToast(v.muted ? "Muted" : "Sound on");
+      if (playing) scheduleHide();
+    };
+
+    const toggleCaptions = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      setCaptionsOn(prev => {
+        const next = !prev;
+        const v = videoRef.current;
+        if (v && v.textTracks && v.textTracks.length > 0) {
+          for (let i = 0; i < v.textTracks.length; i++) {
+            v.textTracks[i].mode = next ? "showing" : "disabled";
+          }
+          showZoomToast(next ? "Captions on (CC)" : "Captions off");
+        } else {
+          showZoomToast(next ? "CC on (no track)" : "CC off");
+        }
+        return next;
+      });
+      if (playing) scheduleHide();
+    };
+
+    const handleMinimize = async (e: React.MouseEvent) => {
+      e.stopPropagation();
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element;
+        webkitExitFullscreen?: () => Promise<void>;
+      };
+      try {
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          if (doc.exitFullscreen) await doc.exitFullscreen();
+          else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+          return;
+        }
+      } catch {
+        // ignore fullscreen exit error
+      }
+      onMinimize?.();
+    };
+
     const handleOpenSettings = (e: React.MouseEvent) => {
       e.stopPropagation();
       setSettingsTab("main");
@@ -391,6 +440,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               const v = e.currentTarget;
               setDuration(v.duration || 0);
               v.playbackRate = speed;
+              setMuted(v.muted);
+            }}
+            onVolumeChange={e => {
+              setMuted(e.currentTarget.muted);
             }}
             onTimeUpdate={e => {
               const v = e.currentTarget;
@@ -433,8 +486,32 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           {/* Controls overlay */}
           <div className={`yt-controls${controlsVisible || !playing ? " show" : ""}`}>
             <div className="yt-top-bar">
-              <div className="yt-top-title">{isFullscreen ? title : ""}</div>
+              <div className="yt-top-left">
+                {onMinimize && (
+                  <button
+                    type="button"
+                    className="yt-icon-btn"
+                    onClick={handleMinimize}
+                    aria-label="Minimize player"
+                    title="Minimize"
+                  >
+                    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  </button>
+                )}
+                <div className="yt-top-title">{isFullscreen ? title : ""}</div>
+              </div>
               <div className="yt-top-actions">
+                <button
+                  type="button"
+                  className={`yt-icon-btn yt-cc-btn${captionsOn ? " is-on" : ""}`}
+                  onClick={toggleCaptions}
+                  aria-label={captionsOn ? "Turn off captions" : "Turn on captions"}
+                  title="Captions (CC)"
+                >
+                  <span className="yt-cc-box">CC</span>
+                </button>
                 {isFullscreen && (
                   <button
                     type="button"
@@ -445,13 +522,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   >
                     <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       {zoomFill ? (
-                        <>
-                          <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
-                        </>
+                        <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
                       ) : (
-                        <>
-                          <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-                        </>
+                        <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
                       )}
                     </svg>
                   </button>
@@ -491,7 +564,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               </button>
             </div>
 
-            <div className="yt-bottom-bar" onClick={e => e.stopPropagation()}>
+            <div className="yt-bottom-bar yt-bottom-flush" onClick={e => e.stopPropagation()}>
               <div className="yt-time-row">
                 <span className="yt-time">
                   {fmtTime(currentTime)} <span className="yt-time-dim">/ {fmtTime(duration)}</span>
@@ -502,8 +575,29 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   <button
                     type="button"
                     className="yt-icon-btn sm"
+                    onClick={toggleMute}
+                    aria-label={muted ? "Unmute" : "Mute"}
+                    title={muted ? "Unmute" : "Mute"}
+                  >
+                    {muted ? (
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                        <path d="M23 9l-6 6M17 9l6 6" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                        <path d="M19 5a9 9 0 0 1 0 14" />
+                      </svg>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="yt-icon-btn sm"
                     onClick={toggleFullscreen}
                     aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                    title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
                   >
                     {isFullscreen ? (
                       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -518,7 +612,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 </div>
               </div>
 
-              <div className="yt-seek-wrap">
+              <div className="yt-seek-wrap yt-seek-flush">
                 <div className="yt-seek-track">
                   <div className="yt-seek-buf" style={{ width: `${bufferedPct}%` }} />
                   <div className="yt-seek-fill" style={{ width: `${playedPct}%` }} />
