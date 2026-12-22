@@ -17,6 +17,7 @@ import YTVideoPlayer, {
   type SpeedOption
 } from "./components/VideoPlayer";
 import ChannelProfile from "./components/ChannelProfile";
+import AIStudioPanel from "./components/AIStudioPanel";
 
 type Video = {
   id: string;
@@ -651,14 +652,20 @@ type ShortActions = {
   onDelete: () => void;
   onChannel: (v: Video) => void;
   onMenu: () => void;
+  onNotInterested?: (v: Video) => void;
+  onBlockChannel?: (v: Video) => void;
+  onFeedback?: (v: Video) => void;
 };
 
-function ShortItem({ video, active, preloadMode, muted, playbackRate, ui, actions }: {
+function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScreen, ccEnabled, onRestoreScreen, ui, actions }: {
   video: Video;
   active: boolean;
   preloadMode: "auto" | "metadata";
   muted: boolean;
   playbackRate: SpeedOption;
+  clearScreen: boolean;
+  ccEnabled: boolean;
+  onRestoreScreen: () => void;
   ui: ShortUI;
   actions: ShortActions;
 }) {
@@ -706,6 +713,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, ui, action
   };
 
   const tap = () => {
+    if (clearScreen) {
+      onRestoreScreen();
+      return;
+    }
     const v = vid.current;
     if (!v) return;
     if (v.paused) {
@@ -718,6 +729,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, ui, action
       triggerPulse("pause");
     }
   };
+
+  const captionText = ccEnabled
+    ? (video.description?.trim() || "No caption track available for this Short")
+    : "";
 
   return (
     <div className="shortitem">
@@ -733,9 +748,25 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, ui, action
             if (v.duration) setPct((v.currentTime / v.duration) * 100);
           }}
         />
-        <div className="short-scrim" />
+        {!clearScreen && <div className="short-scrim" />}
 
-        {(pulseIcon || paused) && (
+        {clearScreen && (
+          <button
+            type="button"
+            className="short-clear-pill"
+            onClick={onRestoreScreen}
+          >
+            Tap to show controls
+          </button>
+        )}
+
+        {ccEnabled && !clearScreen && captionText && (
+          <div className="short-cc-bar">
+            <span>{captionText.slice(0, 140)}</span>
+          </div>
+        )}
+
+        {!clearScreen && (pulseIcon || paused) && (
           <div className={`short-pulse${pulseIcon ? " anim" : ""}`}>
             {pulseIcon === "play" ? (
               <svg viewBox="0 0 24 24" width="38" height="38" fill="currentColor">
@@ -750,63 +781,67 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, ui, action
           </div>
         )}
 
-        <div className="rail">
-          <button onClick={actions.onLike} aria-label="Like">
-            <span className={`rail-ico${ui.liked ? " active" : ""}`}>
-              <Ic d={P.like} size={24} fill={ui.liked ? "#a78bfa" : "none"} />
-            </span>
-            <span>{fmt(ui.likeCount)}</span>
-          </button>
-          <button onClick={actions.onDislike} aria-label="Dislike">
-            <span className={`rail-ico${ui.disliked ? " active" : ""}`}>
-              <Ic d={P.dislike} size={24} fill={ui.disliked ? "#a78bfa" : "none"} />
-            </span>
-            <span>{ui.dislikeCount > 0 ? fmt(ui.dislikeCount) : "Dislike"}</span>
-          </button>
-          <button onClick={actions.onComment} aria-label="Comments">
-            <span className="rail-ico">
-              <Ic d={P.comment} size={24} />
-            </span>
-            <span>{ui.commentCount > 0 ? fmt(ui.commentCount) : "Comment"}</span>
-          </button>
-          <button onClick={actions.onShare} aria-label="Share">
-            <span className="rail-ico">
-              <Ic d={P.share} size={24} />
-            </span>
-            <span>Share</span>
-          </button>
-          <button onClick={actions.onMenu} aria-label="More options">
-            <span className="rail-ico">
-              <span style={{ fontSize: 22, lineHeight: 1 }}>⋮</span>
-            </span>
-          </button>
-        </div>
-
-        <div className="shortinfo">
-          <div className="short-ch-row">
-            <button
-              type="button"
-              className="short-ch-btn"
-              onClick={e => { e.stopPropagation(); actions.onChannel(video); }}
-            >
-              <Avatar id={video.user_id} name={video.channel_name} size={34} />
-              <span className="short-ch-name">{channelNameOf(video)}</span>
-            </button>
-            {!ui.isMine && (
-              <button className={`subbtn${ui.subscribed ? " is-sub" : ""}`} onClick={actions.onSub}>
-                {ui.subscribed ? "Subscribed" : "Subscribe"}
+        {!clearScreen && (
+          <>
+            <div className="rail">
+              <button onClick={actions.onLike} aria-label="Like">
+                <span className={`rail-ico${ui.liked ? " active" : ""}`}>
+                  <Ic d={P.like} size={24} fill={ui.liked ? "#a78bfa" : "none"} />
+                </span>
+                <span>{fmt(ui.likeCount)}</span>
               </button>
-            )}
-          </div>
-          <div className="shorttitle">
-            {video.title}{" "}
-            <span style={{ color: "#d8b4fe" }}>
-              {video.category ? `#${video.category.toLowerCase()} ` : ""}#shorts
-            </span>
-          </div>
-        </div>
+              <button onClick={actions.onComment} aria-label="Comments">
+                <span className="rail-ico">
+                  <Ic d={P.comment} size={24} />
+                </span>
+                <span>{ui.commentCount > 0 ? fmt(ui.commentCount) : "Comment"}</span>
+              </button>
+              <button onClick={actions.onSave} aria-label="Save">
+                <span className="rail-ico">
+                  <Ic d={P.save} size={24} />
+                </span>
+                <span>Save</span>
+              </button>
+              <button onClick={actions.onShare} aria-label="Share">
+                <span className="rail-ico">
+                  <Ic d={P.share} size={24} />
+                </span>
+                <span>Share</span>
+              </button>
+              <button onClick={actions.onMenu} aria-label="More options">
+                <span className="rail-ico">
+                  <span style={{ fontSize: 22, lineHeight: 1 }}>⋮</span>
+                </span>
+              </button>
+            </div>
 
-        <div className="shortbar" style={{ width: pct + "%" }} />
+            <div className="shortinfo">
+              <div className="short-ch-row">
+                <button
+                  type="button"
+                  className="short-ch-btn"
+                  onClick={e => { e.stopPropagation(); actions.onChannel(video); }}
+                >
+                  <Avatar id={video.user_id} name={video.channel_name} size={34} />
+                  <span className="short-ch-name">{channelNameOf(video)}</span>
+                </button>
+                {!ui.isMine && (
+                  <button className={`subbtn${ui.subscribed ? " is-sub" : ""}`} onClick={actions.onSub}>
+                    {ui.subscribed ? "Subscribed" : "Subscribe"}
+                  </button>
+                )}
+              </div>
+              <div className="shorttitle">
+                {video.title}{" "}
+                <span style={{ color: "#d8b4fe" }}>
+                  {video.category ? `#${video.category.toLowerCase()} ` : ""}#shorts
+                </span>
+              </div>
+            </div>
+
+            <div className="shortbar" style={{ width: pct + "%" }} />
+          </>
+        )}
       </div>
     </div>
   );
@@ -827,9 +862,12 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
   const idxRef = useRef(safeStart);
   const [muted, setMuted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuTab, setMenuTab] = useState<"main" | "quality" | "speed">("main");
+  const [menuTab, setMenuTab] = useState<"main" | "quality" | "desc" | "feedback">("main");
   const [quality, setQuality] = useState<QualityOption>("Auto");
-  const [speed, setSpeed] = useState<SpeedOption>(1);
+  const [clearScreen, setClearScreen] = useState(false);
+  const [ccEnabled, setCcEnabled] = useState(false);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackMsg, setFeedbackMsg] = useState("");
 
   const activeVideo = list[idx];
 
@@ -884,13 +922,14 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
         e.preventDefault();
         el.scrollTo({ top: (idxRef.current - 1) * el.clientHeight, behavior: "smooth" });
       } else if (e.key === "Escape") {
-        if (menuOpen) setMenuOpen(false);
+        if (clearScreen) setClearScreen(false);
+        else if (menuOpen) setMenuOpen(false);
         else onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [list.length, onClose, menuOpen]);
+  }, [list.length, onClose, menuOpen, clearScreen]);
 
   const onScroll = () => {
     if (rafRef.current !== null) return;
@@ -908,22 +947,39 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
     ...actions,
     onMenu: () => {
       setMenuTab("main");
+      setFeedbackMsg("");
       setMenuOpen(true);
     }
   };
 
+  const submitFeedback = () => {
+    if (!feedbackText.trim()) return;
+    try {
+      const prev = JSON.parse(localStorage.getItem("mivo_feedback") || "[]");
+      prev.unshift({
+        videoId: activeVideo?.id,
+        text: feedbackText.trim(),
+        createdAt: new Date().toISOString()
+      });
+      localStorage.setItem("mivo_feedback", JSON.stringify(prev.slice(0, 50)));
+    } catch {}
+    setFeedbackText("");
+    setFeedbackMsg("आपका Feedback इस डिवाइस पर सेव कर लिया गया है। धन्यवाद!");
+  };
+
   return (
     <div className="shortsview">
-      <div className="shorttop">
-        <button onClick={onClose} aria-label="Close shorts"><Ic d={P.back} size={24} /></button>
-        <div className="shorttop-right">
-          {speed !== 1 && <span className="yt-mini-badge">{speed}x</span>}
-          {quality !== "Auto" && <span className="yt-mini-badge">{quality}</span>}
-          <button onClick={() => setMuted(m => !m)} aria-label={muted ? "Unmute" : "Mute"}>
-            {muted ? "🔇" : "🔊"}
-          </button>
+      {!clearScreen && (
+        <div className="shorttop">
+          <button onClick={onClose} aria-label="Close shorts"><Ic d={P.back} size={24} /></button>
+          <div className="shorttop-right">
+            {quality !== "Auto" && <span className="yt-mini-badge">{quality}</span>}
+            <button onClick={() => setMuted(m => !m)} aria-label={muted ? "Unmute" : "Mute"}>
+              {muted ? "🔇" : "🔊"}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="shortscroll" ref={sc} onScroll={onScroll}>
         {list.map((v, i) => (
@@ -933,7 +989,10 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
             active={i === idx}
             preloadMode={Math.abs(i - idx) <= 1 ? "auto" : "metadata"}
             muted={muted}
-            playbackRate={speed}
+            playbackRate={1}
+            clearScreen={clearScreen}
+            ccEnabled={ccEnabled}
+            onRestoreScreen={() => setClearScreen(false)}
             ui={i === idx ? ui : {
               liked: false, likeCount: 0,
               disliked: false, dislikeCount: 0,
@@ -953,37 +1012,58 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
             <div className="sheet-handle" />
             {menuTab === "main" && (
               <>
+                <button type="button" className="yt-sheet-row" onClick={() => setMenuTab("desc")}>
+                  <span className="yt-sheet-ico">📄</span>
+                  <span className="yt-sheet-label">Description</span>
+                  <span className="yt-sheet-val">›</span>
+                </button>
+                <button
+                  type="button"
+                  className="yt-sheet-row"
+                  onClick={() => { setClearScreen(true); setMenuOpen(false); }}
+                >
+                  <span className="yt-sheet-ico">⛶</span>
+                  <span className="yt-sheet-label">Clear screen</span>
+                </button>
+                <button
+                  type="button"
+                  className="yt-sheet-row"
+                  onClick={() => { setCcEnabled(c => !c); setMenuOpen(false); }}
+                >
+                  <span className="yt-sheet-ico" style={{ fontSize: 13, fontWeight: 800 }}>CC</span>
+                  <span className="yt-sheet-label">Captions</span>
+                  <span className="yt-sheet-val">{ccEnabled ? "On" : "Off"}</span>
+                </button>
                 <button type="button" className="yt-sheet-row" onClick={() => setMenuTab("quality")}>
                   <span className="yt-sheet-ico">⚙</span>
                   <span className="yt-sheet-label">Quality</span>
                   <span className="yt-sheet-val">{quality} ›</span>
                 </button>
-                <button type="button" className="yt-sheet-row" onClick={() => setMenuTab("speed")}>
-                  <span className="yt-sheet-ico">⏱</span>
-                  <span className="yt-sheet-label">Playback speed</span>
-                  <span className="yt-sheet-val">{speed === 1 ? "Normal" : `${speed}x`} ›</span>
-                </button>
-                <button
-                  type="button"
-                  className="yt-sheet-row"
-                  onClick={() => { setMenuOpen(false); actions.onSave(); }}
-                >
-                  <span className="yt-sheet-ico"><Ic d={P.save} size={20} /></span>
-                  <span className="yt-sheet-label">Save to playlist</span>
-                </button>
-                {activeVideo?.allow_download === true && (
-                  <a
+                {activeVideo && actions.onNotInterested && (
+                  <button
+                    type="button"
                     className="yt-sheet-row"
-                    href={downloadUrlOf(activeVideo.video_url)}
-                    download
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setMenuOpen(false)}
-                    style={{ textDecoration: "none" }}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      actions.onNotInterested?.(activeVideo);
+                    }}
                   >
-                    <span className="yt-sheet-ico"><Ic d={P.download} size={20} /></span>
-                    <span className="yt-sheet-label">Download</span>
-                  </a>
+                    <span className="yt-sheet-ico">🚫</span>
+                    <span className="yt-sheet-label">Not interested</span>
+                  </button>
+                )}
+                {activeVideo && actions.onBlockChannel && !ui.isMine && (
+                  <button
+                    type="button"
+                    className="yt-sheet-row"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      actions.onBlockChannel?.(activeVideo);
+                    }}
+                  >
+                    <span className="yt-sheet-ico">⊘</span>
+                    <span className="yt-sheet-label">Don't recommend channel</span>
+                  </button>
                 )}
                 <button
                   type="button"
@@ -992,6 +1072,11 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
                 >
                   <span className="yt-sheet-ico"><Ic d={P.flag} size={20} /></span>
                   <span className="yt-sheet-label">Report</span>
+                </button>
+                <button type="button" className="yt-sheet-row" onClick={() => { setFeedbackMsg(""); setMenuTab("feedback"); }}>
+                  <span className="yt-sheet-ico">💬</span>
+                  <span className="yt-sheet-label">Feedback</span>
+                  <span className="yt-sheet-val">›</span>
                 </button>
                 {ui.isMine && (
                   <button
@@ -1004,6 +1089,26 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
                   </button>
                 )}
               </>
+            )}
+
+            {menuTab === "desc" && activeVideo && (
+              <div style={{ padding: "8px 18px 12px" }}>
+                <div className="yt-sheet-header" style={{ padding: "0 0 10px" }}>
+                  <button type="button" className="yt-sheet-back" onClick={() => setMenuTab("main")}>
+                    ‹ Description
+                  </button>
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 700, marginTop: 10 }}>
+                  {activeVideo.title}
+                </div>
+                <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 4 }}>
+                  {channelNameOf(activeVideo)} · {fmt(activeVideo.views || 0)} views · {timeAgo(activeVideo.created_at)}
+                  {activeVideo.category ? ` · ${activeVideo.category}` : ""}
+                </div>
+                <p style={{ fontSize: 14, color: "#e4e4e7", lineHeight: 1.55, marginTop: 12 }}>
+                  {activeVideo.description?.trim() || "कोई description नहीं लिखा गया है।"}
+                </p>
+              </div>
             )}
 
             {menuTab === "quality" && (
@@ -1027,25 +1132,30 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
               </>
             )}
 
-            {menuTab === "speed" && (
-              <>
-                <div className="yt-sheet-header">
+            {menuTab === "feedback" && (
+              <div style={{ padding: "8px 18px 12px" }}>
+                <div className="yt-sheet-header" style={{ padding: "0 0 10px" }}>
                   <button type="button" className="yt-sheet-back" onClick={() => setMenuTab("main")}>
-                    ‹ Playback speed
+                    ‹ Feedback
                   </button>
                 </div>
-                {SPEED_OPTIONS.map(opt => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className="yt-sheet-row"
-                    onClick={() => { setSpeed(opt.value); setMenuOpen(false); setMenuTab("main"); }}
-                  >
-                    <span className="yt-sheet-check">{speed === opt.value ? "✓" : ""}</span>
-                    <span className="yt-sheet-label">{opt.label}</span>
-                  </button>
-                ))}
-              </>
+                <textarea
+                  value={feedbackText}
+                  onChange={e => setFeedbackText(e.target.value)}
+                  placeholder="इस Short या ऐप के बारे में अपना सुझाव लिखें..."
+                  style={{ ...input, minHeight: 90, resize: "vertical", marginTop: 12 }}
+                />
+                {feedbackMsg && (
+                  <p style={{ color: "#4ade80", fontSize: 13, marginTop: 8 }}>{feedbackMsg}</p>
+                )}
+                <button
+                  type="button"
+                  style={{ ...button, width: "100%", margin: "12px 0 0" }}
+                  onClick={submitFeedback}
+                >
+                  Send Feedback
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1063,6 +1173,8 @@ export default function App() {
 
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState("");
+  const [userDisplayName, setUserDisplayName] = useState("");
+  const [userAvatarUrl, setUserAvatarUrl] = useState("");
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
@@ -1072,7 +1184,31 @@ export default function App() {
   const [showAuth, setShowAuth] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [photoUrl, setPhotoUrl] = useState("");
   const [authMsg, setAuthMsg] = useState("");
+  const [watchLater, setWatchLater] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("mivo_watch_later") || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const [hiddenShorts, setHiddenShorts] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("mivo_hidden_shorts") || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const [blockedChannels, setBlockedChannels] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("mivo_blocked_channels") || "[]");
+    } catch {
+      return [];
+    }
+  });
 
   const [showUpload, setShowUpload] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -1212,8 +1348,11 @@ export default function App() {
           console.warn("Session restore warning:", error.message);
           return;
         }
+        const meta = data.session?.user.user_metadata as { full_name?: string; name?: string; avatar_url?: string } | undefined;
         setUserId(data.session?.user.id ?? null);
         setUserEmail(data.session?.user.email ?? "");
+        setUserDisplayName(meta?.full_name || meta?.name || "");
+        setUserAvatarUrl(meta?.avatar_url || "");
       })
       .catch(err => {
         console.warn("Session restore error:", err);
@@ -1222,8 +1361,11 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
         if (!mounted) return;
+        const meta = session?.user.user_metadata as { full_name?: string; name?: string; avatar_url?: string } | undefined;
         setUserId(session?.user.id ?? null);
         setUserEmail(session?.user.email ?? "");
+        setUserDisplayName(meta?.full_name || meta?.name || "");
+        setUserAvatarUrl(meta?.avatar_url || "");
       }
     );
 
@@ -1263,7 +1405,13 @@ export default function App() {
     try {
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
-        password
+        password,
+        options: {
+          data: {
+            full_name: fullName.trim() || undefined,
+            avatar_url: photoUrl.trim() || undefined
+          }
+        }
       });
 
       if (error) {
@@ -1274,10 +1422,14 @@ export default function App() {
       if (data.session?.user) {
         setUserId(data.session.user.id);
         setUserEmail(data.session.user.email ?? cleanEmail);
+        setUserDisplayName(fullName.trim());
+        setUserAvatarUrl(photoUrl.trim());
         setShowAuth(false);
         setAuthMsg("");
         setEmail("");
         setPassword("");
+        setFullName("");
+        setPhotoUrl("");
         return;
       }
 
@@ -1293,6 +1445,83 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const loginWithGoogle = async () => {
+    if (!supabase) return;
+    setAuthMsg("");
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin }
+      });
+      if (error) setAuthMsg(formatAuthError(error.message));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setAuthMsg(formatAuthError(msg));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const forgotPassword = async () => {
+    if (!supabase) return;
+    const cleanEmail = normalizeEmail(email);
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      setAuthMsg("Password reset के लिए पहले अपना Email डालें।");
+      return;
+    }
+    setBusy(true);
+    setAuthMsg("");
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin
+      });
+      if (error) setAuthMsg(formatAuthError(error.message));
+      else setAuthMsg("Password reset link आपके Email पर भेज दिया गया है!");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setAuthMsg(formatAuthError(msg));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleWatchLater = (videoId: string) => {
+    setWatchLater(prev => {
+      const exists = prev.includes(videoId);
+      const next = exists ? prev.filter(id => id !== videoId) : [videoId, ...prev];
+      try {
+        localStorage.setItem("mivo_watch_later", JSON.stringify(next));
+      } catch {}
+      setMessage(exists ? "Watch later से हटाया गया।" : "Watch later में सेव हो गया।");
+      return next;
+    });
+  };
+
+  const hideShort = (video: Video) => {
+    setHiddenShorts(prev => {
+      const next = [...new Set([...prev, video.id])];
+      try {
+        localStorage.setItem("mivo_hidden_shorts", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setShortsList(prev => prev.filter(v => v.id !== video.id));
+    setMessage("यह Short अब feed में नहीं दिखाया जाएगा।");
+  };
+
+  const blockChannelShorts = (video: Video) => {
+    setBlockedChannels(prev => {
+      const next = [...new Set([...prev, video.user_id])];
+      try {
+        localStorage.setItem("mivo_blocked_channels", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setShortsList(prev => prev.filter(v => v.user_id !== video.user_id));
+    setMessage(`${channelNameOf(video)} के Shorts अब recommend नहीं होंगे।`);
   };
 
   const logIn = async () => {
@@ -1769,7 +1998,9 @@ export default function App() {
   };
 
   const openShorts = (start?: Video, source?: Video[]) => {
-    const list = (source || videos).filter(v => v.is_short);
+    const list = (source || videos).filter(
+      v => v.is_short && !hiddenShorts.includes(v.id) && !blockedChannels.includes(v.user_id)
+    );
 
     if (list.length === 0) {
       setMessage("अभी कोई Short वीडियो नहीं है। Upload में Short Video चुनकर डालें।");
@@ -2302,13 +2533,18 @@ export default function App() {
     onLike: toggleLike,
     onDislike: toggleDislike,
     onComment: () => setShowComments(true),
-    onSave: loadPlaylists,
+    onSave: () => {
+      if (curShort) toggleWatchLater(curShort.id);
+      loadPlaylists();
+    },
     onShare: shareVideo,
     onReport: openReport,
     onSub: toggleSubscribe,
     onDelete: () => { if (curShort) deleteVideo(curShort); },
     onChannel: v => openChannel(v),
-    onMenu: () => {}
+    onMenu: () => {},
+    onNotInterested: hideShort,
+    onBlockChannel: blockChannelShorts
   };
 
   if (!supabase) {
@@ -3306,6 +3542,62 @@ export default function App() {
           font-size:11.5px; font-weight:700; z-index:3;
           backdrop-filter:blur(4px);
         }
+        /* Shorts Clear screen & Captions */
+        .short-clear-pill {
+          position:absolute; bottom:24px; left:50%; transform:translateX(-50%);
+          background:rgba(15,15,22,0.72); color:#fff;
+          border:1px solid rgba(167,139,250,0.45);
+          border-radius:20px; padding:7px 14px; font-size:12px; font-weight:600;
+          z-index:5; backdrop-filter:blur(4px);
+        }
+        .short-cc-bar {
+          position:absolute; left:14px; right:76px; bottom:110px;
+          z-index:4; pointer-events:none;
+        }
+        .short-cc-bar span {
+          display:inline-block; background:rgba(0,0,0,0.78); color:#fff;
+          padding:5px 10px; border-radius:6px; font-size:12.5px; line-height:1.35;
+        }
+
+        /* AI Studio tabs */
+        .ai-tabs {
+          display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; padding-bottom:4px;
+        }
+        .ai-tabs::-webkit-scrollbar { display:none; }
+        .ai-tab {
+          flex:none; background:#27243a; color:#ddd;
+          border:1px solid #44386e; border-radius:16px;
+          padding:6px 12px; font-size:12.5px; font-weight:600; white-space:nowrap;
+        }
+        .ai-tab.on { background:#8b5cf6; border-color:#a78bfa; color:#fff; }
+
+        /* Creator Dashboard grid */
+        .dash-grid {
+          display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px;
+        }
+        @media(min-width:701px) {
+          .dash-grid { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+        }
+        .dash-card {
+          background:#1c1630; border:1px solid #3c3163;
+          border-radius:14px; padding:14px 12px; text-align:center;
+        }
+        .dash-num { font-size:22px; font-weight:800; color:#a78bfa; }
+        .dash-label { font-size:12px; color:#d4d4d8; margin-top:4px; }
+
+        /* Auth Google button & password eye toggle */
+        .auth-google-btn {
+          width:100%; display:flex; align-items:center; justify-content:center; gap:10px;
+          background:#fff; color:#111; border:0; border-radius:10px;
+          padding:11px 14px; font-size:14px; font-weight:700; margin-bottom:12px;
+        }
+        .auth-pwd-wrap { position:relative; margin-top:10px; }
+        .auth-pwd-wrap input { margin-top:0 !important; padding-right:48px !important; }
+        .auth-eye-btn {
+          position:absolute; right:8px; top:50%; transform:translateY(-50%);
+          background:none; border:0; color:#c4b5fd; font-size:13px; font-weight:600;
+          padding:4px 6px;
+        }
       `}</style>
 
       {!(playing && !miniPlayer) && (
@@ -3463,9 +3755,41 @@ export default function App() {
                   e.preventDefault();
                   if (!busy) logIn();
                 }}
-                style={{ maxWidth: 500, background: "#171722", padding: 20, borderRadius: 14 }}
+                style={{ maxWidth: 500, background: "#171722", padding: 20, borderRadius: 14, border: "1px solid #2d2d40" }}
               >
                 <h2 style={{ marginTop: 0 }}>Login / Sign Up</h2>
+
+                <button
+                  type="button"
+                  className="auth-google-btn"
+                  disabled={busy}
+                  onClick={loginWithGoogle}
+                >
+                  <span style={{ fontWeight: 900, fontSize: 16 }}>G</span>
+                  <span>Continue with Google</span>
+                </button>
+
+                <div style={{ textAlign: "center", color: "#9ca3af", fontSize: 12, margin: "8px 0" }}>
+                  — या Email से जारी रखें —
+                </div>
+
+                <input
+                  style={input}
+                  type="text"
+                  name="fullName"
+                  placeholder="Full Name (Sign Up के लिए)"
+                  value={fullName}
+                  onChange={e => setFullName(e.target.value)}
+                />
+
+                <input
+                  style={input}
+                  type="url"
+                  name="photoUrl"
+                  placeholder="Profile Photo URL (optional)"
+                  value={photoUrl}
+                  onChange={e => setPhotoUrl(e.target.value)}
+                />
 
                 <input
                   style={input}
@@ -3480,22 +3804,43 @@ export default function App() {
                   onChange={e => setEmail(e.target.value)}
                 />
 
-                <input
-                  style={input}
-                  type="password"
-                  name="password"
-                  autoComplete="current-password"
-                  placeholder="Password (min 6 characters)"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                />
+                <div className="auth-pwd-wrap">
+                  <input
+                    style={input}
+                    type={showPassword ? "text" : "password"}
+                    name="password"
+                    autoComplete="current-password"
+                    placeholder="Password (min 6 characters)"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="auth-eye-btn"
+                    onClick={() => setShowPassword(s => !s)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
+
+                <div style={{ textAlign: "right", marginTop: 6 }}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={forgotPassword}
+                    style={{ background: "none", border: 0, color: "#a78bfa", fontSize: 12.5, padding: 0 }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
 
                 {authMsg && (
                   <p style={{
                     fontSize: 13,
                     lineHeight: 1.5,
-                    color: authMsg.includes("Account बन गया") ? "#4ade80" : "#fbbf24",
-                    marginTop: 12
+                    color: authMsg.includes("Account बन गया") || authMsg.includes("भेज दिया") ? "#4ade80" : "#fbbf24",
+                    marginTop: 10
                   }}>
                     {authMsg}
                   </p>
@@ -3861,6 +4206,15 @@ export default function App() {
                     <Ic d={P.share} size={18} /> Share
                   </button>
 
+                  <button
+                    type="button"
+                    className={`pillbtn${watchLater.includes(playing.id) ? " active" : ""}`}
+                    onClick={() => toggleWatchLater(playing.id)}
+                  >
+                    <Ic d={P.save} size={18} fill={watchLater.includes(playing.id) ? "#a78bfa" : "none"} />
+                    {watchLater.includes(playing.id) ? "Saved" : "Watch later"}
+                  </button>
+
                   <button className="pillbtn" onClick={openReport}>
                     <Ic d={P.flag} size={18} /> Report
                   </button>
@@ -3880,79 +4234,18 @@ export default function App() {
                   ✨ AI Key Moments
                 </button>
 
-                {aiOpen && aiPack && (
-                  <div className="aikeys">
-                    <div style={{
-                      display: "flex", justifyContent: "space-between",
-                      alignItems: "center"
-                    }}>
-                      <strong>✨ AI Key Moments</strong>
-                      <button
-                        style={{
-                          background: "none", border: 0,
-                          color: "#fff", fontSize: 18
-                        }}
-                        onClick={() => setAiOpen(false)}>
-                        ✕
-                      </button>
-                    </div>
-
-                    {aiPack.chapters.length > 0 && (
-                      <div style={{ marginTop: 10 }}>
-                        <div style={{
-                          fontSize: 12, color: "#aaa", marginBottom: 6
-                        }}>Chapters — टैप करके उसी पल पर जाएँ</div>
-                        <div style={{
-                          display: "flex", flexWrap: "wrap", gap: 6
-                        }}>
-                          {aiPack.chapters.map(c => (
-                            <button
-                              key={c.time}
-                              className="keychip"
-                              onClick={() => jumpTo(c.time)}>
-                              <span className="stamp">{fmtStamp(c.time)}</span>
-                              {c.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {aiPack.takeaways.length > 0 && (
-                      <div style={{ marginTop: 12 }}>
-                        <div style={{
-                          fontSize: 12, color: "#aaa", marginBottom: 6
-                        }}>Key Takeaways</div>
-                        <ul style={{
-                          margin: 0, paddingLeft: 18,
-                          color: "#ddd", fontSize: 13.5,
-                          lineHeight: 1.6
-                        }}>
-                          {aiPack.takeaways.map((t, i) => (
-                            <li key={i}>{t}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    <div style={{
-                      display: "flex", gap: 8, marginTop: 14
-                    }}>
-                      <button
-                        style={{ ...button, margin: 0, padding: "8px 14px" }}
-                        onClick={saveWatchAI}>
-                        सेव करें
-                      </button>
-                      <button
-                        style={{
-                          ...button, margin: 0, padding: "8px 14px",
-                          background: "#30303d"
-                        }}
-                        onClick={openWatchAI}>
-                        फिर से बनाएँ
-                      </button>
-                    </div>
-                  </div>
+                {aiOpen && (
+                  <AIStudioPanel
+                    title={playing.title}
+                    description={playing.description}
+                    category={playing.category}
+                    durationSec={playerRef.current?.duration || 0}
+                    comments={comments.map(c => c.content)}
+                    aiPack={aiPack}
+                    onJumpTo={jumpTo}
+                    onSavePack={saveWatchAI}
+                    onClose={() => setAiOpen(false)}
+                  />
                 )}
 
                 {/* Compact YouTube-style Comments preview card */}
@@ -4027,14 +4320,28 @@ export default function App() {
           {selectedChannel && (
             <ChannelProfile
               channelId={selectedChannel.id}
-              channelName={selectedChannel.name}
+              channelName={
+                selectedChannel.id === userId && userDisplayName
+                  ? userDisplayName
+                  : selectedChannel.name
+              }
               handle={handleOf(selectedChannel.id)}
               color={colorOf(selectedChannel.id)}
-              avatarLetter={selectedChannel.name.charAt(0).toUpperCase()}
+              avatarLetter={
+                (selectedChannel.id === userId && userDisplayName
+                  ? userDisplayName
+                  : selectedChannel.name
+                ).charAt(0).toUpperCase()
+              }
+              avatarUrl={selectedChannel.id === userId ? userAvatarUrl || undefined : undefined}
               videos={videos}
               isOwner={selectedChannel.id === userId}
               currentUserId={userId}
               userEmail={userEmail}
+              historyIds={history}
+              watchLaterIds={watchLater}
+              onRemoveWatchLater={toggleWatchLater}
+              onOpenPlaylists={loadPlaylists}
               fmt={fmt}
               timeAgo={timeAgo}
               fmtTime={fmtTime}

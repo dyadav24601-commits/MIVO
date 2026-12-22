@@ -1,0 +1,137 @@
+// Vercel Serverless Function: /api/ai
+// Reads GEMINI_API_KEY strictly from server environment variables (never exposed to browser).
+
+type AIRequest = {
+  action?:
+    | "hindi_captions"
+    | "summary"
+    | "qa"
+    | "chapters"
+    | "title_desc"
+    | "comment_summary"
+    | "shorts_ideas";
+  title?: string;
+  description?: string;
+  category?: string;
+  durationSec?: number;
+  comments?: string[];
+  question?: string;
+};
+
+type VercelReq = {
+  method?: string;
+  body?: AIRequest | string;
+};
+
+type VercelRes = {
+  status: (code: number) => VercelRes;
+  json: (data: unknown) => void;
+  setHeader: (name: string, value: string) => void;
+};
+
+function buildPrompt(body: AIRequest): string {
+  const title = (body.title || "Untitled video").slice(0, 200);
+  const desc = (body.description || "No description provided.").slice(0, 1200);
+  const cat = (body.category || "General").slice(0, 60);
+  const dur = Number.isFinite(body.durationSec) ? Math.round(body.durationSec || 0) : 0;
+  const durLabel = dur > 0 ? `${Math.floor(dur / 60)}m ${dur % 60}s` : "unknown";
+  const comments = Array.isArray(body.comments)
+    ? body.comments.slice(0, 40).map(c => `- ${String(c).slice(0, 240)}`).join("\n")
+    : "";
+  const question = (body.question || "").slice(0, 400);
+
+  const context = `Video Title: ${title}\nCategory: ${cat}\nDuration: ${durLabel}\nDescription:\n${desc}`;
+
+  switch (body.action) {
+    case "hindi_captions":
+      return `Generate clean, natural Hindi (Devanagari) captions/narration outline for this video metadata. Use short timestamped lines matching duration (${durLabel}). Clearly note if based on metadata rather than audio transcript.\n\n${context}`;
+    case "summary":
+      return `Write a concise, clear summary in Hindi (3-5 bullet points) of what this video is about.\n\n${context}`;
+    case "qa":
+      return `Answer the user's question about this video concisely in Hindi based only on the provided metadata (be honest if something is not mentioned).\n\n${context}\n\nUser Question: ${question}`;
+    case "chapters":
+      return `Suggest logical timestamped chapters (MM:SS - Title in Hindi) spanning 0:00 to ${durLabel} for this video.\n\n${context}`;
+    case "title_desc":
+      return `Suggest 3 catchy YouTube-style Hindi/Hinglish titles and 1 SEO-friendly description with 5 hashtags for this video.\n\n${context}`;
+    case "comment_summary":
+      return `Summarize the overall viewer sentiment and key topics in Hindi from these comments:\n\n${context}\n\nComments:\n${comments || "No comments yet."}`;
+    case "shorts_ideas":
+      return `Suggest 3 engaging vertical Shorts clip ideas (15-45 seconds each) in Hindi from this video, including hook line and suggested timestamps.\n\n${context}`;
+    default:
+      return "";
+  }
+}
+
+export default async function handler(req: VercelReq, res: VercelRes) {
+  res.setHeader("Content-Type", "application/json");
+
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed. Use POST." });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({
+      setupRequired: true,
+      error:
+        "Server API key (GEMINI_API_KEY) सेट नहीं है। Vercel Dashboard → Settings → Environment Variables में GEMINI_API_KEY जोड़कर redeploy करें।"
+    });
+  }
+
+  let body: AIRequest = {};
+  try {
+    body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
+  } catch {
+    return res.status(400).json({ error: "Invalid JSON body." });
+  }
+
+  const prompt = buildPrompt(body);
+  if (!prompt) {
+    return res.status(400).json({ error: "Invalid AI action." });
+  }
+
+  if (body.action === "qa" && !body.question?.trim()) {
+    return res.status(400).json({ error: "कृपया पहले अपना सवाल लिखें।" });
+  }
+
+  try {
+    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    const apiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.6,
+            maxOutputTokens: 700
+          }
+        })
+      }
+    );
+
+    const data = await apiRes.json().catch(() => null);
+    if (!apiRes.ok) {
+      const msg =
+        (data as { error?: { message?: string } } | null)?.error?.message ||
+        `Gemini API error (${apiRes.status})`;
+      return res.status(apiRes.status).json({ error: msg });
+    }
+
+    const text =
+      (
+        data as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        } | null
+      )?.candidates?.[0]?.content?.parts
+        ?.map(p => p.text || "")
+        .join("\n")
+        .trim() || "";
+
+    return res.status(200).json({ text, model });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "AI request failed";
+    return res.status(500).json({ error: message });
+  }
+}

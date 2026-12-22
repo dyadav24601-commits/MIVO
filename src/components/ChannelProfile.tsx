@@ -24,17 +24,22 @@ type Props = {
   handle: string;
   color: string;
   avatarLetter: string;
+  avatarUrl?: string;
   videos: ChannelVideo[];
   isOwner: boolean;
   currentUserId: string | null;
   userEmail?: string;
+  historyIds?: string[];
+  watchLaterIds?: string[];
+  onRemoveWatchLater?: (id: string) => void;
+  onOpenPlaylists?: () => void;
   fmt: (n: number) => string;
   timeAgo: (d: string) => string;
   fmtTime: (s: number) => string;
   onBack: () => void;
   onOpenVideo: (v: ChannelVideo) => void;
   onOpenShort: (v: ChannelVideo, list: ChannelVideo[]) => void;
-  onMoreVideo: (v: ChannelVideo) => void;
+  onMoreVideo?: (v: ChannelVideo) => void;
   onRequireLogin: () => boolean;
   onLogout?: () => void;
 };
@@ -44,26 +49,38 @@ function ChannelVideoCard({
   fmt,
   timeAgo,
   fmtTime,
-  onOpen
+  onOpen,
+  actionLabel,
+  onAction
 }: {
   video: ChannelVideo;
   fmt: (n: number) => string;
   timeAgo: (d: string) => string;
   fmtTime: (s: number) => string;
   onOpen: () => void;
+  actionLabel?: string;
+  onAction?: () => void;
 }) {
   const [dur, setDur] = useState(0);
   return (
     <article className="ch-vcard">
       <div className="ch-vthumb" onClick={onOpen}>
-        <video
-          src={`${video.video_url}#t=0.5`}
-          poster={video.thumbnail_url || undefined}
-          preload="metadata"
-          muted
-          playsInline
-          onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
-        />
+        {video.thumbnail_url ? (
+          <img
+            src={video.thumbnail_url}
+            alt={video.title}
+            loading="lazy"
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          />
+        ) : (
+          <video
+            src={`${video.video_url}#t=0.5`}
+            preload="metadata"
+            muted
+            playsInline
+            onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
+          />
+        )}
         {dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
       </div>
       <div className="ch-vmeta">
@@ -73,10 +90,32 @@ function ChannelVideoCard({
             {fmt(video.views || 0)} views · {timeAgo(video.created_at)}
           </div>
         </div>
+        {actionLabel && onAction && (
+          <button
+            type="button"
+            onClick={e => {
+              e.stopPropagation();
+              onAction();
+            }}
+            style={{
+              background: "#272734",
+              color: "#e4e4e7",
+              border: "1px solid #3c3c4d",
+              borderRadius: 14,
+              padding: "5px 10px",
+              fontSize: 11.5,
+              flex: "none"
+            }}
+          >
+            {actionLabel}
+          </button>
+        )}
       </div>
     </article>
   );
 }
+
+type TabId = "videos" | "shorts" | "history" | "watchlater" | "playlists" | "dashboard";
 
 export default function ChannelProfile({
   channelId,
@@ -84,27 +123,44 @@ export default function ChannelProfile({
   handle,
   color,
   avatarLetter,
+  avatarUrl,
   videos,
   isOwner,
   currentUserId,
   userEmail,
+  historyIds = [],
+  watchLaterIds = [],
+  onRemoveWatchLater,
+  onOpenPlaylists,
   fmt,
   timeAgo,
   fmtTime,
   onBack,
   onOpenVideo,
   onOpenShort,
-  onMoreVideo,
   onRequireLogin,
   onLogout
 }: Props) {
-  const [tab, setTab] = useState<"videos" | "shorts">("videos");
+  const [tab, setTab] = useState<TabId>("videos");
   const [subCount, setSubCount] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
 
   const channelVideos = videos.filter(v => v.user_id === channelId);
   const longVideos = channelVideos.filter(v => !v.is_short);
   const shortVideos = channelVideos.filter(v => v.is_short);
+  const totalViews = channelVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
+
+  const historyVideos = historyIds
+    .map(id => videos.find(v => v.id === id))
+    .filter((v): v is ChannelVideo => Boolean(v));
+
+  const watchLaterVideos = watchLaterIds
+    .map(id => videos.find(v => v.id === id))
+    .filter((v): v is ChannelVideo => Boolean(v));
+
+  const topVideos = [...channelVideos]
+    .sort((a, b) => Number(b.views || 0) - Number(a.views || 0))
+    .slice(0, 5);
 
   useEffect(() => {
     setTab(longVideos.length > 0 || shortVideos.length === 0 ? "videos" : "shorts");
@@ -187,9 +243,18 @@ export default function ChannelProfile({
 
       <div className="ch-header">
         <div className="ch-avatar-wrap">
-          <div className="ch-avatar" style={{ background: color }}>
-            {avatarLetter}
-          </div>
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={channelName}
+              className="ch-avatar"
+              style={{ objectFit: "cover" }}
+            />
+          ) : (
+            <div className="ch-avatar" style={{ background: color }}>
+              {avatarLetter}
+            </div>
+          )}
         </div>
 
         <div className="ch-info">
@@ -225,10 +290,11 @@ export default function ChannelProfile({
         )}
       </div>
 
-      <div className="ch-tabs">
+      <div className="ch-tabs" style={{ overflowX: "auto", scrollbarWidth: "none" }}>
         <button
           type="button"
           className={tab === "videos" ? "on" : ""}
+          style={{ flex: "none", whiteSpace: "nowrap" }}
           onClick={() => setTab("videos")}
         >
           Videos {longVideos.length > 0 ? `(${longVideos.length})` : ""}
@@ -236,10 +302,50 @@ export default function ChannelProfile({
         <button
           type="button"
           className={tab === "shorts" ? "on" : ""}
+          style={{ flex: "none", whiteSpace: "nowrap" }}
           onClick={() => setTab("shorts")}
         >
           Shorts {shortVideos.length > 0 ? `(${shortVideos.length})` : ""}
         </button>
+        {isOwner && (
+          <>
+            <button
+              type="button"
+              className={tab === "history" ? "on" : ""}
+              style={{ flex: "none", whiteSpace: "nowrap" }}
+              onClick={() => setTab("history")}
+            >
+              History ({historyVideos.length})
+            </button>
+            <button
+              type="button"
+              className={tab === "watchlater" ? "on" : ""}
+              style={{ flex: "none", whiteSpace: "nowrap" }}
+              onClick={() => setTab("watchlater")}
+            >
+              Watch later ({watchLaterVideos.length})
+            </button>
+            <button
+              type="button"
+              className={tab === "playlists" ? "on" : ""}
+              style={{ flex: "none", whiteSpace: "nowrap" }}
+              onClick={() => {
+                setTab("playlists");
+                onOpenPlaylists?.();
+              }}
+            >
+              Playlists
+            </button>
+            <button
+              type="button"
+              className={tab === "dashboard" ? "on" : ""}
+              style={{ flex: "none", whiteSpace: "nowrap" }}
+              onClick={() => setTab("dashboard")}
+            >
+              Creator dashboard
+            </button>
+          </>
+        )}
       </div>
 
       {tab === "videos" && (
@@ -287,6 +393,122 @@ export default function ChannelProfile({
                 </div>
               </div>
             ))
+          )}
+        </div>
+      )}
+
+      {isOwner && tab === "history" && (
+        <div className="ch-videos-list">
+          {historyVideos.length === 0 ? (
+            <p className="ch-empty">अभी कोई History नहीं है। वीडियो देखें और वे यहाँ दिखेंगे।</p>
+          ) : (
+            historyVideos.map(v => (
+              <ChannelVideoCard
+                key={v.id}
+                video={v}
+                fmt={fmt}
+                timeAgo={timeAgo}
+                fmtTime={fmtTime}
+                onOpen={() => (v.is_short ? onOpenShort(v, videos.filter(x => x.is_short)) : onOpenVideo(v))}
+              />
+            ))
+          )}
+        </div>
+      )}
+
+      {isOwner && tab === "watchlater" && (
+        <div className="ch-videos-list">
+          {watchLaterVideos.length === 0 ? (
+            <p className="ch-empty">Watch later खाली है। वीडियो या Shorts से Save करके यहाँ जोड़ें।</p>
+          ) : (
+            watchLaterVideos.map(v => (
+              <ChannelVideoCard
+                key={v.id}
+                video={v}
+                fmt={fmt}
+                timeAgo={timeAgo}
+                fmtTime={fmtTime}
+                onOpen={() => (v.is_short ? onOpenShort(v, videos.filter(x => x.is_short)) : onOpenVideo(v))}
+                actionLabel="Remove"
+                onAction={() => onRemoveWatchLater?.(v.id)}
+              />
+            ))
+          )}
+        </div>
+      )}
+
+      {isOwner && tab === "playlists" && (
+        <div style={{ padding: "20px 16px" }}>
+          <button
+            type="button"
+            className="ch-sub-btn"
+            onClick={() => onOpenPlaylists?.()}
+          >
+            Open My Playlists
+          </button>
+        </div>
+      )}
+
+      {isOwner && tab === "dashboard" && (
+        <div style={{ padding: "16px 14px" }}>
+          <div className="dash-grid">
+            <div className="dash-card">
+              <div className="dash-num">{fmt(totalViews)}</div>
+              <div className="dash-label">Total views</div>
+            </div>
+            <div className="dash-card">
+              <div className="dash-num">{fmt(subCount)}</div>
+              <div className="dash-label">Subscribers</div>
+            </div>
+            <div className="dash-card">
+              <div className="dash-num">{longVideos.length}</div>
+              <div className="dash-label">Long videos</div>
+            </div>
+            <div className="dash-card">
+              <div className="dash-num">{shortVideos.length}</div>
+              <div className="dash-label">Shorts</div>
+            </div>
+          </div>
+
+          <h3 style={{ margin: "18px 0 10px", fontSize: 15 }}>Top videos</h3>
+          {topVideos.length === 0 ? (
+            <p className="ch-empty" style={{ padding: "8px 0" }}>
+              अभी कोई वीडियो upload नहीं है।
+            </p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {topVideos.map(v => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => (v.is_short ? onOpenShort(v, shortVideos) : onOpenVideo(v))}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    background: "#1b1b26",
+                    border: "1px solid #2e2e40",
+                    borderRadius: 12,
+                    padding: "11px 14px",
+                    color: "#fff",
+                    textAlign: "left"
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {v.title}
+                    </div>
+                    <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
+                      {v.is_short ? "Short" : "Long video"} · {timeAgo(v.created_at)}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "#a78bfa", flex: "none" }}>
+                    {fmt(v.views || 0)} views
+                  </div>
+                </button>
+              ))}
+            </div>
           )}
         </div>
       )}
