@@ -175,6 +175,7 @@ export default function ChannelProfile({
   const [subCount, setSubCount] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
   const [subError, setSubError] = useState("");
+  const [totalWatchSec, setTotalWatchSec] = useState(0);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [postsLoading, setPostsLoading] = useState(false);
   const [postsError, setPostsError] = useState("");
@@ -199,6 +200,37 @@ export default function ChannelProfile({
   const longVideos = channelVideos.filter(v => !v.is_short);
   const shortVideos = channelVideos.filter(v => v.is_short);
   const totalViews = channelVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
+  const shortsViews = shortVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
+  const totalWatchHours = totalWatchSec / 3600;
+
+  useEffect(() => {
+    const sb = supabase;
+    if (!sb || !isOwner || !currentUserId || channelId !== currentUserId) {
+      setTotalWatchSec(0);
+      return;
+    }
+    const videoIds = channelVideos.map(v => v.id);
+    if (videoIds.length === 0) {
+      setTotalWatchSec(0);
+      return;
+    }
+    let cancelled = false;
+    sb.from("video_analytics_events")
+      .select("watch_seconds")
+      .in("video_id", videoIds)
+      .eq("event_type", "watch_time")
+      .then(({ data, error }) => {
+        if (cancelled || error || !data) return;
+        const sum = (data as { watch_seconds: number | null }[]).reduce(
+          (acc, r) => acc + Number(r.watch_seconds || 0),
+          0
+        );
+        setTotalWatchSec(sum);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner, currentUserId, channelId, channelVideos.length]);
 
   const historyVideos = historyIds
     .map(id => videos.find(v => v.id === id))
@@ -823,6 +855,59 @@ export default function ChannelProfile({
             <div className="dash-card">
               <div className="dash-num">{shortVideos.length}</div>
               <div className="dash-label">Shorts</div>
+            </div>
+          </div>
+
+          <h3 style={{ margin: "18px 0 10px", fontSize: 15 }}>Monetization Progress</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {/* Shorts Track */}
+            <div style={{ background: "#1b1b26", border: "1px solid #3c3163", borderRadius: 12, padding: 13 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#e9d5ff", marginBottom: 10 }}>
+                ⚡ Shorts Track (500 Subs + 5,000 Shorts Views)
+              </div>
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                  <span>Subscribers</span>
+                  <span>{fmt(subCount)} / 500</span>
+                </div>
+                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${Math.min(100, (subCount / 500) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
+                </div>
+              </div>
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                  <span>Shorts Views</span>
+                  <span>{fmt(shortsViews)} / 5,000</span>
+                </div>
+                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${Math.min(100, (shortsViews / 5000) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
+                </div>
+              </div>
+            </div>
+
+            {/* Long Video Track */}
+            <div style={{ background: "#1b1b26", border: "1px solid #3c3163", borderRadius: 12, padding: 13 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#e9d5ff", marginBottom: 10 }}>
+                🎥 Long Video Track (1,000 Subs + 3,000 Watch Hours)
+              </div>
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                  <span>Subscribers</span>
+                  <span>{fmt(subCount)} / 1,000</span>
+                </div>
+                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${Math.min(100, (subCount / 1000) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
+                </div>
+              </div>
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                  <span>Watch Hours</span>
+                  <span>{totalWatchHours.toFixed(1)}h / 3,000h</span>
+                </div>
+                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${Math.min(100, (totalWatchHours / 3000) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
+                </div>
+              </div>
             </div>
           </div>
 

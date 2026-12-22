@@ -19,6 +19,7 @@ import YTVideoPlayer, {
 import ChannelProfile from "./components/ChannelProfile";
 import CommunityPostModal from "./components/CommunityPostModal";
 import SubscriptionBellButton from "./components/SubscriptionBellButton";
+import MonetizationRulesModal from "./components/MonetizationRulesModal";
 import AIStudioPanel from "./components/AIStudioPanel";
 import VideoAnalyticsModal from "./components/VideoAnalyticsModal";
 import EditProfileModal, { type EditableProfile } from "./components/EditProfileModal";
@@ -1130,8 +1131,9 @@ export default function App() {
 
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showPostComposer, setShowPostComposer] = useState(false);
+  const [showMonetization, setShowMonetization] = useState(false);
   const [postsRefreshKey, setPostsRefreshKey] = useState(0);
-  const [channelInitialTab, setChannelInitialTab] = useState<"videos" | "shorts" | "posts" | undefined>(undefined);
+  const [channelInitialTab, setChannelInitialTab] = useState<"videos" | "shorts" | "posts" | "dashboard" | undefined>(undefined);
   const [showUpload, setShowUpload] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [videoPreview, setVideoPreview] = useState("");
@@ -4082,6 +4084,37 @@ export default function App() {
         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
           <button
             type="button"
+            aria-label="Monetization & Rules"
+            title="Monetization & Rules"
+            onClick={() => {
+              setShowMonetization(true);
+              setShowSearch(false);
+              setShowNotifs(false);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              height: 32,
+              padding: "0 10px",
+              borderRadius: 999,
+              background: "rgba(139, 92, 246, 0.16)",
+              border: "1px solid rgba(167, 139, 250, 0.45)",
+              color: "#e9d5ff",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer",
+              whiteSpace: "nowrap"
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
+            </svg>
+            <span>Earn</span>
+          </button>
+          <button
+            type="button"
             className="topicon"
             aria-label="Search"
             onClick={() => { setShowSearch(s => !s); setShowNotifs(false); }}
@@ -5952,6 +5985,26 @@ export default function App() {
             setMessage("Post publish हो गया!");
           }}
           onClose={() => setShowPostComposer(false)}
+        />
+      )}
+
+      {showMonetization && (
+        <MonetizationRulesModal
+          onClose={() => setShowMonetization(false)}
+          onCheckProgress={() => {
+            setShowMonetization(false);
+            if (!requireLogin() || !userId) return;
+            setChannelInitialTab("dashboard");
+            setPlaying(null);
+            setShortsOpen(false);
+            setShowUpload(false);
+            setShowAuth(false);
+            setShowPlaylists(false);
+            setSelectedChannel({
+              id: userId,
+              name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+            });
+          }}
         />
       )}
 
