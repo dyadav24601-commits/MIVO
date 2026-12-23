@@ -146,8 +146,8 @@ export default function MonetizationRulesModal({
             }}
           >
             <li>
-              <strong style={{ color: "#fff" }}>100+ Subscribers:</strong>{" "}
-              Creator Analytics &amp; Community Posts unlocked.
+              <strong style={{ color: "#fff" }}>All Creators:</strong>{" "}
+              Creator Analytics &amp; Community Posts unlocked right away.
             </li>
             <li>
               <strong style={{ color: "#fff" }}>500 Subscribers + 5,000 Views:</strong>{" "}

@@ -18,6 +18,7 @@ import YTVideoPlayer, {
 } from "./components/VideoPlayer";
 import ChannelProfile from "./components/ChannelProfile";
 import CommunityPostModal from "./components/CommunityPostModal";
+import VideoRecorderModal from "./components/VideoRecorderModal";
 import SubscriptionBellButton from "./components/SubscriptionBellButton";
 import MonetizationRulesModal from "./components/MonetizationRulesModal";
 import AccountSwitcherSheet from "./components/AccountSwitcherSheet";
@@ -1171,6 +1172,7 @@ export default function App() {
   });
 
   const [showCreateSheet, setShowCreateSheet] = useState(false);
+  const [showRecorder, setShowRecorder] = useState(false);
   const [showPostComposer, setShowPostComposer] = useState(false);
   const [showMonetization, setShowMonetization] = useState(false);
   const [showYouTab, setShowYouTab] = useState(false);
@@ -1810,6 +1812,17 @@ export default function App() {
     setShowCreateSheet(false);
     if (!requireLogin()) return;
     setShowPostComposer(true);
+  };
+
+  const openRecorder = () => {
+    setShowCreateSheet(false);
+    if (!requireLogin()) return;
+    setPlaying(null);
+    setShortsOpen(false);
+    setShowComments(false);
+    setShowAuth(false);
+    setShowUpload(false);
+    setShowRecorder(true);
   };
 
   // Upload file to Supabase Storage with real-time XHR progress (falls back cleanly to SDK upload)
@@ -6137,6 +6150,23 @@ export default function App() {
             <button
               type="button"
               className="yt-sheet-row"
+              onClick={openRecorder}
+            >
+              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#f87171" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M23 7l-7 5 7 5V7z" />
+                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+                <span style={{ fontWeight: 600 }}>Record Video</span>
+                <span style={{ fontSize: 12, color: "#a1a1aa" }}>Front/back camera, pause/resume &amp; timer</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="yt-sheet-row"
               onClick={openPostComposer}
             >
               <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#c4b5fd" }}>
@@ -6152,6 +6182,23 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {showRecorder && (
+        <VideoRecorderModal
+          initialMode="short"
+          onClose={() => setShowRecorder(false)}
+          onUseVideo={(recordedFile, mode) => {
+            setShowRecorder(false);
+            setUploadKind(mode);
+            onPickVideo(recordedFile);
+            setPlaying(null);
+            setShortsOpen(false);
+            setShowComments(false);
+            setShowAuth(false);
+            setShowUpload(true);
+          }}
+        />
       )}
 
       {showPostComposer && userId && (
