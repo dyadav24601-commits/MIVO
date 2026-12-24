@@ -18,7 +18,7 @@ export function getInfoPageFromPath(pathname: string): InfoPageKey | null {
   return null;
 }
 
-const SUPPORT_EMAIL = "support@mivoapp.in";
+const SUPPORT_EMAIL = "dy805400@gmail.com";
 
 const pageWrap: React.CSSProperties = {
   maxWidth: 780,
