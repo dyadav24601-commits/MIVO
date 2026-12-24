@@ -26,3 +26,30 @@ if (supabaseUrl && supabaseKey) {
 export const isSupabaseConfigured = Boolean(client);
 export const supabaseConfigError = initError;
 export const supabase: SupabaseClient | null = client;
+
+/**
+ * Privacy-safe subscriber count lookup.
+ * Strictly uses the aggregate SECURITY DEFINER RPC `get_channel_sub_count`
+ * so `public.subscriptions` rows stay private to each user.
+ */
+export async function getChannelSubCount(channelId: string): Promise<number> {
+  if (!client || !channelId) return 0;
+  try {
+    const { data, error } = await client.rpc("get_channel_sub_count", {
+      target_channel_id: channelId
+    });
+    if (error) {
+      console.warn("get_channel_sub_count RPC error:", error.message);
+      return 0;
+    }
+    if (typeof data === "number" && Number.isFinite(data)) return data;
+    if (typeof data === "string" && data !== "") {
+      const parsed = Number(data);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  } catch (err) {
+    console.warn("get_channel_sub_count RPC failed:", err);
+    return 0;
+  }
+}

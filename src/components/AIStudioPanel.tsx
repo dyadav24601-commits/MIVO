@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { fmtStamp, type AIPack } from "../lib/aiAssist";
+import { supabase } from "../lib/supabase";
 
 export type AIAction =
   | "hindi_captions"
@@ -60,13 +61,29 @@ export default function AIStudioPanel({
       return;
     }
 
+    if (!supabase) {
+      setError("Supabase कनेक्शन उपलब्ध नहीं है।");
+      return;
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token || "";
+    if (!token) {
+      setResult("");
+      setError("AI Studio इस्तेमाल करने के लिए पहले Login करें।");
+      return;
+    }
+
     setBusy(true);
     setResult("");
 
     try {
       const res = await fetch("/api/ai", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
         body: JSON.stringify({
           action,
           title,
