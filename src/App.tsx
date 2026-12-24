@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { supabase, supabaseConfigError } from "./lib/supabase";
+import { supabase, supabaseConfigError, getChannelSubCount } from "./lib/supabase";
 import {
   generateChapters,
   generateHashtags,
@@ -2205,11 +2205,8 @@ export default function App() {
       return;
     }
     try {
-      const { count, error } = await supabase
-        .from("subscriptions")
-        .select("user_id", { count: "exact", head: true })
-        .eq("channel_id", uid);
-      if (!error) setMySubCount(count || 0);
+      const count = await getChannelSubCount(uid);
+      setMySubCount(count);
     } catch (err) {
       console.warn("loadMySubCount error:", err);
     }
@@ -2220,7 +2217,7 @@ export default function App() {
     if (!silent) setActionsLoading(true);
 
     try {
-      const [likesResult, dislikesResult, commentsResult, subCountResult] = await Promise.all([
+      const [likesResult, dislikesResult, commentsResult, subCount] = await Promise.all([
         supabase.from("likes")
           .select("user_id", { count: "exact", head: true })
           .eq("video_id", video.id)
@@ -2236,15 +2233,13 @@ export default function App() {
           .eq("video_id", video.id)
           .order("created_at", { ascending: false }),
 
-        supabase.from("subscriptions")
-          .select("user_id", { count: "exact", head: true })
-          .eq("channel_id", video.user_id)
+        getChannelSubCount(video.user_id)
       ]);
 
       setLikeCount(likesResult.count || 0);
       setDislikeCount(dislikesResult.count || 0);
       setComments((commentsResult.data || []) as Comment[]);
-      setChannelSubCount(subCountResult.count || 0);
+      setChannelSubCount(subCount);
 
       if (!userId) {
         setLiked(false);

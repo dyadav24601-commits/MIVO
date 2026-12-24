@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { supabase, getChannelSubCount } from "../lib/supabase";
 import type { CommunityPost } from "./CommunityPostModal";
 import SubscriptionBellButton from "./SubscriptionBellButton";
 
@@ -188,22 +188,27 @@ export default function ChannelProfile({
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editingPostText, setEditingPostText] = useState("");
   const [editingPostBusy, setEditingPostBusy] = useState(false);
-  const likedPostsKey = `mivo_liked_posts_${currentUserId || "anon"}`;
-  const [likedPostIds, setLikedPostIds] = useState<string[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(`mivo_liked_posts_${currentUserId || "anon"}`) || "[]");
-    } catch {
-      return [];
-    }
-  });
+  const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
 
   useEffect(() => {
-    try {
-      setLikedPostIds(JSON.parse(localStorage.getItem(likedPostsKey) || "[]"));
-    } catch {
+    const sb = supabase;
+    if (!sb || !currentUserId) {
       setLikedPostIds([]);
+      return;
     }
-  }, [likedPostsKey]);
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await sb
+        .from("community_post_likes")
+        .select("post_id")
+        .eq("user_id", currentUserId);
+      if (cancelled || error) return;
+      setLikedPostIds((data || []).map((r: { post_id: string }) => r.post_id));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, channelId, postsRefreshKey]);
 
   const channelVideos = videos.filter(v => v.user_id === channelId);
   const [durationsMap, setDurationsMap] = useState<Record<string, number>>({});
@@ -368,34 +373,53 @@ export default function ChannelProfile({
 
   const togglePostLike = async (post: CommunityPost) => {
     const sb = supabase;
-    if (!sb || !onRequireLogin()) return;
+    if (!sb || !onRequireLogin() || !currentUserId) return;
 
-    const alreadyLiked = likedPostIds.includes(post.id);
-    const nextLikes = Math.max(0, Number(post.likes_count || 0) + (alreadyLiked ? -1 : 1));
+    const prevLikedIds = likedPostIds;
+    const prevLikesCount = Number(post.likes_count || 0);
+    const alreadyLiked = prevLikedIds.includes(post.id);
+    const nextLikes = Math.max(0, prevLikesCount + (alreadyLiked ? -1 : 1));
     const nextLikedIds = alreadyLiked
-      ? likedPostIds.filter(id => id !== post.id)
-      : [...likedPostIds, post.id];
+      ? prevLikedIds.filter(id => id !== post.id)
+      : [...prevLikedIds, post.id];
 
     setPostsError("");
     setLikedPostIds(nextLikedIds);
     setPosts(prev => prev.map(p => (p.id === post.id ? { ...p, likes_count: nextLikes } : p)));
-    try {
-      localStorage.setItem(likedPostsKey, JSON.stringify(nextLikedIds));
-    } catch {}
 
-    const { error } = await sb
-      .from("community_posts")
-      .update({ likes_count: nextLikes })
-      .eq("id", post.id);
+    const { error } = alreadyLiked
+      ? await sb
+          .from("community_post_likes")
+          .delete()
+          .eq("post_id", post.id)
+          .eq("user_id", currentUserId)
+      : await sb
+          .from("community_post_likes")
+          .upsert(
+            { post_id: post.id, user_id: currentUserId },
+            { onConflict: "post_id,user_id", ignoreDuplicates: true }
+          );
 
     if (error) {
       // Revert optimistic state on error
-      setLikedPostIds(likedPostIds);
-      setPosts(prev => prev.map(p => (p.id === post.id ? { ...p, likes_count: post.likes_count } : p)));
-      try {
-        localStorage.setItem(likedPostsKey, JSON.stringify(likedPostIds));
-      } catch {}
+      setLikedPostIds(prevLikedIds);
+      setPosts(prev => prev.map(p => (p.id === post.id ? { ...p, likes_count: prevLikesCount } : p)));
       setPostsError("Like update error: " + error.message);
+      return;
+    }
+
+    // Re-sync authoritative count from community_posts (maintained by DB trigger)
+    const { data: updatedPost } = await sb
+      .from("community_posts")
+      .select("likes_count")
+      .eq("id", post.id)
+      .maybeSingle();
+    if (updatedPost && typeof updatedPost.likes_count === "number") {
+      setPosts(prev =>
+        prev.map(p =>
+          p.id === post.id ? { ...p, likes_count: updatedPost.likes_count } : p
+        )
+      );
     }
   };
 
@@ -464,11 +488,8 @@ export default function ChannelProfile({
     let cancelled = false;
 
     const load = async () => {
-      const { count } = await sb
-        .from("subscriptions")
-        .select("user_id", { count: "exact", head: true })
-        .eq("channel_id", channelId);
-      if (!cancelled) setSubCount(count || 0);
+      const count = await getChannelSubCount(channelId);
+      if (!cancelled) setSubCount(count);
 
       if (currentUserId && currentUserId !== channelId) {
         const { data } = await sb
@@ -524,14 +545,9 @@ export default function ChannelProfile({
       setSubscribed(true);
     }
 
-    // Always sync exact subscriber count from the database
-    const { count } = await sb
-      .from("subscriptions")
-      .select("user_id", { count: "exact", head: true })
-      .eq("channel_id", channelId);
-    if (typeof count === "number") {
-      setSubCount(count);
-    }
+    // Always sync exact subscriber count via privacy-safe aggregate RPC
+    const count = await getChannelSubCount(channelId);
+    setSubCount(count);
   };
 
   return (

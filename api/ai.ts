@@ -135,9 +135,61 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(403).json({ error: "Forbidden origin." });
   }
 
-  // Transient burst limit: max 15 AI requests/min per caller bucket (in memory only)
+  // Require authenticated Supabase session JWT before calling Gemini API
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "").replace(/\/+$/, "");
+  const supabaseApiKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    "";
+
+  if (!supabaseUrl || !supabaseApiKey) {
+    return res.status(503).json({
+      setupRequired: true,
+      error: "Server auth configuration (SUPABASE_URL / ANON_KEY) सेट नहीं है।"
+    });
+  }
+
+  const authHeader = getHeader(req, "authorization");
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!bearerToken) {
+    return res.status(401).json({
+      authRequired: true,
+      error: "AI Studio इस्तेमाल करने के लिए पहले Login करें।"
+    });
+  }
+
+  let verifiedUserId = "";
+  try {
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: {
+        apikey: supabaseApiKey,
+        Authorization: `Bearer ${bearerToken}`
+      }
+    });
+    if (!userRes.ok) {
+      return res.status(401).json({
+        authRequired: true,
+        error: "Session समाप्त हो गया है। कृपया दोबारा Login करें।"
+      });
+    }
+    const userData = (await userRes.json().catch(() => null)) as { id?: string } | null;
+    verifiedUserId = userData?.id || "";
+    if (!verifiedUserId) {
+      return res.status(401).json({
+        authRequired: true,
+        error: "Unauthorized. कृपया दोबारा Login करें।"
+      });
+    }
+  } catch {
+    return res.status(502).json({
+      error: "Login जाँचने में समस्या आई। कृपया थोड़ी देर बाद कोशिश करें।"
+    });
+  }
+
+  // Transient burst limit: max 15 AI requests/min per verified user (in memory only)
   const forwarded = getHeader(req, "x-forwarded-for").split(",")[0].trim() || "local";
-  if (!checkAIRateLimit(`ai:${forwarded}`, 15, 60_000)) {
+  if (!checkAIRateLimit(`ai:${verifiedUserId}:${forwarded}`, 15, 60_000)) {
     return res.status(429).json({
       error: "बहुत ज़्यादा AI requests आई हैं। कृपया 1 मिनट बाद दोबारा कोशिश करें।"
     });
@@ -173,7 +225,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   }
 
   try {
-    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    // Official Google AI Studio deprecations (checked Dec 2026):
+    // - gemini-2.5-flash is deprecated -> auto-routes to gemini-3.5-flash-lite
+    // - gemini-3.5-flash is deprecated -> auto-routes to gemini-3.6-flash
+    // Use active non-deprecated gemini-3.6-flash (override via GEMINI_MODEL env var, e.g. gemini-3.5-flash-lite for lower cost).
+    const model = process.env.GEMINI_MODEL || "gemini-3.6-flash";
     const apiRes = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
