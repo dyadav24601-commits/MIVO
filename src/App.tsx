@@ -1278,6 +1278,7 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const thumbRef = useRef<HTMLInputElement>(null);
   const [sideCollapsed, setSideCollapsed] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   const youtubeVideoId = extractYouTubeVideoId(youtubeUrl);
@@ -1293,6 +1294,7 @@ export default function App() {
 
   const openInfoPage = (page: InfoPageKey | null) => {
     setInfoPage(page);
+    setMobileDrawerOpen(false);
     setPlaying(null);
     setShortsOpen(false);
     setShowUpload(false);
@@ -3008,6 +3010,7 @@ export default function App() {
     setShowNotifs(false);
     setShowYouTab(false);
     setShowSettings(false);
+    setMobileDrawerOpen(false);
     setInfoPage(null);
     if (getInfoPageFromPath(window.location.pathname)) {
       window.history.pushState({}, "", "/");
@@ -3245,7 +3248,7 @@ export default function App() {
           font-size:22px; font-weight:800; color:#a78bfa;
           cursor:pointer; letter-spacing:0.4px; white-space:nowrap;
         }
-        .mivo-menu-btn { display:none; }
+        .mivo-menu-btn { display:flex; }
         .mivo-searchbar {
           position:sticky; top:56px; z-index:24;
           background:#0f0f0f; padding:8px 12px;
@@ -3656,6 +3659,8 @@ export default function App() {
           display:flex; align-items:center; justify-content:space-between; gap:10px;
         }
         .hidem { display:inline; }
+        .side-backdrop { display:none; }
+        .side-drawer-head { display:none; }
         @media(min-width:769px) {
           .bottomnav { display:none; }
           .mivo-header { padding:0 20px; }
@@ -3664,6 +3669,35 @@ export default function App() {
         }
         @media(max-width:768px) {
           .side { display:none; }
+          .side.mobile-open {
+            display:flex;
+            flex-direction:column;
+            position:fixed;
+            top:0; left:0; bottom:0;
+            width:260px; max-width:82vw;
+            height:100vh;
+            background:#15151c;
+            border-right:1px solid #2b2b3d;
+            padding:12px 10px 24px;
+            z-index:260;
+            overflow-y:auto;
+            box-shadow:8px 0 30px rgba(0,0,0,0.55);
+          }
+          .side-backdrop {
+            display:block;
+            position:fixed;
+            inset:0;
+            background:rgba(0,0,0,0.62);
+            z-index:250;
+          }
+          .side-drawer-head {
+            display:flex;
+            align-items:center;
+            justify-content:space-between;
+            padding:4px 8px 12px;
+            margin-bottom:6px;
+            border-bottom:1px solid #262634;
+          }
           .hidem { display:none; }
           .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
@@ -4346,7 +4380,13 @@ export default function App() {
             type="button"
             className="topicon mivo-menu-btn"
             aria-label="Toggle sidebar"
-            onClick={() => setSideCollapsed(c => !c)}
+            onClick={() => {
+              if (window.innerWidth <= 768) {
+                setMobileDrawerOpen(o => !o);
+              } else {
+                setSideCollapsed(c => !c);
+              }
+            }}
           >
             <Ic d={P.menu} size={22} />
           </button>
@@ -4466,7 +4506,47 @@ export default function App() {
       )}
 
       <div className="layout">
-        <aside className={"side" + (sideCollapsed ? " collapsed" : "")}>
+        {mobileDrawerOpen && (
+          <div
+            className="side-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+        )}
+        <aside
+          className={
+            "side" +
+            (sideCollapsed && !mobileDrawerOpen ? " collapsed" : "") +
+            (mobileDrawerOpen ? " mobile-open" : "")
+          }
+          aria-label="Sidebar navigation"
+        >
+          <div className="side-drawer-head">
+            <strong
+              className="mivo-logo"
+              style={{ fontSize: 20 }}
+              onClick={() => go("Home")}
+            >
+              MIVO
+            </strong>
+            <button
+              type="button"
+              aria-label="Close menu"
+              onClick={() => setMobileDrawerOpen(false)}
+              style={{
+                background: "#252535",
+                color: "#fff",
+                border: 0,
+                borderRadius: "50%",
+                width: 32,
+                height: 32,
+                fontSize: 16,
+                cursor: "pointer"
+              }}
+            >
+              ✕
+            </button>
+          </div>
           {navigation.map(item => (
             <button
               key={item}
@@ -4495,12 +4575,14 @@ export default function App() {
                 )}
               </span>
               <span className="side-label">
-                {sideCollapsed && item === "Subscriptions" ? "Subs" :
-                 sideCollapsed && item === "Your Channel" ? "You" : item}
+                {sideCollapsed && !mobileDrawerOpen && item === "Subscriptions" ? "Subs" :
+                 sideCollapsed && !mobileDrawerOpen && item === "Your Channel" ? "You" : item}
               </span>
             </button>
           ))}
-          {!sideCollapsed && <SiteFooter compact onOpenPage={openInfoPage} />}
+          {(!sideCollapsed || mobileDrawerOpen) && (
+            <SiteFooter compact onOpenPage={openInfoPage} />
+          )}
         </aside>
 
         <main className="main">
@@ -6652,6 +6734,7 @@ export default function App() {
             setShowSettings(false);
             setShowMonetization(true);
           }}
+          onOpenPrivacy={() => openInfoPage("privacy")}
           onOpenAccountSwitcher={() => {
             setShowAccountSwitcher(true);
           }}

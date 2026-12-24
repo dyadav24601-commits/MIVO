@@ -46,6 +46,7 @@ type Props = {
   onEditProfile: () => void;
   onOpenEarn: () => void;
   onOpenTerms: () => void;
+  onOpenPrivacy?: () => void;
   onOpenAccountSwitcher: () => void;
   onSendPasswordReset: () => Promise<string>;
   onClearWatchHistory: () => void;
@@ -127,6 +128,7 @@ export default function SettingsPage({
   onEditProfile,
   onOpenEarn,
   onOpenTerms,
+  onOpenPrivacy,
   onOpenAccountSwitcher,
   onSendPasswordReset,
   onClearWatchHistory,
@@ -975,7 +977,11 @@ export default function SettingsPage({
           <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #2e2e40", fontSize: 13.5, color: "#e9d5ff" }}>
             🇮🇳 Founded &amp; Created by <strong>Dipchend</strong>
           </div>
-          <button type="button" style={{ ...primaryBtn, background: "#272736", marginTop: 14 }} onClick={onOpenTerms}>
+          <button
+            type="button"
+            style={{ ...primaryBtn, background: "#272736", marginTop: 14 }}
+            onClick={() => (onOpenPrivacy ? onOpenPrivacy() : onOpenTerms())}
+          >
             Privacy &amp; Terms of Service
           </button>
         </div>
