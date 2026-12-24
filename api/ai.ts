@@ -40,8 +40,19 @@ const VALID_ACTIONS = new Set([
   "shorts_ideas"
 ]);
 
-// Transient in-memory burst limit (never persisted to DB)
+// Transient in-memory burst & daily limits (never persisted to DB)
+const MAX_AI_REQUESTS_PER_DAY = 5;
 const aiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+const aiDailyBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function getUtcDayWindow(): { dayKey: string; resetAt: number } {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(now.getUTCDate()).padStart(2, "0");
+  const nextMidnight = Date.UTC(y, now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0);
+  return { dayKey: `${y}-${m}-${d}`, resetAt: nextMidnight };
+}
 
 function getHeader(req: VercelReq, name: string): string {
   const raw = req.headers?.[name] ?? req.headers?.[name.toLowerCase()];
@@ -65,6 +76,27 @@ function checkAIRateLimit(key: string, maxRequests: number, windowMs: number): b
   if (entry.count >= maxRequests) return false;
   entry.count += 1;
   return true;
+}
+
+function consumeDailyQuota(userId: string): { allowed: boolean; remaining: number; resetAt: number } {
+  const now = Date.now();
+  if (aiDailyBuckets.size > 2000) {
+    for (const [k, v] of aiDailyBuckets.entries()) {
+      if (now > v.resetAt) aiDailyBuckets.delete(k);
+    }
+  }
+  const { dayKey, resetAt } = getUtcDayWindow();
+  const key = `daily:${userId}:${dayKey}`;
+  const entry = aiDailyBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    aiDailyBuckets.set(key, { count: 1, resetAt });
+    return { allowed: true, remaining: MAX_AI_REQUESTS_PER_DAY - 1, resetAt };
+  }
+  if (entry.count >= MAX_AI_REQUESTS_PER_DAY) {
+    return { allowed: false, remaining: 0, resetAt: entry.resetAt };
+  }
+  entry.count += 1;
+  return { allowed: true, remaining: Math.max(0, MAX_AI_REQUESTS_PER_DAY - entry.count), resetAt: entry.resetAt };
 }
 
 function isAllowedOrigin(origin: string, host: string): boolean {
@@ -224,6 +256,20 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(400).json({ error: "कृपया पहले अपना सवाल लिखें।" });
   }
 
+  // Daily per-user quota: max 5 AI requests per UTC day to protect free API quotas
+  const daily = consumeDailyQuota(verifiedUserId);
+  res.setHeader("X-RateLimit-Limit", String(MAX_AI_REQUESTS_PER_DAY));
+  res.setHeader("X-RateLimit-Remaining", String(daily.remaining));
+  res.setHeader("X-RateLimit-Reset", String(Math.floor(daily.resetAt / 1000)));
+  if (!daily.allowed) {
+    return res.status(429).json({
+      limitReached: true,
+      dailyLimit: MAX_AI_REQUESTS_PER_DAY,
+      remainingToday: 0,
+      error: `Daily AI limit reached (${MAX_AI_REQUESTS_PER_DAY}/${MAX_AI_REQUESTS_PER_DAY}). Your free quota resets at 00:00 UTC.`
+    });
+  }
+
   try {
     // Official Google AI Studio deprecations (checked Dec 2026):
     // - gemini-2.5-flash is deprecated -> auto-routes to gemini-3.5-flash-lite
@@ -263,7 +309,12 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         .join("\n")
         .trim() || "";
 
-    return res.status(200).json({ text, model });
+    return res.status(200).json({
+      text,
+      model,
+      dailyLimit: MAX_AI_REQUESTS_PER_DAY,
+      remainingToday: daily.remaining
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "AI request failed";
     return res.status(500).json({ error: message });

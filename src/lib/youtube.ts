@@ -1,0 +1,90 @@
+// Helpers for zero-cost YouTube & YouTube Shorts video publishing.
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+/**
+ * Extract an 11-character YouTube video ID from common YouTube & Shorts URLs.
+ * Supports: youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...,
+ * youtube.com/embed/..., youtube.com/live/..., and m./music. subdomains.
+ */
+export function extractYouTubeVideoId(rawUrl: string | null | undefined): string | null {
+  const input = (rawUrl || "").trim();
+  if (!input) return null;
+
+  try {
+    const withProto = /^https?:\/\//i.test(input) ? input : `https://${input}`;
+    const u = new URL(withProto);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
+
+    if (host === "youtu.be") {
+      const id = u.pathname.split("/").filter(Boolean)[0] || "";
+      return YOUTUBE_ID_RE.test(id) ? id : null;
+    }
+
+    if (host === "youtube.com" || host === "music.youtube.com" || host === "youtube-nocookie.com") {
+      const vParam = u.searchParams.get("v");
+      if (vParam && YOUTUBE_ID_RE.test(vParam)) return vParam;
+
+      const segments = u.pathname.split("/").filter(Boolean);
+      if (segments.length >= 2 && ["shorts", "embed", "live", "v"].includes(segments[0])) {
+        const id = segments[1];
+        return YOUTUBE_ID_RE.test(id) ? id : null;
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+export function isYouTubeUrl(url: string | null | undefined): boolean {
+  return extractYouTubeVideoId(url) !== null;
+}
+
+export function isYouTubeShortsUrl(rawUrl: string | null | undefined): boolean {
+  const input = (rawUrl || "").trim();
+  if (!input) return false;
+  try {
+    const withProto = /^https?:\/\//i.test(input) ? input : `https://${input}`;
+    const u = new URL(withProto);
+    return /^\/shorts\/[A-Za-z0-9_-]{11}(?:[/?#]|$)/.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function getYouTubeThumbnailUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+}
+
+export function getYouTubeWatchUrl(videoId: string, isShort = false): string {
+  const id = encodeURIComponent(videoId);
+  return isShort
+    ? `https://www.youtube.com/shorts/${id}`
+    : `https://www.youtube.com/watch?v=${id}`;
+}
+
+export function getYouTubeEmbedUrl(
+  videoId: string,
+  opts?: {
+    autoplay?: boolean;
+    muted?: boolean;
+    loop?: boolean;
+    controls?: boolean;
+  }
+): string {
+  const params = new URLSearchParams({
+    rel: "0",
+    modestbranding: "1",
+    playsinline: "1"
+  });
+  if (opts?.autoplay) params.set("autoplay", "1");
+  if (opts?.muted) params.set("mute", "1");
+  if (opts?.controls === false) params.set("controls", "0");
+  if (opts?.loop) {
+    params.set("loop", "1");
+    params.set("playlist", videoId);
+  }
+  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+}

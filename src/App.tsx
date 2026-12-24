@@ -24,6 +24,19 @@ import MonetizationRulesModal from "./components/MonetizationRulesModal";
 import AccountSwitcherSheet from "./components/AccountSwitcherSheet";
 import SettingsPage from "./components/SettingsPage";
 import YouProfileTab from "./components/YouProfileTab";
+import InfoPage, {
+  SiteFooter,
+  INFO_PAGE_PATHS,
+  getInfoPageFromPath,
+  type InfoPageKey
+} from "./components/InfoPages";
+import {
+  extractYouTubeVideoId,
+  isYouTubeShortsUrl,
+  getYouTubeThumbnailUrl,
+  getYouTubeEmbedUrl,
+  getYouTubeWatchUrl
+} from "./lib/youtube";
 import {
   loadSavedAccounts,
   loadSettings,
@@ -320,6 +333,9 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
   const [mutedFallback, setMutedFallback] = useState(false);
   const [pct, setPct] = useState(0);
 
+  const ytId = extractYouTubeVideoId(video.video_url);
+  const ytThumb = ytId ? video.thumbnail_url || getYouTubeThumbnailUrl(ytId) : null;
+
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
@@ -329,7 +345,7 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
           impressedRef.current = true;
           trackImpression(video.id);
         }
-        if (autoPreview) {
+        if (autoPreview && !ytId) {
           setInView(entry.intersectionRatio >= 0.65);
         }
       },
@@ -337,7 +353,7 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [autoPreview, video.id]);
+  }, [autoPreview, video.id, ytId]);
 
   useEffect(() => {
     if (timerRef.current !== null) {
@@ -345,7 +361,7 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
       timerRef.current = null;
     }
 
-    if (!autoPreview || !inView) {
+    if (!autoPreview || !inView || ytId) {
       setPreviewActive(false);
       setMutedFallback(false);
       const v = vidRef.current;
@@ -368,11 +384,11 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
         timerRef.current = null;
       }
     };
-  }, [inView, autoPreview]);
+  }, [inView, autoPreview, ytId]);
 
   useEffect(() => {
     const v = vidRef.current;
-    if (!v || !previewActive) return;
+    if (!v || !previewActive || ytId) return;
 
     v.muted = false;
     const playPromise = v.play();
@@ -388,7 +404,7 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
           v.play().catch(() => {});
         });
     }
-  }, [previewActive]);
+  }, [previewActive, ytId]);
 
   const unmutePreview = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -402,7 +418,21 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
   return (
     <article className="feedcard">
       <div ref={boxRef} className="feedthumb" onClick={() => onOpen(video)}>
-        {video.thumbnail_url && !previewActive ? (
+        {ytId && ytThumb ? (
+          <>
+            <img
+              src={ytThumb}
+              alt={video.title}
+              loading="lazy"
+            />
+            <span
+              className="dur"
+              style={{ background: "rgba(220, 38, 38, 0.9)", color: "#fff" }}
+            >
+              YouTube
+            </span>
+          </>
+        ) : video.thumbnail_url && !previewActive ? (
           <>
             <img
               src={video.thumbnail_url}
@@ -436,7 +466,7 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
             }}
           />
         )}
-        {dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
+        {!ytId && dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
         {previewActive && mutedFallback && (
           <button
             type="button"
@@ -517,28 +547,32 @@ function Shelf({ shorts, onOpen, onViewAll }: {
         )}
       </div>
       <div className="shelfgrid">
-        {shorts.map(v => (
-          <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
-            {v.thumbnail_url ? (
-              <img
-                src={v.thumbnail_url}
-                alt={v.title}
-                loading="lazy"
-              />
-            ) : (
-              <video
-                src={`${v.video_url}#t=0.5`}
-                preload="metadata" muted playsInline
-              />
-            )}
-            <div className="shelftitle">
-              <div className="shelftitle-text">{v.title}</div>
-              <div className="shelftitle-views">
-                {fmt(v.views || 0)} views
+        {shorts.map(v => {
+          const ytId = extractYouTubeVideoId(v.video_url);
+          const thumb = v.thumbnail_url || (ytId ? getYouTubeThumbnailUrl(ytId) : null);
+          return (
+            <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
+              {thumb ? (
+                <img
+                  src={thumb}
+                  alt={v.title}
+                  loading="lazy"
+                />
+              ) : (
+                <video
+                  src={`${v.video_url}#t=0.5`}
+                  preload="metadata" muted playsInline
+                />
+              )}
+              <div className="shelftitle">
+                <div className="shelftitle-text">{v.title}</div>
+                <div className="shelftitle-views">
+                  {fmt(v.views || 0)} views
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </section>
   );
@@ -654,21 +688,60 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     ? (video.description?.trim() || "No caption track available for this Short")
     : "";
 
+  const ytId = extractYouTubeVideoId(video.video_url);
+  const ytThumb = ytId ? video.thumbnail_url || getYouTubeThumbnailUrl(ytId) : null;
+
   return (
     <div className="shortitem">
       <div className="shortbox">
-        <video
-          ref={vid}
-          src={video.video_url}
-          poster={video.thumbnail_url || undefined}
-          loop playsInline preload={preloadMode}
-          onClick={tap}
-          onTimeUpdate={e => {
-            const v = e.currentTarget;
-            if (v.duration) setPct((v.currentTime / v.duration) * 100);
-          }}
-        />
-        {!clearScreen && <div className="short-scrim" />}
+        {ytId ? (
+          active ? (
+            <iframe
+              key={ytId}
+              src={getYouTubeEmbedUrl(ytId, {
+                autoplay: true,
+                muted,
+                loop: true,
+                controls: true
+              })}
+              title={video.title || "YouTube Short"}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+              style={{
+                width: "100%",
+                height: "100%",
+                border: 0,
+                background: "#000",
+                display: "block"
+              }}
+            />
+          ) : (
+            <img
+              src={ytThumb || undefined}
+              alt={video.title}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                display: "block"
+              }}
+            />
+          )
+        ) : (
+          <video
+            ref={vid}
+            src={video.video_url}
+            poster={video.thumbnail_url || undefined}
+            loop playsInline preload={preloadMode}
+            onClick={tap}
+            onTimeUpdate={e => {
+              const v = e.currentTarget;
+              if (v.duration) setPct((v.currentTime / v.duration) * 100);
+            }}
+          />
+        )}
+        {!clearScreen && !ytId && <div className="short-scrim" />}
 
         {clearScreen && (
           <button
@@ -1184,6 +1257,11 @@ export default function App() {
   const [postsRefreshKey, setPostsRefreshKey] = useState(0);
   const [channelInitialTab, setChannelInitialTab] = useState<"videos" | "shorts" | "posts" | "dashboard" | undefined>(undefined);
   const [showUpload, setShowUpload] = useState(false);
+  const [uploadSource, setUploadSource] = useState<"youtube" | "file">("youtube");
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [infoPage, setInfoPage] = useState<InfoPageKey | null>(() =>
+    getInfoPageFromPath(window.location.pathname)
+  );
   const [file, setFile] = useState<File | null>(null);
   const [videoPreview, setVideoPreview] = useState("");
   const [thumbFile, setThumbFile] = useState<File | null>(null);
@@ -1200,6 +1278,35 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const thumbRef = useRef<HTMLInputElement>(null);
   const [sideCollapsed, setSideCollapsed] = useState(false);
+
+  const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+  const youtubeVideoId = extractYouTubeVideoId(youtubeUrl);
+  const youtubeAutoThumb = youtubeVideoId ? getYouTubeThumbnailUrl(youtubeVideoId) : "";
+
+  useEffect(() => {
+    const onPopState = () => {
+      setInfoPage(getInfoPageFromPath(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const openInfoPage = (page: InfoPageKey | null) => {
+    setInfoPage(page);
+    setPlaying(null);
+    setShortsOpen(false);
+    setShowUpload(false);
+    setShowAuth(false);
+    setShowPlaylists(false);
+    setShowYouTab(false);
+    setShowSettings(false);
+    setSelectedChannel(null);
+    const targetPath = page ? INFO_PAGE_PATHS[page] : "/";
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, "", targetPath);
+    }
+    window.scrollTo(0, 0);
+  };
 
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(0);
@@ -1764,8 +1871,8 @@ export default function App() {
       setUploadMsg("सही वीडियो फाइल चुनें (MP4 / WebM / MOV)।");
       return;
     }
-    if (selected.size > 50 * 1024 * 1024) {
-      setUploadMsg("वीडियो 50 MB से छोटा होना चाहिए।");
+    if (selected.size > MAX_UPLOAD_BYTES) {
+      setUploadMsg("Direct upload max 20 MB allowed. For larger videos, paste a YouTube link instead (free & instant).");
       return;
     }
     setUploadMsg("");
@@ -1775,9 +1882,18 @@ export default function App() {
     } catch {}
   };
 
+  const onChangeYoutubeUrl = (val: string) => {
+    setYoutubeUrl(val);
+    setUploadMsg("");
+    if (isYouTubeShortsUrl(val)) {
+      setUploadKind("short");
+    }
+  };
+
   const resetUploadForm = () => {
     clearVideo();
     clearThumb();
+    setYoutubeUrl("");
     setTitle("");
     setUploadDescription("");
     setUploadVisibility("public");
@@ -1797,6 +1913,7 @@ export default function App() {
     setShowCreateSheet(false);
     if (!requireLogin()) return;
     setUploadKind(kind);
+    setInfoPage(null);
     setPlaying(null);
     setShortsOpen(false);
     setShowComments(false);
@@ -1892,19 +2009,31 @@ export default function App() {
     if (!requireLogin()) return;
     if (!supabase) return;
 
-    if (!file || !title.trim()) {
-      setUploadMsg("पहले वीडियो चुनें और title लिखें।");
+    const isYoutubeMode = uploadSource === "youtube";
+
+    if (!title.trim()) {
+      setUploadMsg("पहले वीडियो का title लिखें।");
       return;
     }
 
-    if (!file.type.startsWith("video/")) {
-      setUploadMsg("सही वीडियो फाइल चुनें।");
-      return;
-    }
-
-    if (file.size > 50 * 1024 * 1024) {
-      setUploadMsg("वीडियो 50 MB से छोटा होना चाहिए।");
-      return;
+    if (isYoutubeMode) {
+      if (!youtubeVideoId) {
+        setUploadMsg("कृपया सही YouTube या YouTube Shorts लिंक paste करें।");
+        return;
+      }
+    } else {
+      if (!file) {
+        setUploadMsg("पहले वीडियो फाइल चुनें।");
+        return;
+      }
+      if (!file.type.startsWith("video/")) {
+        setUploadMsg("सही वीडियो फाइल चुनें।");
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setUploadMsg("Direct upload max 20 MB allowed. For larger videos, paste a YouTube link instead (free & instant).");
+        return;
+      }
     }
 
     if (thumbFile) {
@@ -1919,37 +2048,45 @@ export default function App() {
     }
 
     setBusy(true);
-    setUploadProgress(2);
-    setUploadMsg("Uploading video...");
+    setUploadProgress(isYoutubeMode ? 30 : 2);
+    setUploadMsg(isYoutubeMode ? "Publishing YouTube link..." : "Uploading video...");
 
     let uploadedVideoPath: string | null = null;
     let uploadedThumbPath: string | null = null;
 
     try {
-      const folder = uploadKind === "short" ? "shorts" : "long";
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const videoPath = `${userId}/${folder}/${Date.now()}-${safeName}`;
+      let finalVideoUrl = "";
+      let thumbnailUrl: string | null = isYoutubeMode && youtubeVideoId ? getYouTubeThumbnailUrl(youtubeVideoId) : null;
 
-      const { error: uploadError } = await uploadToStorageWithProgress(
-        "videos",
-        videoPath,
-        file,
-        file.type || "video/mp4",
-        pct => setUploadProgress(Math.max(2, Math.round(pct * (thumbFile ? 0.8 : 0.92))))
-      );
+      if (isYoutubeMode && youtubeVideoId) {
+        const isShortYt = uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl);
+        finalVideoUrl = getYouTubeWatchUrl(youtubeVideoId, isShortYt);
+      } else if (file) {
+        const folder = uploadKind === "short" ? "shorts" : "long";
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const videoPath = `${userId}/${folder}/${Date.now()}-${safeName}`;
 
-      if (uploadError) {
-        setUploadProgress(0);
-        setUploadMsg("Video upload error: " + uploadError.message);
-        return;
+        const { error: uploadError } = await uploadToStorageWithProgress(
+          "videos",
+          videoPath,
+          file,
+          file.type || "video/mp4",
+          pct => setUploadProgress(Math.max(2, Math.round(pct * (thumbFile ? 0.8 : 0.92))))
+        );
+
+        if (uploadError) {
+          setUploadProgress(0);
+          setUploadMsg("Video upload error: " + uploadError.message);
+          return;
+        }
+        uploadedVideoPath = videoPath;
+
+        const { data: videoPublicData } = supabase.storage
+          .from("videos")
+          .getPublicUrl(videoPath);
+        finalVideoUrl = videoPublicData.publicUrl;
       }
-      uploadedVideoPath = videoPath;
 
-      const { data: videoPublicData } = supabase.storage
-        .from("videos")
-        .getPublicUrl(videoPath);
-
-      let thumbnailUrl: string | null = null;
       if (thumbFile) {
         setUploadMsg("Uploading thumbnail...");
         const safeThumbName = thumbFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -1982,8 +2119,10 @@ export default function App() {
       setUploadProgress(96);
       setUploadMsg("Saving video...");
 
-      let isShortUpload = uploadKind === "short";
-      if (isShortUpload) {
+      let isShortUpload = isYoutubeMode
+        ? uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl)
+        : uploadKind === "short";
+      if (!isYoutubeMode && isShortUpload && file) {
         try {
           const dur = await readDuration(file);
           if (dur > 60) {
@@ -2000,9 +2139,9 @@ export default function App() {
         description: uploadDescription.trim() || null,
         category: uploadCategory,
         is_short: isShortUpload,
-        video_url: videoPublicData.publicUrl,
+        video_url: finalVideoUrl,
         thumbnail_url: thumbnailUrl,
-        allow_download: allowDownload
+        allow_download: isYoutubeMode ? false : allowDownload
       };
 
       let { error } = await supabase.from("videos").insert({
@@ -2869,6 +3008,10 @@ export default function App() {
     setShowNotifs(false);
     setShowYouTab(false);
     setShowSettings(false);
+    setInfoPage(null);
+    if (getInfoPageFromPath(window.location.pathname)) {
+      window.history.pushState({}, "", "/");
+    }
     setSelectedChannel(null);
     setMoreVideo(null);
     setMessage("");
@@ -2953,7 +3096,7 @@ export default function App() {
     : filteredVideos;
 
   const showFeed = (!playing || miniPlayer) && !selectedChannel && !showAuth && !showUpload &&
-    !showPlaylists && !shortsOpen && !showYouTab && !showSettings;
+    !showPlaylists && !shortsOpen && !showYouTab && !showSettings && !infoPage;
 
   const isHome = active === "Home" || active === "Explore";
   const longs = feedVideos.filter(v => !v.is_short);
@@ -4357,6 +4500,7 @@ export default function App() {
               </span>
             </button>
           ))}
+          {!sideCollapsed && <SiteFooter compact onOpenPage={openInfoPage} />}
         </aside>
 
         <main className="main">
@@ -4804,71 +4948,189 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Live Video Preview Player at top */}
-                {videoPreview && (
-                  <div style={{
-                    position: "relative",
+                {/* Source mode switcher: YouTube Link (free, zero storage) vs Direct Upload (max 20 MB) */}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 8,
                     marginBottom: 14,
-                    background: "#09090f",
+                    background: "#0f0f17",
+                    padding: 4,
                     borderRadius: 12,
-                    overflow: "hidden",
-                    border: "1px solid #39394b",
-                    display: "flex",
-                    justifyContent: "center"
-                  }}>
-                    <video
-                      src={videoPreview}
-                      poster={thumbPreview || undefined}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      style={{
-                        width: "100%",
-                        maxWidth: uploadKind === "short" ? 240 : "100%",
-                        maxHeight: uploadKind === "short" ? 360 : 300,
-                        aspectRatio: uploadKind === "short" ? "9 / 16" : "16 / 9",
-                        objectFit: "contain",
-                        display: "block",
-                        background: "#000"
-                      }}
+                    border: "1px solid #2b2b3d"
+                  }}
+                >
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setUploadSource("youtube");
+                      setUploadMsg("");
+                    }}
+                    style={{
+                      padding: "9px 10px",
+                      borderRadius: 9,
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      border: 0,
+                      cursor: "pointer",
+                      background: uploadSource === "youtube" ? "#8b5cf6" : "transparent",
+                      color: uploadSource === "youtube" ? "#fff" : "#a1a1aa"
+                    }}
+                  >
+                    YouTube Link (Free)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setUploadSource("file");
+                      setUploadMsg("");
+                    }}
+                    style={{
+                      padding: "9px 10px",
+                      borderRadius: 9,
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      border: 0,
+                      cursor: "pointer",
+                      background: uploadSource === "file" ? "#8b5cf6" : "transparent",
+                      color: uploadSource === "file" ? "#fff" : "#a1a1aa"
+                    }}
+                  >
+                    Direct Upload (≤ 20 MB)
+                  </button>
+                </div>
+
+                {uploadSource === "youtube" ? (
+                  <div style={{ marginBottom: 14 }}>
+                    <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 6 }}>
+                      YouTube or YouTube Shorts Link
+                    </label>
+                    <input
+                      type="url"
+                      disabled={busy}
+                      style={{ ...input, marginTop: 0 }}
+                      placeholder="https://youtube.com/watch?v=... or https://youtube.com/shorts/..."
+                      value={youtubeUrl}
+                      onChange={e => onChangeYoutubeUrl(e.target.value)}
                     />
-                    {!busy && (
-                      <button
-                        type="button"
-                        onClick={clearVideo}
-                        aria-label="Remove video"
+                    <p style={{ color: "#a1a1aa", fontSize: 11.5, margin: "6px 0 0" }}>
+                      Uses zero Supabase storage &amp; bandwidth. Thumbnail is fetched automatically.
+                    </p>
+                    {youtubeUrl.trim() && !youtubeVideoId && (
+                      <p style={{ color: "#fca5a5", fontSize: 12, margin: "6px 0 0" }}>
+                        Could not detect a valid YouTube video ID from this link.
+                      </p>
+                    )}
+                    {youtubeVideoId && (
+                      <div
                         style={{
-                          ...button,
-                          margin: 0,
-                          padding: "4px 10px",
-                          fontSize: 12,
-                          background: "rgba(15,15,20,0.82)",
-                          position: "absolute",
-                          top: 8,
-                          right: 8
+                          marginTop: 10,
+                          background: "#09090f",
+                          borderRadius: 12,
+                          overflow: "hidden",
+                          border: "1px solid #39394b"
                         }}
                       >
-                        ✕ Change
-                      </button>
+                        <img
+                          src={thumbPreview || youtubeAutoThumb}
+                          alt="YouTube thumbnail preview"
+                          style={{
+                            width: "100%",
+                            maxHeight: 240,
+                            aspectRatio: "16 / 9",
+                            objectFit: "cover",
+                            display: "block"
+                          }}
+                        />
+                        <div
+                          style={{
+                            padding: "8px 10px",
+                            fontSize: 12,
+                            color: "#c4b5fd",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            flexWrap: "wrap"
+                          }}
+                        >
+                          <span>Video ID: <strong>{youtubeVideoId}</strong></span>
+                          <span>{isYouTubeShortsUrl(youtubeUrl) ? "Detected: Short" : "Detected: Video"}</span>
+                        </div>
+                      </div>
                     )}
                   </div>
-                )}
+                ) : (
+                  <>
+                    {/* Live Video Preview Player at top */}
+                    {videoPreview && (
+                      <div style={{
+                        position: "relative",
+                        marginBottom: 14,
+                        background: "#09090f",
+                        borderRadius: 12,
+                        overflow: "hidden",
+                        border: "1px solid #39394b",
+                        display: "flex",
+                        justifyContent: "center"
+                      }}>
+                        <video
+                          src={videoPreview}
+                          poster={thumbPreview || undefined}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          style={{
+                            width: "100%",
+                            maxWidth: uploadKind === "short" ? 240 : "100%",
+                            maxHeight: uploadKind === "short" ? 360 : 300,
+                            aspectRatio: uploadKind === "short" ? "9 / 16" : "16 / 9",
+                            objectFit: "contain",
+                            display: "block",
+                            background: "#000"
+                          }}
+                        />
+                        {!busy && (
+                          <button
+                            type="button"
+                            onClick={clearVideo}
+                            aria-label="Remove video"
+                            style={{
+                              ...button,
+                              margin: 0,
+                              padding: "4px 10px",
+                              fontSize: 12,
+                              background: "rgba(15,15,20,0.82)",
+                              position: "absolute",
+                              top: 8,
+                              right: 8
+                            }}
+                          >
+                            ✕ Change
+                          </button>
+                        )}
+                      </div>
+                    )}
 
-                <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 6 }}>
-                  Video File (MP4 / WebM / MOV, max 50 MB)
-                </label>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="video/*"
-                  disabled={busy}
-                  style={{ width: "100%", color: "#ddd", fontSize: 13 }}
-                  onChange={e => onPickVideo(e.target.files?.[0] || null)}
-                />
-                {file && (
-                  <p style={{ color: "#c4b5fd", fontSize: 12, margin: "6px 0 0" }}>
-                    Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)
-                  </p>
+                    <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 6 }}>
+                      Video File (MP4 / WebM / MOV, max 20 MB · short clips only)
+                    </label>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="video/*"
+                      disabled={busy}
+                      style={{ width: "100%", color: "#ddd", fontSize: 13 }}
+                      onChange={e => onPickVideo(e.target.files?.[0] || null)}
+                    />
+                    {file && (
+                      <p style={{ color: "#c4b5fd", fontSize: 12, margin: "6px 0 0" }}>
+                        Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)
+                      </p>
+                    )}
+                  </>
                 )}
 
                 <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginTop: 14, marginBottom: 6 }}>
@@ -5869,6 +6131,15 @@ export default function App() {
               </button>
             </div>
           )}
+          {infoPage && (
+            <InfoPage
+              page={infoPage}
+              onNavigate={p => openInfoPage(p)}
+              onBack={() => openInfoPage(null)}
+            />
+          )}
+
+          {showFeed && <SiteFooter onOpenPage={openInfoPage} />}
         </main>
       </div>
 

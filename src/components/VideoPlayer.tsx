@@ -7,6 +7,11 @@ import React, {
   useRef,
   useState
 } from "react";
+import {
+  extractYouTubeVideoId,
+  getYouTubeEmbedUrl,
+  getYouTubeThumbnailUrl
+} from "../lib/youtube";
 
 export type QualityOption = "Auto" | "1080p" | "720p" | "480p" | "360p";
 export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
@@ -507,6 +512,89 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
     const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
+    const youtubeId = extractYouTubeVideoId(src);
+
+    if (youtubeId) {
+      const thumb = poster || getYouTubeThumbnailUrl(youtubeId);
+      if (minimized) {
+        return (
+          <div className="yt-mini-bar" onClick={() => onExpand?.()}>
+            <img
+              src={thumb}
+              alt={title || "YouTube video"}
+              className="yt-mini-video"
+              style={{ objectFit: "cover" }}
+            />
+            <div className="yt-mini-info">
+              <div className="yt-mini-title">{title || "Playing video"}</div>
+              {channelName && <div className="yt-mini-ch">{channelName}</div>}
+            </div>
+            <div className="yt-mini-actions" onClick={e => e.stopPropagation()}>
+              <button
+                type="button"
+                className="yt-mini-btn"
+                onClick={onClose}
+                aria-label="Close mini player"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div
+          className="yt-player"
+          style={{
+            position: "relative",
+            width: "100%",
+            aspectRatio: "16 / 9",
+            background: "#000"
+          }}
+        >
+          <iframe
+            key={youtubeId}
+            src={getYouTubeEmbedUrl(youtubeId, { autoplay: Boolean(autoPlay), controls: true })}
+            title={title || "YouTube video player"}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            style={{
+              width: "100%",
+              height: "100%",
+              border: 0,
+              display: "block"
+            }}
+          />
+          {onMinimize && (
+            <button
+              type="button"
+              className="yt-icon-btn"
+              onClick={handleMinimize}
+              aria-label="Minimize player"
+              title="Minimize"
+              style={{
+                position: "absolute",
+                top: 10,
+                left: 10,
+                background: "rgba(15,15,20,0.72)",
+                borderRadius: "50%",
+                width: 36,
+                height: 36,
+                display: "grid",
+                placeItems: "center",
+                zIndex: 5
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
+          )}
+        </div>
+      );
+    }
 
     return (
       <>

@@ -50,6 +50,7 @@ export default function AIStudioPanel({
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [setupRequired, setSetupRequired] = useState(false);
+  const [remainingToday, setRemainingToday] = useState<number | null>(null);
 
   const runAction = async (action: AIAction) => {
     setActive(action);
@@ -96,6 +97,9 @@ export default function AIStudioPanel({
       });
 
       const data = await res.json().catch(() => ({}));
+      if (typeof data?.remainingToday === "number") {
+        setRemainingToday(data.remainingToday);
+      }
       if (!res.ok) {
         if (data?.setupRequired) setSetupRequired(true);
         setError(data?.error || `AI error (${res.status})`);
@@ -116,10 +120,25 @@ export default function AIStudioPanel({
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          gap: 8,
           marginBottom: 10
         }}
       >
-        <strong style={{ fontSize: 15 }}>✨ MIVO AI Studio</strong>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <strong style={{ fontSize: 15 }}>✨ MIVO AI Studio</strong>
+          <span
+            style={{
+              fontSize: 11,
+              color: remainingToday === 0 ? "#fca5a5" : "#c4b5fd",
+              background: "#26203b",
+              border: "1px solid #4c3a80",
+              borderRadius: 999,
+              padding: "2px 8px"
+            }}
+          >
+            {remainingToday !== null ? `${remainingToday}/5 left today` : "5/day limit"}
+          </span>
+        </div>
         <button
           type="button"
           style={{ background: "none", border: 0, color: "#fff", fontSize: 18 }}
