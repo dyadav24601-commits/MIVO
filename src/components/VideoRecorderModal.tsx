@@ -384,9 +384,9 @@ export default function VideoRecorderModal({
 
   const handleUseVideo = () => {
     if (!recordedBlob) return;
-    if (recordedBlob.size > 50 * 1024 * 1024) {
+    if (recordedBlob.size > 20 * 1024 * 1024) {
       setErrorMsg(
-        "Recorded video is larger than 50 MB. Please record a shorter clip."
+        "Recorded video is larger than 20 MB. Please record a shorter clip or publish via a YouTube link."
       );
       return;
     }
