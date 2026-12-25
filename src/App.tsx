@@ -780,31 +780,31 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
             <div className="rail">
               <button onClick={actions.onLike} aria-label="Like">
                 <span className={`rail-ico${ui.liked ? " active" : ""}`}>
-                  <Ic d={P.like} size={24} fill={ui.liked ? "#a78bfa" : "none"} />
+                  <Ic d={P.like} size={20} fill={ui.liked ? "#a78bfa" : "none"} />
                 </span>
                 <span>{fmt(ui.likeCount)}</span>
               </button>
               <button onClick={actions.onComment} aria-label="Comments">
                 <span className="rail-ico">
-                  <Ic d={P.comment} size={24} />
+                  <Ic d={P.comment} size={20} />
                 </span>
                 <span>{ui.commentCount > 0 ? fmt(ui.commentCount) : "Comment"}</span>
               </button>
               <button onClick={actions.onSave} aria-label="Save">
                 <span className="rail-ico">
-                  <Ic d={P.save} size={24} />
+                  <Ic d={P.save} size={20} />
                 </span>
                 <span>Save</span>
               </button>
               <button onClick={actions.onShare} aria-label="Share">
                 <span className="rail-ico">
-                  <Ic d={P.share} size={24} />
+                  <Ic d={P.share} size={20} />
                 </span>
                 <span>Share</span>
               </button>
               <button onClick={actions.onMenu} aria-label="More options">
                 <span className="rail-ico">
-                  <span style={{ fontSize: 22, lineHeight: 1 }}>⋮</span>
+                  <span style={{ fontSize: 20, lineHeight: 1 }}>⋮</span>
                 </span>
               </button>
             </div>
@@ -815,32 +815,23 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   type="button"
                   className="short-ch-btn"
                   onClick={e => { e.stopPropagation(); actions.onChannel(video); }}
-                  style={{ minWidth: 0, textAlign: "left" }}
                 >
                   <Avatar
                     id={video.user_id}
                     name={ui.creatorName || video.channel_name}
                     avatarUrl={ui.creatorAvatarUrl || undefined}
-                    size={36}
+                    size={32}
                   />
-                  <span style={{ display: "flex", flexDirection: "column", minWidth: 0, lineHeight: 1.2 }}>
-                    <span className="short-ch-name">{ui.creatorName || channelNameOf(video)}</span>
-                    <span style={{ fontSize: 11, color: "rgba(255,255,255,0.78)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {ui.creatorHandle || handleOf(video.user_id)}
-                      {typeof ui.channelSubCount === "number" ? ` · ${fmt(ui.channelSubCount)} subs` : ""}
-                    </span>
-                  </span>
+                  <span className="short-ch-name">{ui.creatorName || channelNameOf(video)}</span>
                 </button>
-                {!ui.isMine && (
-                  <SubscriptionBellButton
-                    subscribed={ui.subscribed}
-                    channelId={video.user_id}
-                    channelName={ui.creatorName || channelNameOf(video)}
-                    userId={ui.userId}
-                    className="subbtn"
-                    onToggleSubscribe={actions.onSub}
-                  />
-                )}
+                <SubscriptionBellButton
+                  subscribed={ui.subscribed}
+                  channelId={video.user_id}
+                  channelName={ui.creatorName || channelNameOf(video)}
+                  userId={ui.userId}
+                  className="subbtn"
+                  onToggleSubscribe={actions.onSub}
+                />
               </div>
               <div className="shorttitle">{video.title}</div>
             </div>
@@ -3546,11 +3537,16 @@ export default function App() {
         }
         .shortbox {
           position:relative;
-          aspect-ratio:9/16;
-          height:100%; max-height:100%;
-          width:auto; max-width:100%;
+          width:100%; height:100%;
+          max-height:100%; max-width:100%;
           margin:0 auto;
           background:#000; overflow:hidden;
+        }
+        @media(min-width:769px) {
+          .shortbox {
+            aspect-ratio:9/16;
+            width:auto; height:100%;
+          }
         }
         .shortbox video,
         .shortbox iframe,
@@ -3561,14 +3557,15 @@ export default function App() {
         .shorttop {
           position:absolute; top:0; left:0; right:0; z-index:5;
           display:flex; justify-content:space-between;
-          padding:calc(12px + env(safe-area-inset-top, 0px)) 12px 12px;
+          padding:calc(56px + env(safe-area-inset-top, 0px)) 12px 12px;
           pointer-events:none;
         }
         .shorttop button {
           pointer-events:auto; background:rgba(0,0,0,.35);
           border:0; color:#fff; border-radius:50%;
-          width:40px; height:40px; font-size:18px;
+          width:38px; height:38px; font-size:17px;
           display:flex; align-items:center; justify-content:center;
+          filter:drop-shadow(0 1px 3px rgba(0,0,0,0.85));
         }
         .pauseicon {
           position:absolute; top:50%; left:50%;
@@ -3579,19 +3576,19 @@ export default function App() {
           pointer-events:auto;
           background:none; border:0; color:#fff;
           display:flex; flex-direction:column;
-          align-items:center; gap:3px; font-size:11.5px;
-          text-shadow:0 1px 3px rgba(0,0,0,.9);
+          align-items:center; gap:2px; font-size:11px;
+          text-shadow:0 1px 3px rgba(0,0,0,.95);
         }
         .shortinfo .shorttitle {
-          margin-top:8px; font-size:13.5px; font-weight:500;
-          line-height:1.35; color:#fff;
-          display:-webkit-box; -webkit-line-clamp:2;
-          -webkit-box-orient:vertical; overflow:hidden;
+          margin-top:6px; font-size:13.5px; font-weight:500;
+          line-height:1.3; color:#fff;
+          white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
         }
         .subbtn {
           background:#fff; color:#000; border:0;
-          border-radius:18px; padding:7px 13px;
-          font-weight:600; font-size:12.5px;
+          border-radius:999px; padding:6px 12px;
+          font-weight:600; font-size:12px;
+          white-space:nowrap; flex-shrink:0;
           pointer-events:auto;
         }
         .shortbar {
@@ -3770,33 +3767,48 @@ export default function App() {
           100% { transform:translate(-50%,-50%) scale(1.22); opacity:0; }
         }
         .rail {
-          position:absolute; right:12px; bottom:16px;
+          position:absolute; right:12px; bottom:12px;
           display:flex; flex-direction:column;
           align-items:center; gap:12px; z-index:4;
           pointer-events:none;
         }
         .rail-ico {
-          width:42px; height:42px; border-radius:50%;
+          width:40px; height:40px; border-radius:50%;
           background:rgba(0,0,0,0.48);
           display:flex; align-items:center; justify-content:center;
           backdrop-filter:blur(4px);
         }
         .rail-ico.active { background:rgba(139,92,246,0.35); color:#a78bfa; }
         .shortinfo {
-          position:absolute; left:12px; right:76px; bottom:16px;
+          position:absolute; left:12px; right:0; bottom:12px;
+          padding-right:64px;
           z-index:4; pointer-events:none;
           text-shadow:0 1px 4px rgba(0,0,0,.95);
         }
-        .short-ch-row { display:flex; align-items:center; gap:10px; flex-wrap:nowrap; }
+        .short-ch-row {
+          display:flex; align-items:center; gap:8px;
+          flex-wrap:nowrap; min-width:0;
+        }
         .short-ch-btn {
           display:inline-flex; align-items:center; gap:8px;
           background:none; border:0; color:#fff; padding:0;
           min-width:0; cursor:pointer; pointer-events:auto;
         }
         .short-ch-name {
-          font-size:14px; font-weight:700;
+          font-size:13.5px; font-weight:600;
           white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-          max-width:140px;
+          max-width:130px;
+        }
+        .mivo-header.shorts-active {
+          position:fixed; top:0; left:0; right:0; z-index:30;
+          background:transparent !important;
+          border-bottom:0 !important;
+          pointer-events:none;
+        }
+        .mivo-header.shorts-active button,
+        .mivo-header.shorts-active .mivo-logo {
+          pointer-events:auto;
+          filter:drop-shadow(0 1px 3px rgba(0,0,0,0.85));
         }
         .subbtn.is-sub {
           background:rgba(255,255,255,0.18); color:#fff;
@@ -4381,7 +4393,7 @@ export default function App() {
       `}</style>
 
       {!(playing && !miniPlayer) && !showYouTab && !showSettings && (
-      <header className="mivo-header">
+      <header className={"mivo-header" + (shortsOpen ? " shorts-active" : "")}>
         <div className="mivo-header-left">
           <button
             type="button"
