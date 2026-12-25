@@ -250,7 +250,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       curtainTimerRef.current = window.setTimeout(() => {
         setCurtainVisible(false);
         curtainTimerRef.current = null;
-      }, 2800);
+      }, 2500);
     }, [clearCurtainTimer]);
 
     const isCurrentlyPlaying = useCallback(() => {
@@ -907,6 +907,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           style={{
             position: "relative",
             width: "100%",
+            maxWidth: "100vw",
             aspectRatio: isFullscreen ? undefined : "16 / 9",
             height: isFullscreen ? "100dvh" : undefined,
             background: "#000",
@@ -934,10 +935,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               referrerPolicy="strict-origin-when-cross-origin"
               style={{
                 position: "absolute",
-                top: "-9%",
-                left: "-2%",
-                width: "104%",
-                height: "118%",
+                top: "-21%",
+                left: 0,
+                width: "100%",
+                height: "142%",
                 border: 0,
                 display: "block",
                 background: "#000",
@@ -1069,7 +1070,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               style={{
                 position: "absolute",
                 inset: 0,
-                background: "rgba(0, 0, 0, 0.55)",
+                background: "rgba(0, 0, 0, 0.6)",
                 zIndex: 12,
                 pointerEvents: "none"
               }}
