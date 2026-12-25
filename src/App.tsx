@@ -332,9 +332,30 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
   const [previewActive, setPreviewActive] = useState(false);
   const [mutedFallback, setMutedFallback] = useState(false);
   const [pct, setPct] = useState(0);
+  const [autoThumb, setAutoThumb] = useState<string>("");
 
   const ytId = extractYouTubeVideoId(video.video_url);
   const ytThumb = ytId ? video.thumbnail_url || getYouTubeThumbnailUrl(ytId) : null;
+  const resolvedThumb = ytThumb || video.thumbnail_url || autoThumb || null;
+
+  const captureFirstFrame = (v: HTMLVideoElement) => {
+    if (video.thumbnail_url || ytId || autoThumb) return;
+    if (!v.videoWidth || !v.videoHeight) return;
+    try {
+      const canvas = document.createElement("canvas");
+      const maxW = 640;
+      const scale = v.videoWidth > maxW ? maxW / v.videoWidth : 1;
+      canvas.width = Math.round(v.videoWidth * scale);
+      canvas.height = Math.round(v.videoHeight * scale);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      if (dataUrl && dataUrl.length > 100) setAutoThumb(dataUrl);
+    } catch {
+      // Cross-origin frame capture may be blocked; #t=0.5 video frame remains visible
+    }
+  };
 
   useEffect(() => {
     const el = boxRef.current;
@@ -432,10 +453,10 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
               YouTube
             </span>
           </>
-        ) : video.thumbnail_url && !previewActive ? (
+        ) : resolvedThumb && !previewActive ? (
           <>
             <img
-              src={video.thumbnail_url}
+              src={resolvedThumb}
               alt={video.title}
               loading="lazy"
             />
@@ -444,6 +465,7 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
                 src={video.video_url}
                 preload="metadata"
                 muted
+                playsInline
                 aria-hidden="true"
                 style={{ display: "none" }}
                 onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
@@ -454,12 +476,15 @@ function FeedCard({ video, onOpen, onChannel, onAnalytics, autoPreview = true, a
           <video
             ref={vidRef}
             src={previewActive ? video.video_url : `${video.video_url}#t=0.5`}
-            poster={video.thumbnail_url || undefined}
+            poster={resolvedThumb || undefined}
             preload="metadata"
+            crossOrigin="anonymous"
             loop
             playsInline
             muted={mutedFallback}
             onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
+            onLoadedData={e => captureFirstFrame(e.currentTarget)}
+            onSeeked={e => captureFirstFrame(e.currentTarget)}
             onTimeUpdate={e => {
               const v = e.currentTarget;
               if (v.duration) setPct((v.currentTime / v.duration) * 100);
@@ -4004,19 +4029,22 @@ export default function App() {
           letter-spacing:0.3px;
         }
         .yt-icon-btn {
-          width:38px; height:38px; border-radius:50%;
-          background:rgba(0,0,0,0.28); border:0; color:#fff;
+          width:34px; height:34px; border-radius:50%;
+          background:rgba(0,0,0,0.34); border:0; color:#fff;
           display:flex; align-items:center; justify-content:center;
         }
-        .yt-icon-btn.sm { width:34px; height:34px; background:none; }
+        .yt-icon-btn.sm {
+          width:32px; height:32px;
+          background:rgba(0,0,0,0.32);
+        }
         .yt-icon-btn:hover { background:rgba(139,92,246,0.35); }
         .yt-center-controls {
           display:flex; align-items:center; justify-content:center;
           flex:1; pointer-events:none;
         }
         .yt-center-play {
-          pointer-events:auto; width:58px; height:58px; border-radius:50%;
-          background:rgba(0,0,0,0.52); border:1px solid rgba(255,255,255,0.22);
+          pointer-events:auto; width:36px; height:36px; border-radius:50%;
+          background:rgba(0,0,0,0.48); border:1px solid rgba(255,255,255,0.22);
           color:#fff; display:flex; align-items:center; justify-content:center;
           backdrop-filter:blur(4px);
         }

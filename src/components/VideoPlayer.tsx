@@ -107,10 +107,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const zoomToastTimerRef = useRef<number | null>(null);
     const lockToastTimerRef = useRef<number | null>(null);
     const scrubbingRef = useRef(false);
+    const userPausedRef = useRef(false);
 
     useImperativeHandle(ref, () => videoRef.current as HTMLVideoElement);
 
     const [playing, setPlaying] = useState(false);
+    const [muted, setMuted] = useState(false);
+    const [buffering, setBuffering] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
     const [bufferedEnd, setBufferedEnd] = useState(0);
@@ -170,7 +173,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (v && !v.paused && !scrubbingRef.current) {
           setControlsVisible(false);
         }
-      }, 3000);
+      }, 2500);
     }, [clearHideTimer]);
 
     useEffect(() => {
@@ -215,6 +218,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     }, [sleepMinutes, sleepRemainingSec]);
 
     useEffect(() => {
+      userPausedRef.current = false;
+      setBuffering(Boolean(autoPlay));
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
@@ -225,7 +230,12 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setLocked(false);
       setShowUnlockPill(false);
       clearHideTimer();
-    }, [src, clearHideTimer]);
+    }, [src, clearHideTimer, autoPlay]);
+
+    useEffect(() => {
+      const v = videoRef.current;
+      if (v) v.muted = muted;
+    }, [muted, src]);
 
     useEffect(() => {
       const v = videoRef.current;
@@ -301,14 +311,26 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       const v = videoRef.current;
       if (!v) return;
       if (v.paused) {
+        userPausedRef.current = false;
         v.play().catch(() => {});
         scheduleHide();
       } else {
+        userPausedRef.current = true;
         v.pause();
         clearHideTimer();
         setControlsVisible(true);
       }
     }, [scheduleHide, clearHideTimer]);
+
+    const toggleMute = useCallback((e: React.MouseEvent) => {
+      e.stopPropagation();
+      setMuted(m => {
+        const next = !m;
+        if (videoRef.current) videoRef.current.muted = next;
+        return next;
+      });
+      if (playing) scheduleHide();
+    }, [playing, scheduleHide]);
 
     // Double-tap 10s skip logic (UNCHANGED)
     const seekBy = useCallback((side: "left" | "right") => {
@@ -619,8 +641,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             src={src}
             poster={poster}
             playsInline
+            muted={muted}
             autoPlay={autoPlay}
-            preload="metadata"
+            preload="auto"
             aria-label={title || "Video player"}
             className={minimized ? "yt-mini-video" : undefined}
             style={
@@ -628,14 +651,36 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 ? undefined
                 : { objectFit: zoomFill && isFullscreen ? "cover" : "contain" }
             }
+            onLoadStart={() => {
+              setBuffering(true);
+            }}
+            onWaiting={() => {
+              setBuffering(true);
+            }}
+            onCanPlay={e => {
+              setBuffering(false);
+              const v = e.currentTarget;
+              if (autoPlay && v.paused && !userPausedRef.current) {
+                v.play().catch(() => {});
+              }
+            }}
+            onPlaying={() => {
+              setBuffering(false);
+              setPlaying(true);
+              if (!minimized && !locked) scheduleHide();
+            }}
             onPlay={() => {
               setPlaying(true);
               if (!minimized && !locked) scheduleHide();
             }}
             onPause={() => {
+              setBuffering(false);
               setPlaying(false);
               clearHideTimer();
               setControlsVisible(true);
+            }}
+            onError={() => {
+              setBuffering(false);
             }}
             onLoadedMetadata={e => {
               const v = e.currentTarget;
@@ -653,12 +698,39 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               }
             }}
             onEnded={() => {
+              setBuffering(false);
               setPlaying(false);
               setControlsVisible(true);
               clearHideTimer();
               onEnded?.();
             }}
           />
+
+          {/* Subtle purple buffering spinner (only while buffering) */}
+          {buffering && !minimized && (
+            <div
+              aria-label="Buffering video"
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "grid",
+                placeItems: "center",
+                pointerEvents: "none",
+                zIndex: 4
+              }}
+            >
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: "50%",
+                  border: "3px solid rgba(167, 139, 250, 0.25)",
+                  borderTopColor: "#7C3AED",
+                  animation: "mivoSpin 0.8s linear infinite"
+                }}
+              />
+            </div>
+          )}
 
           {/* Minimized Mini-Player UI */}
           {minimized && (
@@ -845,12 +917,12 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                       aria-label={playing ? "Pause" : "Play"}
                     >
                       {playing ? (
-                        <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
                           <rect x="6" y="4" width="4" height="16" rx="1" />
                           <rect x="14" y="4" width="4" height="16" rx="1" />
                         </svg>
                       ) : (
-                        <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
                           <path d="M8 5v14l11-7z" />
                         </svg>
                       )}
@@ -874,15 +946,34 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                         <button
                           type="button"
                           className="yt-icon-btn sm"
+                          onClick={toggleMute}
+                          aria-label={muted ? "Unmute" : "Mute"}
+                          title={muted ? "Unmute" : "Mute"}
+                        >
+                          {muted ? (
+                            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                              <path d="M23 9l-6 6M17 9l6 6" />
+                            </svg>
+                          ) : (
+                            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                              <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+                            </svg>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="yt-icon-btn sm"
                           onClick={toggleFullscreen}
                           aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
                         >
                           {isFullscreen ? (
-                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                               <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
                             </svg>
                           ) : (
-                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                               <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
                             </svg>
                           )}
