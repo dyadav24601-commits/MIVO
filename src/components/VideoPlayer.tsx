@@ -939,6 +939,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
     const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
+    const isBuffering = buffering || (Boolean(youtubeId) && ytState === 3);
     const overlayShown = !locked && (controlsVisible || !playing);
 
     if (minimized) {
@@ -1149,8 +1150,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             />
           )}
 
-          {/* Animated circular buffering/loading spinner (both direct video & YouTube) */}
-          {(buffering || (Boolean(youtubeId) && ytState === 3)) && (
+          {/* Single centered circular buffering spinner (mutually exclusive with Play/Pause icon) */}
+          {isBuffering && (
             <div
               aria-label="Buffering video"
               style={{
@@ -1164,46 +1165,27 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             >
               <div
                 style={{
-                  width: 42,
-                  height: 42,
+                  width: 52,
+                  height: 52,
                   borderRadius: "50%",
-                  border: "3px solid rgba(255, 255, 255, 0.25)",
-                  borderTopColor: "#7C3AED",
-                  animation: "mivoSpin 0.8s linear infinite",
-                  boxShadow: "0 2px 10px rgba(0, 0, 0, 0.35)"
+                  background: "rgba(15, 10, 30, 0.55)",
+                  display: "grid",
+                  placeItems: "center",
+                  boxShadow: "0 4px 16px rgba(0, 0, 0, 0.38)"
                 }}
-              />
+              >
+                <div
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: "50%",
+                    border: "3px solid rgba(255, 255, 255, 0.28)",
+                    borderTopColor: "#7C3AED",
+                    animation: "mivoSpin 0.8s linear infinite"
+                  }}
+                />
+              </div>
             </div>
-          )}
-
-          {/* Clean center Play button overlay over thumbnail before playback starts */}
-          {!playing && !buffering && !autoplayBlocked && !locked && !(youtubeId && ytState === 3) && (
-            <button
-              type="button"
-              aria-label="Play video with sound"
-              onClick={handleTapToUnmutePlay}
-              style={{
-                position: "absolute",
-                top: "50%",
-                left: "50%",
-                transform: "translate(-50%, -50%)",
-                width: 60,
-                height: 60,
-                borderRadius: "50%",
-                border: "2px solid rgba(255, 255, 255, 0.88)",
-                background: "linear-gradient(135deg, rgba(124, 58, 237, 0.92), rgba(79, 70, 229, 0.92))",
-                color: "#ffffff",
-                display: "grid",
-                placeItems: "center",
-                cursor: "pointer",
-                zIndex: 18,
-                boxShadow: "0 8px 26px rgba(15, 10, 30, 0.55)"
-              }}
-            >
-              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" style={{ marginLeft: 3 }}>
-                <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" />
-              </svg>
-            </button>
           )}
 
           {/* Double-tap seek ripples */}
@@ -1299,7 +1281,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           )}
 
           {/* Center "Tap to Unmute / Play" overlay when autoplay with sound is blocked */}
-          {autoplayBlocked && !playing && !locked && (
+          {autoplayBlocked && !playing && !locked && !isBuffering && (
             <div
               style={{
                 position: "absolute",
@@ -1539,15 +1521,25 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 type="button"
                 onClick={togglePlay}
                 aria-label={playing ? "Pause" : "Play"}
-                style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto", padding: 8 }}
+                style={{
+                  ...bareBtn,
+                  width: 52,
+                  height: 52,
+                  borderRadius: "50%",
+                  background: "rgba(15, 10, 30, 0.55)",
+                  color: "#ffffff",
+                  boxShadow: "0 4px 16px rgba(0, 0, 0, 0.38)",
+                  visibility: isBuffering || (autoplayBlocked && !playing && !locked) ? "hidden" : "visible",
+                  pointerEvents: isBuffering || (autoplayBlocked && !playing && !locked) ? "none" : "auto"
+                }}
               >
                 {playing ? (
-                  <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
-                    <rect x="6" y="4" width="4" height="16" rx="1.2" />
-                    <rect x="14" y="4" width="4" height="16" rx="1.2" />
+                  <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
+                    <rect x="6" y="4.5" width="4" height="15" rx="1.2" />
+                    <rect x="14" y="4.5" width="4" height="15" rx="1.2" />
                   </svg>
                 ) : (
-                  <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
+                  <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" style={{ marginLeft: 2 }}>
                     <path d="M7 4.5v15l12.5-7.5z" />
                   </svg>
                 )}

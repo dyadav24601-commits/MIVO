@@ -320,6 +320,7 @@ function FeedCard({
   video,
   onOpen,
   onChannel,
+  onMore,
   onAnalytics,
   alwaysReadDuration,
   displayName,
@@ -483,6 +484,36 @@ function FeedCard({
             {" · "}{fmt(video.views || 0)} views · {timeAgo(video.created_at)}
           </div>
         </div>
+        {onMore && (
+          <button
+            type="button"
+            className="card-more"
+            aria-label="More options"
+            title="More options"
+            onClick={e => {
+              e.stopPropagation();
+              onMore(video);
+            }}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: "50%",
+              background: "transparent",
+              border: 0,
+              color: "#5B21B6",
+              display: "grid",
+              placeItems: "center",
+              flex: "none",
+              cursor: "pointer"
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+              <circle cx="12" cy="5" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="12" cy="19" r="2" />
+            </svg>
+          </button>
+        )}
       </div>
 
       {onAnalytics && (
@@ -504,7 +535,7 @@ function FeedCard({
 }
 
 /* ---------- Shorts shelf inside Home ---------- */
-function Shelf({ shorts, onOpen, onViewAll, title = "MIVO Shorts" }: {
+function Shelf({ shorts, onOpen, onViewAll, onMore, title = "MIVO Shorts" }: {
   shorts: Video[];
   onOpen: (v: Video) => void;
   onViewAll?: () => void;
@@ -581,6 +612,39 @@ function Shelf({ shorts, onOpen, onViewAll, title = "MIVO Shorts" }: {
               <ShortsIcon size={11} />
               Shorts
             </span>
+            {onMore && (
+              <button
+                type="button"
+                aria-label="More options"
+                title="More options"
+                onClick={e => {
+                  e.stopPropagation();
+                  onMore(v);
+                }}
+                style={{
+                  position: "absolute",
+                  top: 6,
+                  right: 6,
+                  zIndex: 3,
+                  width: 30,
+                  height: 30,
+                  borderRadius: "50%",
+                  border: 0,
+                  background: "rgba(15, 10, 30, 0.52)",
+                  color: "#ffffff",
+                  display: "grid",
+                  placeItems: "center",
+                  cursor: "pointer",
+                  backdropFilter: "blur(4px)"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+                  <circle cx="12" cy="5" r="2" />
+                  <circle cx="12" cy="12" r="2" />
+                  <circle cx="12" cy="19" r="2" />
+                </svg>
+              </button>
+            )}
             <div className="shelftitle">
               <div className="shelftitle-text">{v.title}</div>
               <div className="shelftitle-views">
@@ -1660,6 +1724,14 @@ export default function App() {
       return [];
     }
   });
+  const [hiddenVideos, setHiddenVideos] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("mivo_hidden_videos") || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const [undoAction, setUndoAction] = useState<{ label: string; run: () => void } | null>(null);
 
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [showRecorder, setShowRecorder] = useState(false);
@@ -2263,6 +2335,75 @@ export default function App() {
       setShortsStart(s => Math.min(s, remaining.length - 1));
       setMessage(`${channelNameOf(video)} के Shorts अब recommend नहीं होंगे।`);
     }
+  };
+
+  const markNotInterested = (video: Video) => {
+    if (video.is_short) {
+      const nextHidden = [...new Set([...hiddenShorts, video.id])];
+      setHiddenShorts(nextHidden);
+      try {
+        localStorage.setItem("mivo_hidden_shorts", JSON.stringify(nextHidden));
+      } catch {}
+      setUndoAction({
+        label: "Undo",
+        run: () => {
+          setHiddenShorts(prev => {
+            const restored = prev.filter(id => id !== video.id);
+            try {
+              localStorage.setItem("mivo_hidden_shorts", JSON.stringify(restored));
+            } catch {}
+            return restored;
+          });
+          setUndoAction(null);
+          setMessage("Video restored to feed.");
+        }
+      });
+    } else {
+      const nextHidden = [...new Set([...hiddenVideos, video.id])];
+      setHiddenVideos(nextHidden);
+      try {
+        localStorage.setItem("mivo_hidden_videos", JSON.stringify(nextHidden));
+      } catch {}
+      setUndoAction({
+        label: "Undo",
+        run: () => {
+          setHiddenVideos(prev => {
+            const restored = prev.filter(id => id !== video.id);
+            try {
+              localStorage.setItem("mivo_hidden_videos", JSON.stringify(restored));
+            } catch {}
+            return restored;
+          });
+          setUndoAction(null);
+          setMessage("Video restored to feed.");
+        }
+      });
+    }
+    setMessage("Video hidden");
+  };
+
+  const dontRecommendChannel = (video: Video) => {
+    const chName = channelNameOf(video);
+    const nextBlocked = [...new Set([...blockedChannels, video.user_id])];
+    setBlockedChannels(nextBlocked);
+    try {
+      localStorage.setItem("mivo_blocked_channels", JSON.stringify(nextBlocked));
+    } catch {}
+    setUndoAction({
+      label: "Undo",
+      run: () => {
+        setBlockedChannels(prev => {
+          const restored = prev.filter(id => id !== video.user_id);
+          try {
+            localStorage.setItem("mivo_blocked_channels", JSON.stringify(restored));
+          } catch {}
+          return restored;
+        });
+        setUndoAction(null);
+        setMessage(`${chName} restored to feed.`);
+      }
+    });
+    setMessage(`Won't recommend ${chName}`);
   };
 
   const logIn = async () => {
@@ -3365,7 +3506,8 @@ export default function App() {
         });
       } else {
         await navigator.clipboard.writeText(url);
-        setMessage("Video link copied!");
+        setUndoAction(null);
+        setMessage("Link copied!");
       }
     } catch (error) {
       console.log(error);
@@ -3706,11 +3848,17 @@ export default function App() {
     const scheduledMs = video.scheduled_at ? new Date(video.scheduled_at).getTime() : NaN;
     const isFutureScheduled =
       Number.isFinite(scheduledMs) && scheduledMs > Date.now();
+    const isUserDismissed =
+      (active === "Home" || active === "Explore" || active === "Subscriptions") && (
+        (video.is_short ? hiddenShorts.includes(video.id) : hiddenVideos.includes(video.id)) ||
+        blockedChannels.includes(video.user_id)
+      );
     const isHiddenFromFeed =
-      (video.visibility === "private" || video.visibility === "unlisted" || isFutureScheduled) &&
-      active !== "History" &&
-      active !== "Watch Later" &&
-      active !== "Liked";
+      isUserDismissed ||
+      ((video.visibility === "private" || video.visibility === "unlisted" || isFutureScheduled) &&
+        active !== "History" &&
+        active !== "Watch Later" &&
+        active !== "Liked");
 
     const matchesSearch = !searchQuery || (
       (video.title || "").toLowerCase().includes(searchQuery) ||
@@ -7273,6 +7421,7 @@ export default function App() {
                         alwaysReadDuration
                         onOpen={x => openVideo(x)}
                         onChannel={x => openChannel(x)}
+                        onMore={x => setMoreVideo(x)}
                       />
                     ))}
                   </div>
@@ -7672,13 +7821,35 @@ export default function App() {
           )}
 
           {message && (
-            <div className="mivo-toast" role="status">
-              <span style={{ color: "#fbbf24" }}>{message}</span>
+            <div className="mivo-toast" role="status" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ color: "#ffffff", fontWeight: 500, flex: 1 }}>{message}</span>
+              {undoAction && (
+                <button
+                  type="button"
+                  onClick={undoAction.run}
+                  style={{
+                    background: "#7C3AED",
+                    color: "#ffffff",
+                    border: 0,
+                    borderRadius: 999,
+                    padding: "4px 11px",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    flex: "none"
+                  }}
+                >
+                  {undoAction.label}
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="Dismiss message"
-                style={{ background: "none", border: 0, color: "#a1a1aa", fontSize: 16 }}
-                onClick={() => setMessage("")}
+                style={{ background: "none", border: 0, color: "#DDD6FE", fontSize: 16, flex: "none" }}
+                onClick={() => {
+                  setUndoAction(null);
+                  setMessage("");
+                }}
               >
                 ✕
               </button>
@@ -7801,56 +7972,92 @@ export default function App() {
 
       {moreVideo && (
         <div className="sheet-backdrop" onClick={() => setMoreVideo(null)}>
-          <div className="yt-sheet" onClick={e => e.stopPropagation()}>
-            <div className="sheet-handle" />
-            <div style={{ padding: "2px 18px 10px", borderBottom: "1px solid #2b2b38" }}>
-              <div style={{ fontSize: 14, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          <div
+            className="yt-sheet"
+            onClick={e => e.stopPropagation()}
+            style={{ background: "#ffffff", color: "#0f0f0f", borderTop: "1px solid #EDE9FE" }}
+          >
+            <div className="sheet-handle" style={{ background: "#DDD6FE" }} />
+            <div style={{ padding: "4px 18px 12px", borderBottom: "1px solid #EDE9FE" }}>
+              <div style={{ fontSize: 14.5, fontWeight: 700, color: "#0f0f0f", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {moreVideo.title}
               </div>
-              <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
+              <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
                 {channelNameOf(moreVideo)}
               </div>
             </div>
             <button
               type="button"
               className="yt-sheet-row"
-              onClick={() => { const v = moreVideo; setMoreVideo(null); openChannel(v); }}
+              onClick={() => {
+                const v = moreVideo;
+                setMoreVideo(null);
+                setUndoAction(null);
+                toggleWatchLater(v.id);
+              }}
             >
-              <span className="yt-sheet-ico"><Ic d={P.user} size={20} /></span>
-              <span className="yt-sheet-label">View channel</span>
+              <span className="yt-sheet-ico" style={{ color: "#6D28D9" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ color: "#0f0f0f" }}>
+                {watchLater.includes(moreVideo.id) ? "Remove from Watch Later" : "Save to Watch Later"}
+              </span>
             </button>
             <button
               type="button"
               className="yt-sheet-row"
               onClick={() => { const v = moreVideo; setMoreVideo(null); shareAnyVideo(v); }}
             >
-              <span className="yt-sheet-ico"><Ic d={P.share} size={20} /></span>
-              <span className="yt-sheet-label">Share</span>
+              <span className="yt-sheet-ico" style={{ color: "#6D28D9" }}><Ic d={P.share} size={20} /></span>
+              <span className="yt-sheet-label" style={{ color: "#0f0f0f" }}>Share</span>
             </button>
             <button
               type="button"
               className="yt-sheet-row"
-              onClick={() => { setMoreVideo(null); loadPlaylists(); }}
+              onClick={() => { const v = moreVideo; setMoreVideo(null); markNotInterested(v); }}
             >
-              <span className="yt-sheet-ico"><Ic d={P.save} size={20} /></span>
-              <span className="yt-sheet-label">Save to playlist</span>
+              <span className="yt-sheet-ico" style={{ color: "#6D28D9" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M5.7 5.7l12.6 12.6" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ color: "#0f0f0f" }}>Not Interested</span>
             </button>
             <button
               type="button"
               className="yt-sheet-row"
-              onClick={() => { setMoreVideo(null); setPlaying(prev => prev || moreVideo); openReport(); }}
+              onClick={() => { const v = moreVideo; setMoreVideo(null); dontRecommendChannel(v); }}
             >
-              <span className="yt-sheet-ico"><Ic d={P.flag} size={20} /></span>
-              <span className="yt-sheet-label">Report</span>
+              <span className="yt-sheet-ico" style={{ color: "#6D28D9" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="10" cy="8" r="4" />
+                  <path d="M3 20c0-3.3 3.1-6 7-6" />
+                  <path d="M16 15l5 5M21 15l-5 5" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ color: "#0f0f0f" }}>Don&apos;t recommend channel</span>
             </button>
-            {moreVideo.user_id === userId && (
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => { const v = moreVideo; setMoreVideo(null); setPlaying(prev => prev || v); openReport(); }}
+            >
+              <span className="yt-sheet-ico" style={{ color: "#6D28D9" }}><Ic d={P.flag} size={20} /></span>
+              <span className="yt-sheet-label" style={{ color: "#0f0f0f" }}>Report</span>
+            </button>
+            {userId && moreVideo.user_id === userId && (
               <button
                 type="button"
                 className="yt-sheet-row danger"
                 onClick={() => { const v = moreVideo; setMoreVideo(null); deleteVideo(v); }}
+                style={{ color: "#DC2626" }}
               >
-                <span className="yt-sheet-ico"><Ic d={P.trash} size={20} /></span>
-                <span className="yt-sheet-label">Delete video</span>
+                <span className="yt-sheet-ico" style={{ color: "#DC2626" }}><Ic d={P.trash} size={20} /></span>
+                <span className="yt-sheet-label" style={{ color: "#DC2626", fontWeight: 600 }}>Delete Video</span>
               </button>
             )}
           </div>
