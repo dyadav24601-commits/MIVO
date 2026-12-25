@@ -723,7 +723,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   border: 0,
                   background: "#000",
                   display: "block",
-                  transform: "scale(1.08)",
+                  transform: "scale(1.16)",
                   transformOrigin: "center center"
                 }}
               />
@@ -3492,8 +3492,10 @@ export default function App() {
           display:grid;
           grid-template-columns:repeat(5, minmax(0, 1fr));
           align-items:center;
-          height:calc(60px + env(safe-area-inset-bottom, 0px));
-          padding:0 2px env(safe-area-inset-bottom, 0px);
+          box-sizing:border-box;
+          height:calc(56px + env(safe-area-inset-bottom, 0px));
+          min-height:56px;
+          padding:2px 2px env(safe-area-inset-bottom, 0px);
           position:fixed; bottom:0; left:0; right:0;
           background:#0f0f0f; border-top:1px solid #272727;
           z-index:30;
@@ -3502,7 +3504,7 @@ export default function App() {
           background:none; border:0; color:#d4d4d8;
           display:flex; flex-direction:column; align-items:center;
           justify-content:center; gap:2px;
-          height:60px; min-width:0; padding:4px 2px;
+          height:52px; min-width:0; padding:2px;
         }
         .bottomnav button.on { color:#a78bfa; }
         .bottomnav .bn-label {
@@ -3580,8 +3582,8 @@ export default function App() {
           background:none; border:0; color:#fff;
           display:flex; flex-direction:column;
           align-items:center; gap:2px;
-          font-size:11px; line-height:1.1;
-          white-space:nowrap; min-width:48px; padding:0;
+          font-size:10px; line-height:1.15;
+          white-space:nowrap; min-width:44px; padding:0;
           text-shadow:0 1px 3px rgba(0,0,0,.95);
         }
         .shortinfo .shorttitle {
@@ -3701,7 +3703,7 @@ export default function App() {
             border-bottom:1px solid #262634;
           }
           .hidem { display:none; }
-          .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
+          .shortsview { --nav:calc(56px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
           .main { padding:0 0 calc(76px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
@@ -3776,18 +3778,19 @@ export default function App() {
           100% { transform:translate(-50%,-50%) scale(1.22); opacity:0; }
         }
         .rail {
-          position:absolute; right:12px; bottom:12px;
+          position:absolute; right:10px; bottom:12px;
           display:flex; flex-direction:column;
-          align-items:center; gap:12px; z-index:4;
+          align-items:center; gap:14px; z-index:4;
           pointer-events:none;
         }
         .rail-ico {
-          width:40px; height:40px; border-radius:50%;
-          background:rgba(0,0,0,0.48);
+          width:36px; height:36px;
+          background:transparent;
           display:flex; align-items:center; justify-content:center;
-          backdrop-filter:blur(4px);
+          color:#fff;
+          filter:drop-shadow(0 1px 4px rgba(0,0,0,0.9));
         }
-        .rail-ico.active { background:rgba(139,92,246,0.35); color:#a78bfa; }
+        .rail-ico.active { background:transparent; color:#a78bfa; }
         .shortinfo {
           position:absolute; left:12px; right:0; bottom:12px;
           padding-right:64px;
@@ -3835,7 +3838,7 @@ export default function App() {
           height:calc(100dvh - var(--nav, 0px));
         }
         @media(max-width:768px) {
-          .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
+          .shortsview { --nav:calc(56px + env(safe-area-inset-bottom, 0px)); }
         }
 
         /* Custom YouTube-style Video Player (strict 16:9, zero cropping) */
