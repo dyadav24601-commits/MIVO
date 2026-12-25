@@ -4131,16 +4131,26 @@ export default function App() {
       }}
     >
       <style>{`
-        * { box-sizing: border-box; }
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body, #root {
+          width: 100%;
+          max-width: 100vw;
+          overflow-x: hidden !important;
+          margin: 0;
+          padding: 0;
+          box-sizing: border-box;
+        }
         button { cursor: pointer; font-family: inherit; }
         .mivo-header {
-          position:sticky; top:0; z-index:25;
+          position:sticky; top:0; left:0; right:0; z-index:25;
+          width:100%; max-width:100vw;
           height:calc(56px + env(safe-area-inset-top, 0px));
           background:#0f0f0f;
           padding:env(safe-area-inset-top, 0px) 12px 0;
           border-bottom:1px solid #272727;
           display:flex; align-items:center;
           justify-content:space-between; gap:10px;
+          overflow:hidden;
         }
         .mivo-header-left {
           display:flex; align-items:center; gap:8px; min-width:0;
@@ -4151,18 +4161,21 @@ export default function App() {
         }
         .mivo-menu-btn { display:flex; }
         .mivo-searchbar {
-          position:sticky;
+          position:sticky; left:0; right:0;
+          width:100%; max-width:100vw;
           top:calc(56px + env(safe-area-inset-top, 0px));
           z-index:24;
           background:#0f0f0f; padding:8px 12px;
           border-bottom:1px solid #272727;
           display:flex; align-items:center; gap:8px;
+          overflow:hidden;
         }
         .layout {
           display:flex;
           min-height:calc(100vh - 56px);
           width:100%;
-          max-width:100%;
+          max-width:100vw;
+          overflow-x:clip;
         }
         .side {
           position:sticky; top:calc(56px + env(safe-area-inset-top, 0px));
@@ -4195,8 +4208,9 @@ export default function App() {
           max-width:100%; overflow:hidden; text-overflow:ellipsis;
         }
         .main {
-          flex:1; min-width:0; width:100%;
+          flex:1; min-width:0; width:100%; max-width:100%;
           padding:0 0 24px;
+          overflow-x:clip;
         }
         .pad { padding:16px; }
         .topicon {
@@ -4207,7 +4221,8 @@ export default function App() {
         }
         .topicon:hover { background:#272727; }
         .tabs {
-          position:sticky;
+          position:sticky; left:0; right:0;
+          width:100%; max-width:100vw;
           top:calc(56px + env(safe-area-inset-top, 0px));
           z-index:20;
           background:#0f0f0f; display:flex; gap:8px;
@@ -4232,10 +4247,17 @@ export default function App() {
         .tabs button.on { background:#fff; color:#000; border-color:#fff; }
         .feed {
           display:grid;
-          grid-template-columns:repeat(auto-fill,minmax(300px,1fr));
+          width:100%; max-width:100%; min-width:0;
+          grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));
           gap:24px 16px; padding:20px 16px 24px;
+          overflow:hidden;
         }
-        .shelf { grid-column:1/-1; margin:4px 0 8px; padding:0; }
+        .shelf {
+          grid-column:1/-1;
+          width:100%; max-width:100%; min-width:0;
+          margin:4px 0 8px; padding:0;
+          overflow:hidden;
+        }
         .shelfhead {
           display:flex; align-items:center; justify-content:space-between;
           padding:4px 2px 12px;
@@ -4251,6 +4273,7 @@ export default function App() {
         .shelfhead-btn:hover { background:#333; color:#fff; }
         .shelfgrid {
           display:flex;
+          width:100%; max-width:100%; min-width:0;
           overflow-x:auto;
           gap:10px;
           padding-bottom:2px;
@@ -4296,7 +4319,7 @@ export default function App() {
         .shelftitle-views {
           font-size:11px; color:#d4d4d8; margin-top:3px;
         }
-        .feedcard { min-width:0; }
+        .feedcard { min-width:0; width:100%; max-width:100%; overflow:hidden; }
         .feedrow {
           display:flex; align-items:flex-start;
           gap:10px; padding:10px 4px 2px;
@@ -4312,7 +4335,8 @@ export default function App() {
           white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
         }
         .feedthumb {
-          position:relative; aspect-ratio:16/9;
+          position:relative; width:100%; max-width:100%;
+          aspect-ratio:16/9;
           background:#202020; border-radius:12px;
           overflow:hidden; cursor:pointer;
         }
@@ -4432,12 +4456,14 @@ export default function App() {
           grid-template-columns:repeat(5, minmax(0, 1fr));
           align-items:center;
           box-sizing:border-box;
+          width:100%; max-width:100vw;
           height:calc(64px + env(safe-area-inset-bottom, 0px));
           min-height:64px;
           padding:6px 2px calc(8px + env(safe-area-inset-bottom, 0px));
           position:fixed; bottom:0; left:0; right:0;
           background:#0f0f0f; border-top:1px solid #272727;
           z-index:30;
+          overflow:hidden;
         }
         .bottomnav button {
           background:none; border:0; color:#d4d4d8;
@@ -4646,7 +4672,7 @@ export default function App() {
           .shortbox { max-width:100%; }
           .main { padding:0 0 calc(80px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
-          .feed { grid-template-columns:1fr; padding:20px 12px 24px; gap:18px; }
+          .feed { grid-template-columns:minmax(0, 1fr); width:100%; max-width:100%; padding:20px 12px 24px; gap:18px; }
           .feedrow { padding:10px 2px 2px; }
           .feedthumb, .skel-thumb { border-radius:12px; }
           .skel-row { padding:10px 2px 2px; }

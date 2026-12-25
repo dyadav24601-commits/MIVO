@@ -2,7 +2,7 @@
 <html lang="hi">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0F0F13" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -24,8 +24,14 @@
     <meta name="twitter:description" content="Watch, create and discover videos and Shorts on MIVO." />
     <meta name="twitter:image" content="/icon-512.png?v=2" />
     <style>
+      *, *::before, *::after { box-sizing: border-box; }
       html, body, #root {
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: hidden !important;
         margin: 0;
+        padding: 0;
+        box-sizing: border-box;
         min-height: 100%;
         background: #0F0F13;
         color: #ffffff;
