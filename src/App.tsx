@@ -2019,7 +2019,23 @@ export default function App() {
     setUploadMsg("");
     setFile(selected);
     try {
-      setVideoPreview(URL.createObjectURL(selected));
+      const objectUrl = URL.createObjectURL(selected);
+      setVideoPreview(objectUrl);
+      // Auto-detect vertical (9:16) vs horizontal (16:9) video orientation
+      const probe = document.createElement("video");
+      probe.preload = "metadata";
+      probe.muted = true;
+      probe.playsInline = true;
+      probe.onloadedmetadata = () => {
+        if (probe.videoWidth > 0 && probe.videoHeight > 0) {
+          setUploadKind(probe.videoHeight > probe.videoWidth ? "short" : "long");
+        }
+        probe.src = "";
+      };
+      probe.onerror = () => {
+        probe.src = "";
+      };
+      probe.src = objectUrl;
     } catch {}
   };
 
@@ -2028,6 +2044,8 @@ export default function App() {
     setUploadMsg("");
     if (isYouTubeShortsUrl(val)) {
       setUploadKind("short");
+    } else if (extractYouTubeVideoId(val)) {
+      setUploadKind("long");
     }
   };
 
@@ -5286,6 +5304,77 @@ export default function App() {
                   </button>
                 </div>
 
+                {/* Video Format Switcher: Long Video (16:9) vs Shorts (9:16) */}
+                <div
+                  role="tablist"
+                  aria-label="Video format"
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 8,
+                    marginBottom: 10,
+                    background: "#12101d",
+                    padding: 4,
+                    borderRadius: 12,
+                    border: "1px solid rgba(124, 58, 237, 0.35)"
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={uploadKind !== "short"}
+                    disabled={busy}
+                    onClick={() => setUploadKind("long")}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6,
+                      padding: "9px 10px",
+                      borderRadius: 9,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      border: 0,
+                      cursor: "pointer",
+                      background: uploadKind !== "short" ? "linear-gradient(90deg, #7C3AED 0%, #6366F1 100%)" : "transparent",
+                      color: uploadKind !== "short" ? "#fff" : "#a1a1aa",
+                      transition: "all 0.2s ease"
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="2" y="5" width="20" height="14" rx="2.5" />
+                    </svg>
+                    Long Video (16:9)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={uploadKind === "short"}
+                    disabled={busy}
+                    onClick={() => setUploadKind("short")}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6,
+                      padding: "9px 10px",
+                      borderRadius: 9,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      border: 0,
+                      cursor: "pointer",
+                      background: uploadKind === "short" ? "linear-gradient(90deg, #7C3AED 0%, #6366F1 100%)" : "transparent",
+                      color: uploadKind === "short" ? "#fff" : "#a1a1aa",
+                      transition: "all 0.2s ease"
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                    </svg>
+                    Shorts (9:16)
+                  </button>
+                </div>
+
                 {/* Source mode switcher: creator-friendly labels */}
                 <div
                   style={{
@@ -5307,14 +5396,14 @@ export default function App() {
                       setUploadMsg("");
                     }}
                     style={{
-                      padding: "9px 10px",
+                      padding: "8px 10px",
                       borderRadius: 9,
                       fontSize: 12.5,
                       fontWeight: 600,
                       border: 0,
                       cursor: "pointer",
-                      background: uploadSource === "youtube" ? "#7C3AED" : "transparent",
-                      color: uploadSource === "youtube" ? "#fff" : "#a1a1aa"
+                      background: uploadSource === "youtube" ? "#2d2547" : "transparent",
+                      color: uploadSource === "youtube" ? "#f5f3ff" : "#a1a1aa"
                     }}
                   >
                     Import Video Link
@@ -5327,14 +5416,14 @@ export default function App() {
                       setUploadMsg("");
                     }}
                     style={{
-                      padding: "9px 10px",
+                      padding: "8px 10px",
                       borderRadius: 9,
                       fontSize: 12.5,
                       fontWeight: 600,
                       border: 0,
                       cursor: "pointer",
-                      background: uploadSource === "file" ? "#7C3AED" : "transparent",
-                      color: uploadSource === "file" ? "#fff" : "#a1a1aa"
+                      background: uploadSource === "file" ? "#2d2547" : "transparent",
+                      color: uploadSource === "file" ? "#f5f3ff" : "#a1a1aa"
                     }}
                   >
                     Upload File (Max 20 MB)
@@ -5351,8 +5440,9 @@ export default function App() {
                   onChange={e => onPickThumb(e.target.files?.[0] || null)}
                 />
 
-                {/* Live 16:9 Video & Thumbnail Preview Card (YouTube Studio-style) */}
+                {/* Dynamic Live Video & Thumbnail Preview Card (16:9 Long Video vs 9:16 Shorts) */}
                 {(() => {
+                  const isShortPreview = uploadKind === "short";
                   const previewImg =
                     thumbPreview || (uploadSource === "youtube" && youtubeVideoId ? youtubeAutoThumb : "");
                   const showFileFrame =
@@ -5365,176 +5455,270 @@ export default function App() {
                     <div
                       style={{
                         marginBottom: 14,
-                        background: "#0d0d14",
-                        border: "1px solid rgba(124, 58, 237, 0.35)",
-                        borderRadius: 14,
-                        overflow: "hidden"
+                        display: "flex",
+                        justifyContent: "center"
                       }}
                     >
                       <div
                         style={{
-                          position: "relative",
                           width: "100%",
-                          aspectRatio: "16 / 9",
-                          background: "#09090f",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          overflow: "hidden"
+                          maxWidth: isShortPreview ? 236 : "100%",
+                          background: "#0d0d14",
+                          border: "1px solid rgba(124, 58, 237, 0.42)",
+                          borderRadius: isShortPreview ? 16 : 14,
+                          overflow: "hidden",
+                          transition: "max-width 0.28s ease, border-radius 0.28s ease",
+                          boxShadow: isShortPreview ? "0 12px 30px rgba(0,0,0,0.45)" : "none"
                         }}
                       >
-                        {previewImg ? (
-                          <img
-                            src={previewImg}
-                            alt="Thumbnail preview"
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                              objectFit: "cover",
-                              display: "block"
-                            }}
-                          />
-                        ) : showFileFrame ? (
-                          <video
-                            src={`${videoPreview}#t=0.5`}
-                            preload="metadata"
-                            muted
-                            playsInline
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                              objectFit: "contain",
-                              background: "#000",
-                              display: "block"
-                            }}
-                          />
-                        ) : (
-                          <div
-                            style={{
-                              textAlign: "center",
-                              padding: "16px",
-                              color: "#71717a",
-                              fontSize: 12.5
-                            }}
-                          >
-                            <svg
-                              viewBox="0 0 24 24"
-                              width="32"
-                              height="32"
-                              fill="none"
-                              stroke="#a78bfa"
-                              strokeWidth="1.7"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              style={{ marginBottom: 6, opacity: 0.75 }}
+                        <div
+                          style={{
+                            position: "relative",
+                            width: "100%",
+                            aspectRatio: isShortPreview ? "9 / 16" : "16 / 9",
+                            background: "#09090f",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            overflow: "hidden",
+                            transition: "aspect-ratio 0.28s ease"
+                          }}
+                        >
+                          {previewImg ? (
+                            <img
+                              src={previewImg}
+                              alt="Thumbnail preview"
+                              style={{
+                                width: "100%",
+                                height: "100%",
+                                objectFit: "cover",
+                                display: "block"
+                              }}
+                            />
+                          ) : showFileFrame ? (
+                            <video
+                              src={`${videoPreview}#t=0.5`}
+                              preload="metadata"
+                              muted
+                              playsInline
+                              style={{
+                                width: "100%",
+                                height: "100%",
+                                objectFit: "contain",
+                                background: "#000",
+                                display: "block"
+                              }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                textAlign: "center",
+                                padding: "16px",
+                                color: "#71717a",
+                                fontSize: 12.5
+                              }}
                             >
-                              <rect x="2" y="5" width="20" height="14" rx="3" />
-                              <polygon points="10 9 15 12 10 15 10 9" fill="#a78bfa" stroke="none" />
-                            </svg>
-                            <div>Live preview will appear here</div>
-                          </div>
-                        )}
+                              <svg
+                                viewBox="0 0 24 24"
+                                width="32"
+                                height="32"
+                                fill="none"
+                                stroke="#a78bfa"
+                                strokeWidth="1.7"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                style={{ marginBottom: 6, opacity: 0.75 }}
+                              >
+                                {isShortPreview ? (
+                                  <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                                ) : (
+                                  <rect x="2" y="5" width="20" height="14" rx="3" />
+                                )}
+                                <polygon points="10 9 15 12 10 15 10 9" fill="#a78bfa" stroke="none" />
+                              </svg>
+                              <div>
+                                {isShortPreview ? "9:16 Shorts preview" : "16:9 Live preview"}
+                              </div>
+                            </div>
+                          )}
 
-                        {thumbPreview && !busy && (
-                          <button
-                            type="button"
-                            onClick={clearThumb}
-                            aria-label="Reset custom thumbnail"
+                          {/* Format pill on top-left */}
+                          <span
                             style={{
                               position: "absolute",
                               top: 8,
-                              right: 8,
-                              width: 28,
-                              height: 28,
-                              borderRadius: "50%",
-                              background: "rgba(0,0,0,0.75)",
-                              color: "#fff",
-                              border: "1px solid rgba(255,255,255,0.22)",
-                              fontSize: 13,
-                              cursor: "pointer",
-                              display: "grid",
-                              placeItems: "center"
-                            }}
-                          >
-                            ✕
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => thumbRef.current?.click()}
-                          style={{
-                            position: "absolute",
-                            right: 10,
-                            bottom: 10,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 6,
-                            padding: "7px 12px",
-                            borderRadius: 999,
-                            background: "rgba(15, 13, 24, 0.88)",
-                            backdropFilter: "blur(6px)",
-                            border: "1px solid rgba(167, 139, 250, 0.65)",
-                            color: "#fff",
-                            fontSize: 12,
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            boxShadow: "0 4px 14px rgba(0,0,0,0.55)"
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                            <circle cx="12" cy="13" r="4" />
-                          </svg>
-                          Change Thumbnail
-                        </button>
-                      </div>
-
-                      <div
-                        style={{
-                          padding: "10px 12px",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 10,
-                          borderTop: "1px solid #222232"
-                        }}
-                      >
-                        <Avatar
-                          id={userId || "preview"}
-                          name={creatorDisplayName}
-                          avatarUrl={userAvatarUrl || undefined}
-                          size={34}
-                        />
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div
-                            style={{
-                              fontSize: 13.5,
+                              left: 8,
+                              padding: "3px 8px",
+                              borderRadius: 999,
+                              background: "rgba(0,0,0,0.68)",
+                              color: "#e9d5ff",
+                              fontSize: 10.5,
                               fontWeight: 700,
-                              color: title.trim() ? "#fff" : "#71717a",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis"
+                              border: "1px solid rgba(167, 139, 250, 0.35)",
+                              pointerEvents: "none"
                             }}
                           >
-                            {title.trim() || "Your video title preview"}
-                          </div>
+                            {isShortPreview ? "Shorts 9:16" : "Video 16:9"}
+                          </span>
+
+                          {thumbPreview && !busy && (
+                            <button
+                              type="button"
+                              onClick={clearThumb}
+                              aria-label="Reset custom thumbnail"
+                              style={{
+                                position: "absolute",
+                                top: 8,
+                                right: 8,
+                                width: 28,
+                                height: 28,
+                                borderRadius: "50%",
+                                background: "rgba(0,0,0,0.75)",
+                                color: "#fff",
+                                border: "1px solid rgba(255,255,255,0.22)",
+                                fontSize: 13,
+                                cursor: "pointer",
+                                display: "grid",
+                                placeItems: "center",
+                                zIndex: 4
+                              }}
+                            >
+                              ✕
+                            </button>
+                          )}
+
+                          {/* Change Thumbnail button (visible & functional in BOTH 16:9 and 9:16 modes) */}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => thumbRef.current?.click()}
+                            style={{
+                              position: "absolute",
+                              right: isShortPreview ? 8 : 10,
+                              bottom: isShortPreview ? "auto" : 10,
+                              top: isShortPreview ? (thumbPreview && !busy ? 42 : 8) : "auto",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 5,
+                              padding: isShortPreview ? "5px 10px" : "7px 12px",
+                              borderRadius: 999,
+                              background: "rgba(15, 13, 24, 0.88)",
+                              backdropFilter: "blur(6px)",
+                              border: "1px solid rgba(167, 139, 250, 0.65)",
+                              color: "#fff",
+                              fontSize: isShortPreview ? 11 : 12,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              boxShadow: "0 4px 14px rgba(0,0,0,0.55)",
+                              zIndex: 4
+                            }}
+                          >
+                            <svg viewBox="0 0 24 24" width={isShortPreview ? 12 : 14} height={isShortPreview ? 12 : 14} fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                              <circle cx="12" cy="13" r="4" />
+                            </svg>
+                            Change Thumbnail
+                          </button>
+
+                          {/* Shorts mode bottom overlay preview (matches real Shorts feed) */}
+                          {isShortPreview && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                padding: "36px 12px 12px",
+                                background: "linear-gradient(to top, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.45) 55%, transparent 100%)",
+                                pointerEvents: "none",
+                                zIndex: 2
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 5 }}>
+                                <Avatar
+                                  id={userId || "preview"}
+                                  name={creatorDisplayName}
+                                  avatarUrl={userAvatarUrl || undefined}
+                                  size={24}
+                                />
+                                <span
+                                  style={{
+                                    fontSize: 11.5,
+                                    fontWeight: 600,
+                                    color: "#f4f4f5",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis"
+                                  }}
+                                >
+                                  {creatorHandle}
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 12.5,
+                                  fontWeight: 700,
+                                  lineHeight: 1.3,
+                                  color: title.trim() ? "#fff" : "#d4d4d8",
+                                  display: "-webkit-box",
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: "vertical",
+                                  overflow: "hidden",
+                                  textShadow: "0 1px 3px rgba(0,0,0,0.9)"
+                                }}
+                              >
+                                {title.trim() || "Your Short title preview"}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Long Video mode footer below 16:9 thumbnail */}
+                        {!isShortPreview && (
                           <div
                             style={{
-                              fontSize: 12,
-                              color: "#c4b5fd",
-                              marginTop: 1,
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis"
+                              padding: "10px 12px",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 10,
+                              borderTop: "1px solid #222232"
                             }}
                           >
-                            {creatorHandle}
-                            {uploadSource === "youtube" && youtubeVideoId
-                              ? ` · ${isYouTubeShortsUrl(youtubeUrl) ? "Short" : "Video"}`
-                              : ""}
+                            <Avatar
+                              id={userId || "preview"}
+                              name={creatorDisplayName}
+                              avatarUrl={userAvatarUrl || undefined}
+                              size={34}
+                            />
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  fontSize: 13.5,
+                                  fontWeight: 700,
+                                  color: title.trim() ? "#fff" : "#71717a",
+                                  whiteSpace: "nowrap",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis"
+                                }}
+                              >
+                                {title.trim() || "Your video title preview"}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "#c4b5fd",
+                                  marginTop: 1,
+                                  whiteSpace: "nowrap",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis"
+                                }}
+                              >
+                                {creatorHandle}
+                                {uploadSource === "youtube" && youtubeVideoId ? " · Video" : ""}
+                              </div>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     </div>
                   );
