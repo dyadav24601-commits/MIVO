@@ -32,6 +32,9 @@ type Props = {
   onTurnOffIncognito: () => void;
   subscriberCount?: number;
   onOpenMonetization?: () => void;
+  canInstallApp?: boolean;
+  onInstallApp?: () => void;
+  iosInstallHint?: boolean;
 };
 
 function cleanInitial(name: string): string {
@@ -129,7 +132,10 @@ export default function YouProfileTab({
   onOpenShort,
   onTurnOffIncognito,
   subscriberCount = 0,
-  onOpenMonetization
+  onOpenMonetization,
+  canInstallApp = false,
+  onInstallApp,
+  iosInstallHint = false
 }: Props) {
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [showLikedShortsList, setShowLikedShortsList] = useState(false);
@@ -859,6 +865,47 @@ export default function YouProfileTab({
           </div>
           <span style={{ color: "#c4b5fd", fontSize: 18 }}>›</span>
         </div>
+
+        {/* Install MIVO App (auto-hidden once installed) */}
+        {canInstallApp && onInstallApp && (
+          <div style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              onClick={onInstallApp}
+              style={{
+                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "11px 12px",
+                borderRadius: 12,
+                background: "linear-gradient(135deg, rgba(124,58,237,0.18) 0%, #14141f 100%)",
+                border: "1px solid rgba(124, 58, 237, 0.45)",
+                color: "#fff",
+                cursor: "pointer",
+                textAlign: "left"
+              }}
+            >
+              <img
+                src="/icons/mivo-icon.svg"
+                alt="MIVO"
+                style={{ width: 40, height: 40, borderRadius: 10, flex: "none" }}
+              />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 14.5, fontWeight: 700 }}>Install MIVO App</div>
+                <div style={{ fontSize: 12, color: "#c4b5fd", marginTop: 2 }}>
+                  Add to home screen for instant full-screen launch
+                </div>
+              </div>
+              <span style={{ color: "#c4b5fd", fontSize: 18 }}>›</span>
+            </button>
+            {iosInstallHint && (
+              <p style={{ margin: "8px 4px 0", fontSize: 12, color: "#d4d4d8", lineHeight: 1.45 }}>
+                On iPhone / iPad: tap <strong>Share</strong> in Safari, then choose <strong>Add to Home Screen</strong>.
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

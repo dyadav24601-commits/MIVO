@@ -1,13 +1,13 @@
 {
-  "name": "MIVO - Watch More. Share More.",
+  "name": "MIVO",
   "short_name": "MIVO",
   "description": "Watch, create and discover videos and Shorts on MIVO.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#0f0f0f",
-  "theme_color": "#8b5cf6",
+  "orientation": "portrait",
+  "background_color": "#0A0A0F",
+  "theme_color": "#0A0A0F",
   "lang": "en",
   "categories": ["entertainment", "video", "social"],
   "icons": [
@@ -34,6 +34,12 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    },
+    {
+      "src": "/icons/mivo-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }

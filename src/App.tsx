@@ -37,6 +37,7 @@ import {
   getYouTubeEmbedUrl,
   getYouTubeWatchUrl
 } from "./lib/youtube";
+import { usePwaInstall } from "./lib/usePwaInstall";
 import {
   loadSavedAccounts,
   loadSettings,
@@ -1408,6 +1409,14 @@ export default function App() {
   const thumbRef = useRef<HTMLInputElement>(null);
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const pwa = usePwaInstall();
+  const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem("mivo_install_dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   const youtubeVideoId = extractYouTubeVideoId(youtubeUrl);
@@ -4747,6 +4756,25 @@ export default function App() {
             </span>
             <span className="side-label">Monetization</span>
           </button>
+          {pwa.canInstall && (
+            <button
+              type="button"
+              title="Install App"
+              onClick={() => {
+                setMobileDrawerOpen(false);
+                pwa.promptInstall();
+              }}
+            >
+              <span style={{ display: "flex", flex: "none" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+              </span>
+              <span className="side-label" style={{ color: "#e9d5ff" }}>Install App</span>
+            </button>
+          )}
           {(!sideCollapsed || mobileDrawerOpen) && (
             <SiteFooter compact onOpenPage={openInfoPage} />
           )}
@@ -6769,6 +6797,9 @@ export default function App() {
             fmt={fmt}
             subscriberCount={mySubCount}
             onOpenMonetization={() => setShowMonetization(true)}
+            canInstallApp={pwa.canInstall}
+            onInstallApp={pwa.promptInstall}
+            iosInstallHint={pwa.iosHintOpen}
             onOpenAccounts={() => setShowAccountSwitcher(true)}
             onOpenNotifications={() => {
               setShowNotifs(n => !n);
@@ -6918,6 +6949,86 @@ export default function App() {
           }}
           onClose={() => setShowSettings(false)}
         />
+      )}
+
+      {showFeed && pwa.canInstall && !installBannerDismissed && (
+        <div
+          role="region"
+          aria-label="Install MIVO App"
+          style={{
+            position: "fixed",
+            left: 12,
+            right: 12,
+            bottom: "calc(72px + env(safe-area-inset-bottom, 0px))",
+            maxWidth: 480,
+            margin: "0 auto",
+            zIndex: 28,
+            background: "rgba(18, 16, 28, 0.96)",
+            backdropFilter: "blur(10px)",
+            border: "1px solid rgba(124, 58, 237, 0.55)",
+            borderRadius: 14,
+            padding: "10px 12px",
+            boxShadow: "0 10px 28px rgba(0,0,0,0.55)"
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <img
+              src="/icons/mivo-icon.svg"
+              alt="MIVO"
+              style={{ width: 36, height: 36, borderRadius: 9, flex: "none" }}
+            />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#fff" }}>
+                Install MIVO App
+              </div>
+              <div style={{ fontSize: 11.5, color: "#c4b5fd", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {pwa.isIos ? "Add to Home Screen for full-screen mode" : "Fast launch, no browser bar"}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={pwa.promptInstall}
+              style={{
+                background: "#7C3AED",
+                color: "#fff",
+                border: 0,
+                borderRadius: 999,
+                padding: "7px 13px",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+                flex: "none"
+              }}
+            >
+              Install
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss install banner"
+              onClick={() => {
+                setInstallBannerDismissed(true);
+                try { sessionStorage.setItem("mivo_install_dismissed", "1"); } catch {}
+              }}
+              style={{
+                background: "none",
+                border: 0,
+                color: "#a1a1aa",
+                fontSize: 16,
+                padding: "2px 4px",
+                cursor: "pointer",
+                flex: "none"
+              }}
+            >
+              ✕
+            </button>
+          </div>
+          {pwa.iosHintOpen && (
+            <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #2b2640", fontSize: 12, color: "#e4e4e7", lineHeight: 1.4 }}>
+              On iPhone / iPad: tap <strong>Share</strong> in Safari, then select <strong>Add to Home Screen</strong>.
+            </div>
+          )}
+        </div>
       )}
 
       <nav className="bottomnav" aria-label="Bottom navigation">
