@@ -178,7 +178,7 @@ export default function VideoAnalyticsModal({
         </div>
 
         {loading && (
-          <p className="an-empty" style={{ padding: "8px 0 12px", color: "#c4b5fd" }}>
+          <p className="an-empty" style={{ padding: "8px 0 12px", color: "#5B21B6" }}>
             Loading analytics...
           </p>
         )}
@@ -188,10 +188,10 @@ export default function VideoAnalyticsModal({
             style={{
               marginBottom: 12,
               padding: "10px 12px",
-              background: "#3a1d1d",
+              background: "#FEE2E2",
               border: "1px solid #ef4444",
               borderRadius: 10,
-              color: "#fecaca",
+              color: "#B91C1C",
               fontSize: 12.5
             }}
           >

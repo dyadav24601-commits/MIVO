@@ -137,10 +137,10 @@ const input: React.CSSProperties = {
   boxSizing: "border-box",
   padding: 12,
   marginTop: 10,
-  borderRadius: 8,
-  border: "1px solid #39394b",
-  background: "#171722",
-  color: "white"
+  borderRadius: 10,
+  border: "1px solid #DDD6FE",
+  background: "#FAF8FF",
+  color: "#0f0f0f"
 };
 
 const timeAgo = (date: string) => {
@@ -318,7 +318,8 @@ function FeedCard({
   onAnalytics,
   alwaysReadDuration,
   displayName,
-  avatarUrl
+  avatarUrl,
+  eager
 }: {
   video: Video;
   onOpen: (v: Video) => void;
@@ -328,12 +329,14 @@ function FeedCard({
   alwaysReadDuration?: boolean;
   displayName?: string;
   avatarUrl?: string;
+  eager?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const impressedRef = useRef(false);
 
   const [dur, setDur] = useState(0);
   const [autoThumb, setAutoThumb] = useState<string>("");
+  const [imgFailed, setImgFailed] = useState(false);
 
   const ytId = extractYouTubeVideoId(video.video_url);
   const { src: cleanThumbSrc, fallback: cleanThumbFallback } = resolveCleanThumbnail(
@@ -341,6 +344,10 @@ function FeedCard({
     video.video_url
   );
   const resolvedThumb = cleanThumbSrc || autoThumb || null;
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [video.id, video.thumbnail_url, video.video_url]);
 
   const captureFirstFrame = (v: HTMLVideoElement) => {
     if (video.thumbnail_url || ytId || autoThumb) return;
@@ -380,15 +387,78 @@ function FeedCard({
     return () => io.disconnect();
   }, [video.id]);
 
+  const renderFallback = () => (
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        background: "linear-gradient(135deg, #6D28D9 0%, #4F46E5 55%, #312E81 100%)",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "16px 20px",
+        textAlign: "center",
+        gap: 10,
+        position: "relative",
+        overflow: "hidden"
+      }}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 14,
+          background: "rgba(255,255,255,0.18)",
+          border: "1px solid rgba(255,255,255,0.3)",
+          display: "grid",
+          placeItems: "center",
+          backdropFilter: "blur(6px)"
+        }}
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="#ffffff" aria-hidden="true">
+          <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" />
+        </svg>
+      </div>
+      <div
+        style={{
+          color: "#ffffff",
+          fontSize: 13.5,
+          fontWeight: 700,
+          lineHeight: 1.3,
+          display: "-webkit-box",
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+          maxWidth: "90%",
+          textShadow: "0 1px 4px rgba(0,0,0,0.28)"
+        }}
+      >
+        {video.title}
+      </div>
+    </div>
+  );
+
   return (
     <article className="feedcard">
-      <div ref={boxRef} className="feedthumb" style={{ background: "#f2f2f2", borderRadius: 12 }} onClick={() => onOpen(video)}>
-        {resolvedThumb ? (
+      <div
+        ref={boxRef}
+        className="feedthumb"
+        style={{
+          background: "linear-gradient(135deg, #EDE9FE 0%, #DDD6FE 100%)",
+          borderRadius: 12,
+          overflow: "hidden"
+        }}
+        onClick={() => onOpen(video)}
+      >
+        {resolvedThumb && !imgFailed ? (
           <>
             <img
               src={resolvedThumb}
               alt={video.title}
-              loading="lazy"
+              loading={eager ? "eager" : "lazy"}
+              decoding={eager ? "sync" : "async"}
               style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
               onLoad={e => {
                 if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
@@ -398,6 +468,8 @@ function FeedCard({
               onError={e => {
                 if (cleanThumbFallback && e.currentTarget.src !== cleanThumbFallback) {
                   e.currentTarget.src = cleanThumbFallback;
+                } else {
+                  setImgFailed(true);
                 }
               }}
             />
@@ -413,7 +485,7 @@ function FeedCard({
               />
             )}
           </>
-        ) : !ytId ? (
+        ) : !ytId && !imgFailed ? (
           <video
             src={`${video.video_url}#t=0.5`}
             preload="metadata"
@@ -424,8 +496,11 @@ function FeedCard({
             onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
             onLoadedData={e => captureFirstFrame(e.currentTarget)}
             onSeeked={e => captureFirstFrame(e.currentTarget)}
+            onError={() => setImgFailed(true)}
           />
-        ) : null}
+        ) : (
+          renderFallback()
+        )}
         {!ytId && dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
       </div>
       <div className="feedrow">
@@ -3527,6 +3602,7 @@ export default function App() {
         <FeedCard
           key={v.id}
           video={v}
+          eager={i < 3}
           onOpen={x => openVideo(x)}
           onChannel={x => openChannel(x)}
           displayName={profileInfoOf(v.user_id, v.channel_name).name}
@@ -3554,11 +3630,12 @@ export default function App() {
       );
     }
   } else {
-    filteredVideos.forEach(v => {
+    filteredVideos.forEach((v, i) => {
       rows.push(
         <FeedCard
           key={v.id}
           video={v}
+          eager={i < 3}
           onOpen={x => openVideo(x)}
           onChannel={x => openChannel(x)}
           displayName={profileInfoOf(v.user_id, v.channel_name).name}
@@ -3606,16 +3683,16 @@ export default function App() {
   if (!supabase) {
     return (
       <div style={{
-        minHeight: "100vh", background: "#0f0f0f", color: "#fff",
+        minHeight: "100vh", background: "#FAF8FF", color: "#0F0F0F",
         display: "grid", placeItems: "center", padding: 24,
         fontFamily: "Roboto,Arial,sans-serif"
       }}>
         <div style={{
-          maxWidth: 520, background: "#171722", padding: 24,
-          borderRadius: 14, border: "1px solid #39394b"
+          maxWidth: 520, background: "#FFFFFF", border: "1px solid #E9D5FF", padding: 24,
+          borderRadius: 14, boxShadow: "0 8px 24px rgba(109,40,217,0.1)"
         }}>
-          <h2 style={{ color: "#a78bfa", marginTop: 0 }}>MIVO Setup अधूरा है</h2>
-          <p style={{ color: "#ddd", lineHeight: 1.6 }}>
+          <h2 style={{ color: "#6D28D9", marginTop: 0 }}>MIVO Setup अधूरा है</h2>
+          <p style={{ color: "#374151", lineHeight: 1.6 }}>
             <code>VITE_SUPABASE_URL</code> और <code>VITE_SUPABASE_ANON_KEY</code>{" "}
             environment variables सेट नहीं हैं या गलत हैं। कृपया Vercel या लोकल <code>.env.local</code>{" "}
             में इन्हें जोड़कर ऐप को दोबारा चालू करें।
@@ -3641,7 +3718,7 @@ export default function App() {
         fontFamily: "Roboto,Arial,sans-serif"
       }}
     >
-      {/* Crisp opaque white safe-area status bar cover so dark system icons stay crisp and nothing slides under */}
+      {/* Crisp opaque soft-lavender safe-area status bar cover so dark system icons stay crystal clear */}
       <div
         aria-hidden="true"
         style={{
@@ -3650,7 +3727,7 @@ export default function App() {
           left: 0,
           right: 0,
           height: "env(safe-area-inset-top, 0px)",
-          background: "#ffffff",
+          background: "#FAF8FF",
           zIndex: 60,
           pointerEvents: "none"
         }}
@@ -4972,130 +5049,168 @@ export default function App() {
         }
         .an-note code { color:#6d28d9; }
 
-        /* ===== Official YouTube Mobile Light Theme Overwrite ===== */
+        /* ===== MIVO Signature Royal Purple + Soft Lavender Light Theme ===== */
         body, #root, .layout, .main, .feed, .pad {
           background:#ffffff !important;
           color:#0f0f0f !important;
         }
-        .mivo-header {
-          background:#ffffff !important;
-          color:#0f0f0f !important;
-          border-bottom:1px solid #e5e5e5 !important;
+        .main {
+          padding:0 0 112px !important;
         }
-        .mivo-logo { color:#7C3AED !important; }
-        .topicon { color:#0f0f0f !important; }
-        .topicon:hover { background:#f2f2f2 !important; }
+        @media(max-width:768px) {
+          .main {
+            padding:0 0 calc(112px + env(safe-area-inset-bottom, 0px)) !important;
+          }
+        }
+        .mivo-header {
+          background:#FAF8FF !important;
+          color:#0f0f0f !important;
+          border-bottom:1px solid #E9D5FF !important;
+        }
+        .mivo-logo {
+          color:#6D28D9 !important;
+          display:inline-flex !important;
+          align-items:center !important;
+          gap:7px !important;
+          font-weight:800 !important;
+          letter-spacing:-0.4px !important;
+        }
+        .mivo-logo-badge {
+          width:28px;
+          height:28px;
+          border-radius:9px;
+          background:linear-gradient(135deg, #7C3AED, #4F46E5);
+          display:inline-grid;
+          place-items:center;
+          box-shadow:0 2px 8px rgba(109, 40, 217, 0.3);
+          flex:none;
+        }
+        .topicon { color:#5B21B6 !important; }
+        .topicon:hover { background:#F3E8FF !important; }
         .mivo-searchbar {
-          background:#ffffff !important;
-          border-bottom:1px solid #e5e5e5 !important;
+          background:#FAF8FF !important;
+          border-bottom:1px solid #E9D5FF !important;
         }
         .side {
           background:#ffffff !important;
-          border-right:1px solid #e5e5e5 !important;
+          border-right:1px solid #EDE9FE !important;
         }
-        .side button { color:#0f0f0f !important; }
-        .side button:hover { background:#f2f2f2 !important; color:#0f0f0f !important; }
-        .side button.selected { background:#f2f2f2 !important; color:#7C3AED !important; }
-        .side-backdrop { background:rgba(0,0,0,0.4) !important; }
+        .side button { color:#1f2937 !important; }
+        .side button:hover { background:#F5F3FF !important; color:#4C1D95 !important; }
+        .side button.selected { background:#EDE9FE !important; color:#6D28D9 !important; font-weight:600 !important; }
+        .side-backdrop { background:rgba(15,10,30,0.4) !important; }
         .tabs {
           background:#ffffff !important;
-          border-bottom:1px solid #e5e5e5 !important;
+          border-bottom:1px solid #EDE9FE !important;
         }
         .tabs button {
-          background:#f2f2f2 !important;
-          color:#0f0f0f !important;
-          border:1px solid #e5e5e5 !important;
+          background:#F3E8FF !important;
+          color:#4C1D95 !important;
+          border:1px solid #E9D5FF !important;
+          font-weight:500 !important;
         }
         .tabs button.on {
-          background:#0f0f0f !important;
+          background:#6D28D9 !important;
           color:#ffffff !important;
-          border-color:#0f0f0f !important;
+          border-color:#6D28D9 !important;
+          box-shadow:0 2px 8px rgba(109, 40, 217, 0.28) !important;
         }
         .tabs button.pluspill {
-          background:#7C3AED !important;
+          background:linear-gradient(135deg, #7C3AED, #4F46E5) !important;
           color:#ffffff !important;
-          border-color:#7C3AED !important;
+          border-color:transparent !important;
         }
         .feedthumb, .skel-box, .ch-vthumb {
-          background:#f2f2f2 !important;
+          background:#F5F3FF !important;
         }
         .feedtitle, .ch-name, .ch-topbar-name, .upnext-header {
           color:#0f0f0f !important;
         }
         .feedmeta, .ch-meta, .ch-email, .ch-vsub, .watch-meta-line, .mivo-filter-bar {
-          color:#606060 !important;
+          color:#6b7280 !important;
         }
-        .ch-link:hover, .watch-meta-ch:hover { color:#0f0f0f !important; }
+        .ch-link:hover, .watch-meta-ch:hover { color:#6D28D9 !important; }
         .shelfhead-title { color:#0f0f0f !important; }
         .shelfhead-btn, .mivo-clear-btn {
-          background:#f2f2f2 !important;
-          color:#0f0f0f !important;
-          border:1px solid #e5e5e5 !important;
+          background:#F3E8FF !important;
+          color:#4C1D95 !important;
+          border:1px solid #E9D5FF !important;
         }
-        .shelfhead-btn:hover { background:#e5e5e5 !important; }
-        .card-more { color:#606060 !important; }
-        .card-more:hover { background:#f2f2f2 !important; color:#0f0f0f !important; }
+        .shelfhead-btn:hover { background:#EDE9FE !important; }
+        .card-more { color:#6b7280 !important; }
+        .card-more:hover { background:#F3E8FF !important; color:#6D28D9 !important; }
+        .card-analytics-btn {
+          background:#F5F3FF !important;
+          color:#6D28D9 !important;
+          border:1px solid #DDD6FE !important;
+        }
         .dur {
-          background:rgba(0,0,0,0.82) !important;
+          background:rgba(15,10,30,0.82) !important;
           color:#ffffff !important;
         }
         .watch-meta-ch { color:#0f0f0f !important; }
-        .watch-more-btn { color:#0f0f0f !important; }
+        .watch-more-btn { color:#6D28D9 !important; }
         .watch-desc-box {
-          background:#f2f2f2 !important;
-          border:1px solid #e5e5e5 !important;
+          background:#F5F3FF !important;
+          border:1px solid #EDE9FE !important;
           color:#0f0f0f !important;
         }
-        .watch-desc-stats { color:#606060 !important; }
+        .watch-desc-stats { color:#5B21B6 !important; }
         .watch-sub-pill {
-          background:#0f0f0f !important;
+          background:#6D28D9 !important;
           color:#ffffff !important;
         }
         .watch-sub-pill.is-sub {
-          background:#f2f2f2 !important;
-          color:#0f0f0f !important;
-          border:1px solid #e5e5e5 !important;
+          background:#F3E8FF !important;
+          color:#4C1D95 !important;
+          border:1px solid #DDD6FE !important;
         }
         .pillbtn, .pillgroup {
-          background:#f2f2f2 !important;
-          color:#0f0f0f !important;
-          border:0 !important;
+          background:#F5F3FF !important;
+          color:#4C1D95 !important;
+          border:1px solid #EDE9FE !important;
         }
-        .pillgroup .pillbtn { background:transparent !important; color:#0f0f0f !important; }
-        .pillbtn.active { background:#ede9fe !important; color:#6d28d9 !important; }
-        .pillbtn.danger { background:#fee2e2 !important; color:#b91c1c !important; }
-        .pilldiv { background:#d4d4d8 !important; }
+        .pillgroup .pillbtn { background:transparent !important; color:#4C1D95 !important; border:0 !important; }
+        .pillbtn.active { background:#EDE9FE !important; color:#6D28D9 !important; border-color:#C4B5FD !important; }
+        .pillbtn.danger { background:#FEE2E2 !important; color:#B91C1C !important; border-color:#FECACA !important; }
+        .pilldiv { background:#DDD6FE !important; }
         .comments-preview {
-          background:#f2f2f2 !important;
-          border:1px solid #e5e5e5 !important;
+          background:#F5F3FF !important;
+          border:1px solid #EDE9FE !important;
           color:#0f0f0f !important;
         }
-        .comments-preview:hover { background:#e5e5e5 !important; }
+        .comments-preview:hover { background:#EDE9FE !important; }
         .comments-preview-body { color:#0f0f0f !important; }
-        .comments-preview-count { color:#606060 !important; }
+        .comments-preview-count { color:#6D28D9 !important; }
         .ch-page { background:#ffffff !important; color:#0f0f0f !important; }
         .ch-avatar-wrap { background:#ffffff !important; }
-        .ch-tabs { border-bottom:1px solid #e5e5e5 !important; }
-        .ch-tabs button { color:#606060 !important; }
-        .ch-tabs button.on { color:#0f0f0f !important; border-bottom-color:#0f0f0f !important; }
+        .ch-tabs { border-bottom:1px solid #EDE9FE !important; }
+        .ch-tabs button { color:#6b7280 !important; }
+        .ch-tabs button.on { color:#6D28D9 !important; border-bottom-color:#6D28D9 !important; }
         .ch-vtitle { color:#0f0f0f !important; }
-        .ch-sub-btn { background:#0f0f0f !important; color:#ffffff !important; }
-        .ch-sub-btn.is-sub { background:#f2f2f2 !important; color:#0f0f0f !important; border:1px solid #e5e5e5 !important; }
+        .ch-sub-btn { background:#6D28D9 !important; color:#ffffff !important; }
+        .ch-sub-btn.is-sub { background:#F3E8FF !important; color:#4C1D95 !important; border:1px solid #DDD6FE !important; }
         .bottomnav {
           background:#ffffff !important;
-          border-top:1px solid #e5e5e5 !important;
+          border-top:1px solid #EDE9FE !important;
           z-index:50 !important;
+          box-shadow:0 -2px 12px rgba(109, 40, 217, 0.06) !important;
         }
-        .bottomnav button { color:#606060 !important; }
-        .bottomnav button.on { color:#0f0f0f !important; }
+        .bottomnav button { color:#6b7280 !important; }
+        .bottomnav button.on { color:#6D28D9 !important; font-weight:600 !important; }
+        .bottomnav button.on .bn-label { color:#6D28D9 !important; }
         .plusbtn {
-          background:#f2f2f2 !important;
-          border:1.5px solid #e5e5e5 !important;
-          color:#0f0f0f !important;
+          background:linear-gradient(135deg, #7C3AED, #4F46E5) !important;
+          border:0 !important;
+          color:#ffffff !important;
+          width:44px !important;
+          height:44px !important;
+          border-radius:50% !important;
+          box-shadow:0 4px 12px rgba(109, 40, 217, 0.36) !important;
         }
         .mivo-toast {
-          background:#0f0f0f !important;
-          border:1px solid #0f0f0f !important;
+          background:#4C1D95 !important;
+          border:1px solid #6D28D9 !important;
           color:#ffffff !important;
         }
         .watch-player-wrap {
@@ -5115,13 +5230,13 @@ export default function App() {
         .yt-sheet {
           background:#ffffff !important;
           color:#0f0f0f !important;
-          border-top:1px solid #e5e5e5 !important;
+          border-top:1px solid #EDE9FE !important;
         }
-        .sheet-handle { background:#d4d4d8 !important; }
-        .yt-sheet-header { border-bottom:1px solid #e5e5e5 !important; }
+        .sheet-handle { background:#DDD6FE !important; }
+        .yt-sheet-header { border-bottom:1px solid #EDE9FE !important; }
         .yt-sheet-back, .yt-sheet-row { color:#0f0f0f !important; }
-        .yt-sheet-row:hover { background:#f2f2f2 !important; }
-        .yt-sheet-ico { color:#606060 !important; }
+        .yt-sheet-row:hover { background:#F5F3FF !important; }
+        .yt-sheet-ico { color:#6D28D9 !important; }
       `}</style>
 
       {!(playing && !miniPlayer) && !showYouTab && !showSettings && !shortsOpen && (
@@ -5142,7 +5257,12 @@ export default function App() {
             <Ic d={P.menu} size={22} />
           </button>
           <strong className="mivo-logo" onClick={() => go("Home")}>
-            MIVO
+            <span className="mivo-logo-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="#ffffff">
+                <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" />
+              </svg>
+            </span>
+            <span>MIVO</span>
           </strong>
         </div>
 
@@ -5195,7 +5315,7 @@ export default function App() {
             placeholder="Search videos, categories, channels..."
             style={{
               ...input, margin: 0, flex: 1, borderRadius: 20,
-              padding: "9px 14px", background: "#f2f2f2", color: "#0f0f0f", border: "1px solid #e5e5e5"
+              padding: "9px 14px", background: "#F5F3FF", color: "#0f0f0f", border: "1px solid #DDD6FE"
             }}
           />
           <button
@@ -5207,9 +5327,9 @@ export default function App() {
               width: 36,
               height: 36,
               borderRadius: "50%",
-              background: "#f2f2f2",
-              border: "1px solid #e5e5e5",
-              color: "#0f0f0f",
+              background: "#F3E8FF",
+              border: "1px solid #DDD6FE",
+              color: "#6D28D9",
               display: "grid",
               placeItems: "center",
               flex: "none",
@@ -5236,20 +5356,20 @@ export default function App() {
         <div style={{
           position: "fixed", top: 60, right: 10, zIndex: 50,
           width: 280, maxWidth: "calc(100vw - 20px)",
-          background: "#ffffff", border: "1px solid #e5e5e5",
-          borderRadius: 12, padding: 14, color: "#0f0f0f",
-          boxShadow: "0 8px 24px rgba(0,0,0,0.12)"
+          background: "#ffffff", border: "1px solid #E9D5FF",
+          borderRadius: 14, padding: 14, color: "#0f0f0f",
+          boxShadow: "0 10px 28px rgba(109, 40, 217, 0.14)"
         }}>
           <div style={{
             display: "flex", justifyContent: "space-between",
             alignItems: "center", marginBottom: 6
           }}>
-            <strong>Notifications</strong>
+            <strong style={{ color: "#4C1D95" }}>Notifications</strong>
             <button style={{
-              background: "none", border: 0, color: "#0f0f0f", fontSize: 18
+              background: "none", border: 0, color: "#5B21B6", fontSize: 18
             }} onClick={() => setShowNotifs(false)}>✕</button>
           </div>
-          <p style={{ color: "#606060", fontSize: 13, margin: 0 }}>
+          <p style={{ color: "#6b7280", fontSize: 13, margin: 0 }}>
             अभी कोई नई सूचना नहीं है।
           </p>
         </div>
@@ -5284,7 +5404,7 @@ export default function App() {
               aria-label="Close menu"
               onClick={() => setMobileDrawerOpen(false)}
               style={{
-                background: "#252535",
+                background: "#F3E8FF",
                 color: "#fff",
                 border: 0,
                 borderRadius: "50%",
@@ -5389,7 +5509,7 @@ export default function App() {
 
           {showAuth && (
             <section className="pad">
-              <div style={{ maxWidth: 440, margin: "12px auto", background: "#171722", padding: 22, borderRadius: 16, border: "1px solid #2d2d40" }}>
+              <div style={{ maxWidth: 440, margin: "12px auto", background: "#FFFFFF", padding: 22, borderRadius: 16, border: "1px solid #E9D5FF", boxShadow: "0 6px 24px rgba(109,40,217,0.08)" }}>
                 {/* Mode: RESET NEW PASSWORD */}
                 {authMode === "reset" && (
                   <form
@@ -5777,7 +5897,7 @@ export default function App() {
                 style={{
                   maxWidth: 560,
                   margin: "0 auto",
-                  background: "#171722",
+                  background: "#FFFFFF",
                   border: "1px solid #2e2e3d",
                   padding: 18,
                   borderRadius: 16
@@ -5801,7 +5921,7 @@ export default function App() {
                       setShowUpload(false);
                     }}
                     style={{
-                      background: "#252535",
+                      background: "#F3E8FF",
                       color: "#fff",
                       border: 0,
                       borderRadius: "50%",
@@ -5825,7 +5945,7 @@ export default function App() {
                     gridTemplateColumns: "1fr 1fr",
                     gap: 8,
                     marginBottom: 10,
-                    background: "#12101d",
+                    background: "#F5F3FF",
                     padding: 4,
                     borderRadius: 12,
                     border: "1px solid rgba(124, 58, 237, 0.35)"
@@ -5894,7 +6014,7 @@ export default function App() {
                     gridTemplateColumns: "1fr 1fr",
                     gap: 8,
                     marginBottom: 14,
-                    background: "#0f0f17",
+                    background: "#FAF8FF",
                     padding: 4,
                     borderRadius: 12,
                     border: "1px solid #2b2b3d"
@@ -5975,7 +6095,7 @@ export default function App() {
                         style={{
                           width: "100%",
                           maxWidth: isShortPreview ? 236 : "100%",
-                          background: "#0d0d14",
+                          background: "#F5F3FF",
                           border: "1px solid rgba(124, 58, 237, 0.42)",
                           borderRadius: isShortPreview ? 16 : 14,
                           overflow: "hidden",
@@ -5988,7 +6108,7 @@ export default function App() {
                             position: "relative",
                             width: "100%",
                             aspectRatio: isShortPreview ? "9 / 16" : "16 / 9",
-                            background: "#09090f",
+                            background: "#EDE9FE",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
@@ -6323,7 +6443,7 @@ export default function App() {
                 {aiPack && (
                   <div style={{
                     marginTop: 10, padding: 12, borderRadius: 10,
-                    background: "#1c1630", border: "1px solid #4c3a80",
+                    background: "#F5F3FF", border: "1px solid #DDD6FE",
                     fontSize: 13
                   }}>
                     {aiPack.chapters.length > 0 && (
@@ -6334,7 +6454,7 @@ export default function App() {
                         }}>
                           {aiPack.chapters.map(c => (
                             <span key={c.time} style={{
-                              background: "#272727", borderRadius: 14,
+                              background: "#F3E8FF", borderRadius: 14,
                               padding: "4px 10px", color: "#ddd"
                             }}>
                               {fmtStamp(c.time)} · {c.label}
@@ -6351,7 +6471,7 @@ export default function App() {
                       }}>
                         {aiPack.hashtags.map(tag => (
                           <span key={tag} style={{
-                            background: "#272727", borderRadius: 14,
+                            background: "#F3E8FF", borderRadius: 14,
                             padding: "4px 10px", color: "#c4b5fd"
                           }}>
                             {tag}
@@ -6456,7 +6576,7 @@ export default function App() {
                       width: "100%",
                       height: 8,
                       borderRadius: 999,
-                      background: "#262637",
+                      background: "#F3E8FF",
                       overflow: "hidden"
                     }}>
                       <div style={{
@@ -6501,7 +6621,7 @@ export default function App() {
                     type="button"
                     style={{
                       ...button,
-                      background: "#30303d",
+                      background: "#EDE9FE", color: "#4C1D95",
                       margin: 0,
                       borderRadius: 22,
                       padding: "11px 18px"
@@ -6557,7 +6677,7 @@ export default function App() {
               </div>
 
               {!miniPlayer && (
-              <div style={{ position: "relative", zIndex: 1, background: "#ffffff", color: "#0f0f0f", paddingBottom: "calc(110px + env(safe-area-inset-bottom, 0px))" }}>
+              <div style={{ position: "relative", zIndex: 1, background: "#ffffff", color: "#0f0f0f", paddingBottom: "calc(112px + env(safe-area-inset-bottom, 0px))" }}>
               <div className="pad">
                 <h2 style={{ margin: "0 0 6px", fontSize: 18, lineHeight: 1.3 }}>
                   {playing.title}
@@ -6681,7 +6801,7 @@ export default function App() {
                         onClick={() => openChannel(playing)}
                         style={{
                           display: "inline-flex", alignItems: "center", gap: 8,
-                          background: "none", border: 0, color: "#fff", padding: 0, fontWeight: 600, fontSize: 13
+                          background: "none", border: 0, color: "#0F0F0F", padding: 0, fontWeight: 600, fontSize: 13
                         }}
                       >
                         <Avatar
@@ -6888,7 +7008,7 @@ export default function App() {
                 display: "grid", placeItems: "center"
               } : undefined}
             >
-              <div style={{ maxWidth: 550, width: "100%", background: "#171722", padding: 20, borderRadius: 14 }}>
+              <div style={{ maxWidth: 550, width: "100%", background: "#FFFFFF", border: "1px solid #E9D5FF", padding: 20, borderRadius: 14, boxShadow: "0 10px 28px rgba(109,40,217,0.12)" }}>
                 {(() => {
                   const selectedPl = playlists.find(p => p.id === activePlaylistId) || null;
                   if (selectedPl) {
@@ -6900,7 +7020,7 @@ export default function App() {
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
                           <h2 style={{ margin: 0 }}>{selectedPl.name}</h2>
                           <button
-                            style={{ ...button, background: "#30303d", margin: 0, padding: "7px 14px" }}
+                            style={{ ...button, background: "#EDE9FE", color: "#4C1D95", margin: 0, padding: "7px 14px" }}
                             onClick={() => { setActivePlaylistId(null); setPlaylistVideoIds([]); }}
                           >
                             ‹ All Playlists
@@ -6908,7 +7028,7 @@ export default function App() {
                         </div>
 
                         {playlistBusy ? (
-                          <div style={{ height: 64, borderRadius: 10, background: "#16161C" }} aria-hidden="true" />
+                          <div style={{ height: 64, borderRadius: 10, background: "#F5F3FF" }} aria-hidden="true" />
                         ) : plVideos.length === 0 ? (
                           <p style={{ color: "#aaa", fontSize: 13 }}>इस playlist में अभी कोई वीडियो नहीं है।</p>
                         ) : (
@@ -6922,7 +7042,7 @@ export default function App() {
                                   justifyContent: "space-between",
                                   gap: 10,
                                   padding: 10,
-                                  background: "#252535",
+                                  background: "#F3E8FF",
                                   borderRadius: 10
                                 }}
                               >
@@ -6943,7 +7063,7 @@ export default function App() {
                                 </div>
                                 <button
                                   type="button"
-                                  style={{ ...button, background: "#3b2230", color: "#fecaca", margin: 0, padding: "6px 10px", fontSize: 12 }}
+                                  style={{ ...button, background: "#FEE2E2", color: "#B91C1C", margin: 0, padding: "6px 10px", fontSize: 12 }}
                                   onClick={() => removeFromPlaylist(selectedPl.id, v.id)}
                                 >
                                   Remove
@@ -6954,7 +7074,7 @@ export default function App() {
                         )}
 
                         <button
-                          style={{ ...button, background: "#30303d", marginTop: 14 }}
+                          style={{ ...button, background: "#EDE9FE", color: "#4C1D95", marginTop: 14 }}
                           onClick={() => setShowPlaylists(false)}
                         >
                           Back
@@ -6987,7 +7107,7 @@ export default function App() {
                             key={p.id}
                             style={{
                               padding: 12,
-                              background: "#252535",
+                              background: "#F3E8FF",
                               marginTop: 10,
                               borderRadius: 10,
                               display: "flex",
@@ -7007,7 +7127,7 @@ export default function App() {
                             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                               <button
                                 type="button"
-                                style={{ ...button, background: "#36364a", margin: 0, padding: "6px 12px", fontSize: 12 }}
+                                style={{ ...button, background: "#EDE9FE", color: "#4C1D95", margin: 0, padding: "6px 12px", fontSize: 12 }}
                                 onClick={() => openPlaylist(p.id)}
                               >
                                 Open
@@ -7025,7 +7145,7 @@ export default function App() {
 
                               <button
                                 type="button"
-                                style={{ ...button, background: "#3b2230", color: "#fecaca", margin: 0, padding: "6px 10px", fontSize: 12 }}
+                                style={{ ...button, background: "#FEE2E2", color: "#B91C1C", margin: 0, padding: "6px 10px", fontSize: 12 }}
                                 onClick={() => deletePlaylist(p.id)}
                               >
                                 Delete
@@ -7035,7 +7155,7 @@ export default function App() {
                         ))
                       )}
 
-                      <button style={{ ...button, background: "#30303d", marginTop: 14 }}
+                      <button style={{ ...button, background: "#EDE9FE", color: "#4C1D95", marginTop: 14 }}
                         onClick={() => setShowPlaylists(false)}>
                         Back
                       </button>
@@ -7056,7 +7176,7 @@ export default function App() {
                 <div className="pad">
                   <div style={{
                     display: "flex", flexDirection: "column", gap: 14,
-                    background: "#171722", border: "1px solid #2e2e3d",
+                    background: "#FFFFFF", border: "1px solid #E9D5FF",
                     padding: 18, borderRadius: 14
                   }}>
                     {userId ? (
@@ -7081,7 +7201,7 @@ export default function App() {
                             </button>
                             <button
                               type="button"
-                              style={{ ...button, margin: 0, background: "#30303d", padding: "8px 14px" }}
+                              style={{ ...button, margin: 0, background: "#EDE9FE", color: "#4C1D95", padding: "8px 14px" }}
                               onClick={logOut}
                             >
                               Logout
@@ -7093,20 +7213,20 @@ export default function App() {
                           display: "grid",
                           gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
                           gap: 10,
-                          borderTop: "1px solid #272736",
+                          borderTop: "1px solid #EDE9FE",
                           paddingTop: 12
                         }}>
-                          <div style={{ background: "#1e1e2b", borderRadius: 10, padding: 10, textAlign: "center" }}>
-                            <div style={{ fontSize: 18, fontWeight: 700, color: "#c4b5fd" }}>{fmt(mySubCount)}</div>
-                            <div style={{ fontSize: 11, color: "#a1a1aa", marginTop: 2 }}>Subscribers</div>
+                          <div style={{ background: "#F5F3FF", border: "1px solid #EDE9FE", borderRadius: 10, padding: 10, textAlign: "center" }}>
+                            <div style={{ fontSize: 18, fontWeight: 700, color: "#6D28D9" }}>{fmt(mySubCount)}</div>
+                            <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2 }}>Subscribers</div>
                           </div>
-                          <div style={{ background: "#1e1e2b", borderRadius: 10, padding: 10, textAlign: "center" }}>
-                            <div style={{ fontSize: 18, fontWeight: 700, color: "#fff" }}>{myVideos.length}</div>
-                            <div style={{ fontSize: 11, color: "#a1a1aa", marginTop: 2 }}>Videos</div>
+                          <div style={{ background: "#F5F3FF", border: "1px solid #EDE9FE", borderRadius: 10, padding: 10, textAlign: "center" }}>
+                            <div style={{ fontSize: 18, fontWeight: 700, color: "#0F0F0F" }}>{myVideos.length}</div>
+                            <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2 }}>Videos</div>
                           </div>
-                          <div style={{ background: "#1e1e2b", borderRadius: 10, padding: 10, textAlign: "center" }}>
-                            <div style={{ fontSize: 18, fontWeight: 700, color: "#fff" }}>{fmt(myTotalViews)}</div>
-                            <div style={{ fontSize: 11, color: "#a1a1aa", marginTop: 2 }}>Total Views</div>
+                          <div style={{ background: "#F5F3FF", border: "1px solid #EDE9FE", borderRadius: 10, padding: 10, textAlign: "center" }}>
+                            <div style={{ fontSize: 18, fontWeight: 700, color: "#0F0F0F" }}>{fmt(myTotalViews)}</div>
+                            <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2 }}>Total Views</div>
                           </div>
                         </div>
                       </>
@@ -7276,7 +7396,7 @@ export default function App() {
                 Comments <span style={{ color: "#a78bfa", fontSize: 14 }}>{comments.length}</span>
               </strong>
               <button
-                style={{ background: "none", border: 0, color: "#fff", fontSize: 22 }}
+                style={{ background: "none", border: 0, color: "#4C1D95", fontSize: 22 }}
                 onClick={() => setShowComments(false)}>
                 ✕
               </button>
@@ -7336,7 +7456,7 @@ export default function App() {
               borderTop: "1px solid #2b2b38"
             }}>
               <input
-                style={{ ...input, marginTop: 0, background: "#272734", borderRadius: 22, padding: "10px 14px" }}
+                style={{ ...input, marginTop: 0, background: "#F5F3FF", border: "1px solid #DDD6FE", color: "#0F0F0F", borderRadius: 22, padding: "10px 14px" }}
                 placeholder="Add a comment..."
                 value={commentText}
                 onChange={e => setCommentText(e.target.value)}
@@ -7421,16 +7541,16 @@ export default function App() {
             onSubmit={submitReport}
             style={{
               width: "100%", maxWidth: 440,
-              background: "#171722", border: "1px solid #39394b",
-              borderRadius: 14, padding: 20, color: "#fff"
+              background: "#FFFFFF", border: "1px solid #E9D5FF",
+              borderRadius: 14, padding: 20, color: "#0F0F0F", boxShadow: "0 12px 32px rgba(109,40,217,0.16)"
             }}
           >
             <h3 style={{ margin: "0 0 8px" }}>⚑ Report Video</h3>
-            <p style={{ margin: "0 0 10px", fontSize: 13, color: "#a1a1aa" }}>
+            <p style={{ margin: "0 0 10px", fontSize: 13, color: "#6B7280" }}>
               {target()?.title}
             </p>
 
-            <label style={{ fontSize: 13, color: "#d4d4d8" }}>कारण चुनें:</label>
+            <label style={{ fontSize: 13, color: "#374151" }}>कारण चुनें:</label>
             <select
               style={input}
               value={reportReason}
@@ -7460,7 +7580,7 @@ export default function App() {
               <button type="submit" style={button}>Report भेजें</button>
               <button
                 type="button"
-                style={{ ...button, background: "#30303d" }}
+                style={{ ...button, background: "#F3E8FF", color: "#4C1D95", border: "1px solid #DDD6FE" }}
                 onClick={() => setShowReport(false)}
               >
                 बंद करें
@@ -7479,12 +7599,12 @@ export default function App() {
           <div className="yt-sheet" onClick={e => e.stopPropagation()}>
             <div className="sheet-handle" />
             <div className="yt-sheet-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 18px 12px" }}>
-              <span style={{ fontSize: 17, fontWeight: 700, color: "#fff" }}>Create</span>
+              <span style={{ fontSize: 17, fontWeight: 700, color: "#4C1D95" }}>Create</span>
               <button
                 type="button"
                 aria-label="Close create menu"
                 onClick={() => setShowCreateSheet(false)}
-                style={{ background: "none", border: 0, color: "#fff", fontSize: 19, cursor: "pointer", padding: 4 }}
+                style={{ background: "none", border: 0, color: "#5B21B6", fontSize: 19, cursor: "pointer", padding: 4 }}
               >
                 ✕
               </button>
@@ -7495,7 +7615,7 @@ export default function App() {
               className="yt-sheet-row"
               onClick={() => openUploadWithKind("short")}
             >
-              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#c4b5fd" }}>
+              <span className="yt-sheet-ico" style={{ background: "#F3E8FF", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#6D28D9" }}>
                 <ShortsIcon size={20} />
               </span>
               <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
@@ -7509,7 +7629,7 @@ export default function App() {
               className="yt-sheet-row"
               onClick={() => openUploadWithKind("long")}
             >
-              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#c4b5fd" }}>
+              <span className="yt-sheet-ico" style={{ background: "#F3E8FF", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#6D28D9" }}>
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 16V4m0 0l-4 4m4-4l4 4" />
                   <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
@@ -7526,7 +7646,7 @@ export default function App() {
               className="yt-sheet-row"
               onClick={openRecorder}
             >
-              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#f87171" }}>
+              <span className="yt-sheet-ico" style={{ background: "#FEE2E2", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#DC2626" }}>
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M23 7l-7 5 7 5V7z" />
                   <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
@@ -7543,7 +7663,7 @@ export default function App() {
               className="yt-sheet-row"
               onClick={openPostComposer}
             >
-              <span className="yt-sheet-ico" style={{ background: "#2a1f45", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#c4b5fd" }}>
+              <span className="yt-sheet-ico" style={{ background: "#F3E8FF", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#6D28D9" }}>
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 20h9" />
                   <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
@@ -7610,7 +7730,7 @@ export default function App() {
       )}
 
       {showYouTab && userId && !selectedChannel && !playing && !shortsOpen && !showUpload && !showAuth && !showPlaylists && (
-        <div style={{ position: "fixed", inset: 0, bottom: 56, zIndex: 25, overflowY: "auto", background: "#0f0f0f" }}>
+        <div style={{ position: "fixed", inset: 0, bottom: 56, zIndex: 25, overflowY: "auto", background: "#FFFFFF" }}>
           <YouProfileTab
             userId={userId}
             userEmail={userEmail}
@@ -7794,12 +7914,12 @@ export default function App() {
             maxWidth: 480,
             margin: "0 auto",
             zIndex: 28,
-            background: "rgba(18, 16, 28, 0.96)",
+            background: "rgba(250, 248, 255, 0.97)",
             backdropFilter: "blur(10px)",
-            border: "1px solid rgba(124, 58, 237, 0.55)",
+            border: "1px solid #DDD6FE",
             borderRadius: 14,
             padding: "10px 12px",
-            boxShadow: "0 10px 28px rgba(0,0,0,0.55)"
+            boxShadow: "0 10px 28px rgba(109,40,217,0.16)"
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -7809,10 +7929,10 @@ export default function App() {
               style={{ width: 36, height: 36, borderRadius: 9, flex: "none" }}
             />
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#fff" }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#4C1D95" }}>
                 Install MIVO App
               </div>
-              <div style={{ fontSize: 11.5, color: "#c4b5fd", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              <div style={{ fontSize: 11.5, color: "#6B7280", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {pwa.isIos ? "Add to Home Screen for full-screen mode" : "Fast launch, no browser bar"}
               </div>
             </div>
@@ -7855,7 +7975,7 @@ export default function App() {
             </button>
           </div>
           {pwa.iosHintOpen && (
-            <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #2b2640", fontSize: 12, color: "#e4e4e7", lineHeight: 1.4 }}>
+            <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #EDE9FE", fontSize: 12, color: "#4C1D95", lineHeight: 1.4 }}>
               On iPhone / iPad: tap <strong>Share</strong> in Safari, then select <strong>Add to Home Screen</strong>.
             </div>
           )}

@@ -223,7 +223,7 @@ export default function CommunityPostModal({
             <div style={{ fontSize: 14.5, fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {displayName}
             </div>
-            <div style={{ fontSize: 12, color: "#a1a1aa" }}>Community post · Public</div>
+            <div style={{ fontSize: 12, color: "#6B7280" }}>Community post · Public</div>
           </div>
         </div>
 
@@ -239,21 +239,21 @@ export default function CommunityPostModal({
             marginTop: 6,
             padding: 12,
             borderRadius: 12,
-            border: "1px solid #39394b",
-            background: "#13131f",
-            color: "#fff",
+            border: "1px solid #DDD6FE",
+            background: "#FAF8FF",
+            color: "#0F0F0F",
             fontSize: 14.5,
             lineHeight: 1.5,
             resize: "vertical",
             fontFamily: "inherit"
           }}
         />
-        <div style={{ textAlign: "right", fontSize: 11.5, color: "#8e8ea0", marginTop: 4 }}>
+        <div style={{ textAlign: "right", fontSize: 11.5, color: "#6B7280", marginTop: 4 }}>
           {content.length}/2000
         </div>
 
         {previewUrl && (
-          <div style={{ position: "relative", marginTop: 10, borderRadius: 12, overflow: "hidden", border: "1px solid #39394b", background: "#09090f" }}>
+          <div style={{ position: "relative", marginTop: 10, borderRadius: 12, overflow: "hidden", border: "1px solid #DDD6FE", background: "#F5F3FF" }}>
             <img
               src={previewUrl}
               alt="Post attachment preview"
@@ -274,7 +274,7 @@ export default function CommunityPostModal({
                   top: 8,
                   right: 8,
                   background: "rgba(15,15,20,0.82)",
-                  color: "#fff",
+                  color: "#0F0F0F",
                   border: 0,
                   borderRadius: 16,
                   padding: "4px 10px",
@@ -304,9 +304,9 @@ export default function CommunityPostModal({
             disabled={busy}
             onClick={() => fileRef.current?.click()}
             style={{
-              background: "#252535",
-              color: "#d8b4fe",
-              border: "1px solid #4c3a80",
+              background: "#F3E8FF",
+              color: "#6D28D9",
+              border: "1px solid #C4B5FD",
               borderRadius: 20,
               padding: "8px 14px",
               fontSize: 13,
@@ -324,11 +324,11 @@ export default function CommunityPostModal({
             </svg>
             {imageFile ? "Change photo" : "Add photo"}
           </button>
-          <span style={{ fontSize: 11.5, color: "#8e8ea0" }}>Max 5 MB</span>
+          <span style={{ fontSize: 11.5, color: "#6B7280" }}>Max 5 MB</span>
         </div>
 
         {errorMsg && (
-          <p style={{ color: "#f87171", fontSize: 12.5, lineHeight: 1.5, marginTop: 10 }}>
+          <p style={{ color: "#DC2626", fontSize: 12.5, lineHeight: 1.5, marginTop: 10 }}>
             {errorMsg}
           </p>
         )}
@@ -357,8 +357,8 @@ export default function CommunityPostModal({
             disabled={busy}
             onClick={onClose}
             style={{
-              background: "#2d2d3a",
-              color: "#fff",
+              background: "#F3E8FF",
+              color: "#0F0F0F",
               border: 0,
               borderRadius: 22,
               padding: "11px 18px",

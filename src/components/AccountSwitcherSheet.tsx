@@ -57,12 +57,12 @@ export default function AccountSwitcherSheet({
           className="yt-sheet-header"
           style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 18px 12px" }}
         >
-          <span style={{ fontSize: 17, fontWeight: 700, color: "#fff" }}>Switch accounts</span>
+          <span style={{ fontSize: 17, fontWeight: 700, color: "#0F0F0F" }}>Switch accounts</span>
           <button
             type="button"
             aria-label="Close switch accounts"
             onClick={onClose}
-            style={{ background: "none", border: 0, color: "#fff", fontSize: 18, cursor: "pointer" }}
+            style={{ background: "none", border: 0, color: "#0F0F0F", fontSize: 18, cursor: "pointer" }}
           >
             ✕
           </button>
@@ -77,8 +77,8 @@ export default function AccountSwitcherSheet({
               gap: 12,
               padding: "10px 18px",
               background: "rgba(139, 92, 246, 0.12)",
-              borderTop: "1px solid #2b2b3d",
-              borderBottom: "1px solid #2b2b3d"
+              borderTop: "1px solid #EDE9FE",
+              borderBottom: "1px solid #EDE9FE"
             }}
           >
             {activeUser.avatarUrl ? (
@@ -109,7 +109,7 @@ export default function AccountSwitcherSheet({
               <div style={{ fontSize: 14.5, fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {activeUser.name}
               </div>
-              <div style={{ fontSize: 12, color: "#a1a1aa", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              <div style={{ fontSize: 12, color: "#6B7280", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {activeUser.email}
               </div>
             </div>
@@ -138,8 +138,8 @@ export default function AccountSwitcherSheet({
                     width: 32,
                     height: 32,
                     borderRadius: "50%",
-                    background: "#3c3163",
-                    color: "#fff",
+                    background: "#DDD6FE",
+                    color: "#0F0F0F",
                     display: "inline-grid",
                     placeItems: "center",
                     fontSize: 14,
@@ -152,12 +152,12 @@ export default function AccountSwitcherSheet({
             </span>
             <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
               <span style={{ fontWeight: 600 }}>{acc.name}</span>
-              <span style={{ fontSize: 12, color: "#a1a1aa" }}>{acc.email}</span>
+              <span style={{ fontSize: 12, color: "#6B7280" }}>{acc.email}</span>
             </span>
           </button>
         ))}
 
-        <div style={{ height: 1, background: "#2b2b3d", margin: "6px 0" }} />
+        <div style={{ height: 1, background: "#EDE9FE", margin: "6px 0" }} />
 
         <button type="button" className="yt-sheet-row" onClick={onAddAccount}>
           <span className="yt-sheet-ico">

@@ -129,9 +129,9 @@ export default function AIStudioPanel({
           <span
             style={{
               fontSize: 11,
-              color: remainingToday === 0 ? "#fca5a5" : "#c4b5fd",
-              background: "#26203b",
-              border: "1px solid #4c3a80",
+              color: remainingToday === 0 ? "#B91C1C" : "#5B21B6",
+              background: "#F3E8FF",
+              border: "1px solid #C4B5FD",
               borderRadius: 999,
               padding: "2px 8px"
             }}
@@ -141,7 +141,7 @@ export default function AIStudioPanel({
         </div>
         <button
           type="button"
-          style={{ background: "none", border: 0, color: "#fff", fontSize: 18 }}
+          style={{ background: "none", border: 0, color: "#0F0F0F", fontSize: 18 }}
           onClick={onClose}
           aria-label="Close AI Studio"
         >
@@ -175,10 +175,10 @@ export default function AIStudioPanel({
             style={{
               flex: 1,
               minWidth: 0,
-              background: "#13131f",
-              border: "1px solid #4c3a80",
+              background: "#FAF8FF",
+              border: "1px solid #C4B5FD",
               borderRadius: 10,
-              color: "#fff",
+              color: "#0F0F0F",
               padding: "9px 12px",
               fontSize: 13.5
             }}
@@ -203,7 +203,7 @@ export default function AIStudioPanel({
       )}
 
       {busy && (
-        <p style={{ color: "#c4b5fd", fontSize: 13, marginTop: 12 }}>
+        <p style={{ color: "#5B21B6", fontSize: 13, marginTop: 12 }}>
           AI जवाब तैयार कर रहा है...
         </p>
       )}
@@ -214,16 +214,16 @@ export default function AIStudioPanel({
             marginTop: 12,
             padding: 12,
             borderRadius: 10,
-            background: setupRequired ? "#23193b" : "#3a1d1d",
+            background: setupRequired ? "#F3E8FF" : "#FEE2E2",
             border: `1px solid ${setupRequired ? "#7c3aed" : "#ef4444"}`,
-            color: setupRequired ? "#e9d5ff" : "#fecaca",
+            color: setupRequired ? "#4C1D95" : "#B91C1C",
             fontSize: 13,
             lineHeight: 1.5
           }}
         >
           <div>{error}</div>
           {setupRequired && (
-            <div style={{ marginTop: 6, color: "#c4b5fd", fontSize: 12 }}>
+            <div style={{ marginTop: 6, color: "#5B21B6", fontSize: 12 }}>
               सुरक्षा के लिए API key सिर्फ server (`/api/ai`) पर रहती है, browser code में नहीं।
             </div>
           )}
@@ -236,9 +236,9 @@ export default function AIStudioPanel({
             marginTop: 12,
             padding: 12,
             borderRadius: 10,
-            background: "#141221",
-            border: "1px solid #3c3163",
-            color: "#f4f4f5",
+            background: "#FAF8FF",
+            border: "1px solid #DDD6FE",
+            color: "#0F0F0F",
             fontSize: 13.5,
             lineHeight: 1.6,
             whiteSpace: "pre-wrap"
@@ -250,7 +250,7 @@ export default function AIStudioPanel({
 
       {aiPack && aiPack.chapters.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ fontSize: 12, color: "#c4b5fd", marginBottom: 6 }}>
+          <div style={{ fontSize: 12, color: "#5B21B6", marginBottom: 6 }}>
             Quick Chapters (Local) — टैप करके सीधे उसी समय पर जाएँ
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -271,8 +271,8 @@ export default function AIStudioPanel({
             onClick={onSavePack}
             style={{
               marginTop: 10,
-              background: "#30303d",
-              color: "#fff",
+              background: "#EDE9FE",
+              color: "#0F0F0F",
               border: 0,
               borderRadius: 8,
               padding: "7px 12px",

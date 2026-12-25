@@ -66,7 +66,7 @@ function Ico({ d }: { d: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
-      style={{ flex: "none", color: "#d4d4d8" }}
+      style={{ flex: "none", color: "#374151" }}
     >
       <path d={d} />
     </svg>
@@ -94,7 +94,7 @@ function Toggle({
         height: 24,
         borderRadius: 999,
         border: 0,
-        background: checked ? "#8b5cf6" : "#3a3a4a",
+        background: checked ? "#8b5cf6" : "#D1D5DB",
         position: "relative",
         cursor: "pointer",
         flex: "none",
@@ -175,7 +175,7 @@ export default function SettingsPage({
     width: "100%",
     background: "none",
     border: 0,
-    color: "#fff",
+    color: "#0F0F0F",
     padding: "13px 16px",
     fontSize: 15,
     textAlign: "left",
@@ -192,8 +192,8 @@ export default function SettingsPage({
   };
 
   const cardStyle: React.CSSProperties = {
-    background: "#171722",
-    border: "1px solid #2e2e40",
+    background: "#FFFFFF",
+    border: "1px solid #E9D5FF",
     borderRadius: 12,
     padding: 14,
     margin: "12px 16px"
@@ -203,9 +203,9 @@ export default function SettingsPage({
     width: "100%",
     padding: "11px 12px",
     borderRadius: 10,
-    border: "1px solid #39394b",
-    background: "#11111a",
-    color: "#fff",
+    border: "1px solid #DDD6FE",
+    background: "#FAF8FF",
+    color: "#0F0F0F",
     fontSize: 14,
     marginTop: 6,
     fontFamily: "inherit"
@@ -361,8 +361,8 @@ export default function SettingsPage({
         position: "fixed",
         inset: 0,
         zIndex: 85,
-        background: "#0f0f0f",
-        color: "#fff",
+        background: "#FFFFFF",
+        color: "#0F0F0F",
         overflowY: "auto",
         paddingBottom: 40
       }}
@@ -377,16 +377,16 @@ export default function SettingsPage({
           alignItems: "center",
           gap: 10,
           padding: "12px 14px",
-          background: "rgba(15,15,15,0.96)",
+          background: "rgba(250, 248, 255, 0.96)",
           backdropFilter: "blur(8px)",
-          borderBottom: "1px solid #222230"
+          borderBottom: "1px solid #EDE9FE"
         }}
       >
         <button
           type="button"
           onClick={handleBack}
           aria-label="Back"
-          style={{ background: "none", border: 0, color: "#fff", fontSize: 22, cursor: "pointer", padding: "2px 6px" }}
+          style={{ background: "none", border: 0, color: "#0F0F0F", fontSize: 22, cursor: "pointer", padding: "2px 6px" }}
         >
           ←
         </button>
@@ -416,13 +416,13 @@ export default function SettingsPage({
           <button type="button" style={rowStyle} onClick={() => setView("languages")}>
             <Ico d="M5 8l6 6 M4 14l6-6 2-3 M2 5h12 M7 2h1 M22 22l-5-10-5 10 M14 18h6" />
             <span style={{ flex: 1 }}>Languages</span>
-            <span style={{ fontSize: 12.5, color: "#a1a1aa" }}>{settings.language === "hi" ? "हिन्दी" : "English"}</span>
+            <span style={{ fontSize: 12.5, color: "#6B7280" }}>{settings.language === "hi" ? "हिन्दी" : "English"}</span>
           </button>
 
           <button type="button" style={rowStyle} onClick={() => setView("time")}>
             <Ico d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2" />
             <span style={{ flex: 1 }}>Time management</span>
-            <span style={{ fontSize: 12.5, color: "#a1a1aa" }}>{watchMinToday}m today</span>
+            <span style={{ fontSize: 12.5, color: "#6B7280" }}>{watchMinToday}m today</span>
           </button>
 
           <button type="button" style={rowStyle} onClick={() => setView("notifications")}>
@@ -470,7 +470,7 @@ export default function SettingsPage({
             <span>Try experimental new features</span>
           </button>
 
-          <div style={{ height: 1, background: "#222230", margin: "8px 0" }} />
+          <div style={{ height: 1, background: "#EDE9FE", margin: "8px 0" }} />
 
           {/* Section 2: Video and audio preferences */}
           <div style={sectionHeader}>Video and audio preferences</div>
@@ -515,7 +515,7 @@ export default function SettingsPage({
             <span>Watch on TV</span>
           </button>
 
-          <div style={{ height: 1, background: "#222230", margin: "8px 0" }} />
+          <div style={{ height: 1, background: "#EDE9FE", margin: "8px 0" }} />
 
           {/* Section 3: Help and policy */}
           <div style={sectionHeader}>Help and policy</div>
@@ -545,14 +545,14 @@ export default function SettingsPage({
       {/* Sub-views */}
       {view === "general" && (
         <div style={cardStyle}>
-          <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "#d4d4d8" }}>
+          <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "#374151" }}>
             Manage your profile name, photo, and MIVO app appearance.
           </p>
           <button type="button" style={primaryBtn} onClick={onEditProfile}>
             Edit profile (Name &amp; Photo)
           </button>
-          <div style={{ marginTop: 16, fontSize: 13, color: "#a1a1aa" }}>
-            Theme: <strong style={{ color: "#e9d5ff" }}>MIVO Dark Purple (default)</strong>
+          <div style={{ marginTop: 16, fontSize: 13, color: "#6B7280" }}>
+            Theme: <strong style={{ color: "#4C1D95" }}>MIVO Dark Purple (default)</strong>
           </div>
         </div>
       )}
@@ -560,14 +560,14 @@ export default function SettingsPage({
       {view === "account" && (
         <div style={cardStyle}>
           <div style={{ fontSize: 14, fontWeight: 700 }}>{userName || "Guest"}</div>
-          <div style={{ fontSize: 12.5, color: "#a1a1aa", marginBottom: 14 }}>{userEmail ? maskEmail(userEmail) : "Not logged in"}</div>
+          <div style={{ fontSize: 12.5, color: "#6B7280", marginBottom: 14 }}>{userEmail ? maskEmail(userEmail) : "Not logged in"}</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <button type="button" style={primaryBtn} onClick={onOpenAccountSwitcher}>
               Switch accounts
             </button>
             <button
               type="button"
-              style={{ ...primaryBtn, background: "#272736" }}
+              style={{ ...primaryBtn, background: "#F3E8FF", color: "#4C1D95", border: "1px solid #DDD6FE" }}
               disabled={resetBusy}
               onClick={triggerReset}
             >
@@ -575,16 +575,16 @@ export default function SettingsPage({
             </button>
             <button
               type="button"
-              style={{ ...primaryBtn, background: "#3b2230", color: "#fecaca" }}
+              style={{ ...primaryBtn, background: "#FEE2E2", color: "#B91C1C" }}
               onClick={onLogout}
             >
               Logout
             </button>
-            <p style={{ margin: "6px 0 0", fontSize: 12, color: "#a1a1aa" }}>
+            <p style={{ margin: "6px 0 0", fontSize: 12, color: "#6B7280" }}>
               To permanently delete your account, please contact support via Send feedback — account deletion requires manual verification for safety.
             </p>
           </div>
-          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#c4b5fd" }}>{statusMsg}</p>}
+          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#5B21B6" }}>{statusMsg}</p>}
         </div>
       )}
 
@@ -593,7 +593,7 @@ export default function SettingsPage({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
             <div>
               <div style={{ fontWeight: 700, fontSize: 14.5 }}>Restricted / Child Mode</div>
-              <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 2 }}>
+              <div style={{ fontSize: 12.5, color: "#6B7280", marginTop: 2 }}>
                 Helps hide mature or sensitive content on this device.
               </div>
             </div>
@@ -618,10 +618,10 @@ export default function SettingsPage({
                 justifyContent: "space-between",
                 width: "100%",
                 padding: "12px 10px",
-                background: settings.language === lang ? "#2a1f45" : "none",
-                border: "1px solid #2e2e40",
+                background: settings.language === lang ? "#EDE9FE" : "none",
+                border: "1px solid #E9D5FF",
                 borderRadius: 10,
-                color: "#fff",
+                color: "#0F0F0F",
                 marginBottom: 8,
                 cursor: "pointer",
                 fontSize: 14
@@ -637,9 +637,9 @@ export default function SettingsPage({
       {view === "time" && (
         <div style={cardStyle}>
           <div style={{ fontSize: 14, marginBottom: 12 }}>
-            Daily watch time today: <strong style={{ color: "#e9d5ff" }}>{watchMinToday} minutes</strong>
+            Daily watch time today: <strong style={{ color: "#4C1D95" }}>{watchMinToday} minutes</strong>
           </div>
-          <label style={{ fontSize: 13, color: "#a1a1aa", display: "block" }}>
+          <label style={{ fontSize: 13, color: "#6B7280", display: "block" }}>
             Remind me to take a break
             <select
               style={inputStyle}
@@ -671,10 +671,10 @@ export default function SettingsPage({
 
       {view === "billing" && (
         <div style={cardStyle}>
-          <div style={{ fontSize: 13, color: "#a1a1aa", marginBottom: 10 }}>
+          <div style={{ fontSize: 13, color: "#6B7280", marginBottom: 10 }}>
             Save your preferred payout method for when your channel reaches Monetization milestones.
           </div>
-          <label style={{ fontSize: 13, color: "#d4d4d8", display: "block" }}>
+          <label style={{ fontSize: 13, color: "#374151", display: "block" }}>
             Payout method
             <select
               style={inputStyle}
@@ -686,7 +686,7 @@ export default function SettingsPage({
             </select>
           </label>
           {settings.payoutMethod === "upi" ? (
-            <label style={{ fontSize: 13, color: "#d4d4d8", display: "block", marginTop: 10 }}>
+            <label style={{ fontSize: 13, color: "#374151", display: "block", marginTop: 10 }}>
               UPI ID
               <input
                 style={inputStyle}
@@ -696,7 +696,7 @@ export default function SettingsPage({
               />
             </label>
           ) : (
-            <label style={{ fontSize: 13, color: "#d4d4d8", display: "block", marginTop: 10 }}>
+            <label style={{ fontSize: 13, color: "#374151", display: "block", marginTop: 10 }}>
               Bank Name / Account Label
               <input
                 style={inputStyle}
@@ -706,7 +706,7 @@ export default function SettingsPage({
               />
             </label>
           )}
-          <p style={{ fontSize: 11.5, color: "#9ca3af", marginTop: 10 }}>
+          <p style={{ fontSize: 11.5, color: "#6B7280", marginTop: 10 }}>
             Stored locally as draft preference until live payout verification opens.
           </p>
         </div>
@@ -724,7 +724,7 @@ export default function SettingsPage({
           </div>
           <button
             type="button"
-            style={{ ...primaryBtn, background: "#3b2230", color: "#fecaca" }}
+            style={{ ...primaryBtn, background: "#FEE2E2", color: "#B91C1C" }}
             onClick={() => {
               onClearWatchHistory();
               setStatusMsg("Watch history cleared.");
@@ -732,13 +732,13 @@ export default function SettingsPage({
           >
             Clear watch history ({historyCount})
           </button>
-          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#c4b5fd" }}>{statusMsg}</p>}
+          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#5B21B6" }}>{statusMsg}</p>}
         </div>
       )}
 
       {view === "data" && (
         <div style={cardStyle}>
-          <div style={{ fontSize: 13.5, color: "#d4d4d8", lineHeight: 1.6 }}>
+          <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6 }}>
             <div><strong>Account:</strong> {userEmail ? maskEmail(userEmail) : "Not logged in"}</div>
             <div><strong>Watch history entries:</strong> {historyCount}</div>
             <div><strong>Recovery status:</strong> {userEmail ? "Email verified/linked" : "Sign in to enable"}</div>
@@ -746,13 +746,13 @@ export default function SettingsPage({
           <button type="button" style={{ ...primaryBtn, marginTop: 14 }} onClick={downloadMyData}>
             Download my data (.json)
           </button>
-          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#c4b5fd" }}>{statusMsg}</p>}
+          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#5B21B6" }}>{statusMsg}</p>}
         </div>
       )}
 
       {view === "likeness" && (
         <div style={cardStyle}>
-          <p style={{ margin: "0 0 10px", fontSize: 13, color: "#d4d4d8" }}>
+          <p style={{ margin: "0 0 10px", fontSize: 13, color: "#374151" }}>
             Report unauthorized AI face-swap clones or re-uploads of your videos.
           </p>
           <input
@@ -796,7 +796,7 @@ export default function SettingsPage({
       {view === "connected" && (
         <div style={cardStyle}>
           <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>Google Account</div>
-          <div style={{ fontSize: 13, color: "#a1a1aa" }}>
+          <div style={{ fontSize: 13, color: "#6B7280" }}>
             Signed in as: {userEmail ? maskEmail(userEmail) : "Not connected"}
           </div>
         </div>
@@ -807,7 +807,7 @@ export default function SettingsPage({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <div style={{ fontWeight: 700, fontSize: 14.5 }}>Try beta MIVO features</div>
-              <div style={{ fontSize: 12.5, color: "#a1a1aa" }}>Early access to upcoming creator &amp; player tools.</div>
+              <div style={{ fontSize: 12.5, color: "#6B7280" }}>Early access to upcoming creator &amp; player tools.</div>
             </div>
             <Toggle checked={settings.experimentalFeatures} label="Beta features" onChange={v => onUpdateSettings({ experimentalFeatures: v })} />
           </div>
@@ -830,10 +830,10 @@ export default function SettingsPage({
                 justifyContent: "space-between",
                 width: "100%",
                 padding: "12px 10px",
-                background: settings.qualityPref === opt.id ? "#2a1f45" : "none",
-                border: "1px solid #2e2e40",
+                background: settings.qualityPref === opt.id ? "#EDE9FE" : "none",
+                border: "1px solid #E9D5FF",
                 borderRadius: 10,
-                color: "#fff",
+                color: "#0F0F0F",
                 marginBottom: 8,
                 cursor: "pointer"
               }}
@@ -864,7 +864,7 @@ export default function SettingsPage({
             <span>Enable captions by default</span>
             <Toggle checked={settings.captionsEnabled} label="Captions" onChange={v => onUpdateSettings({ captionsEnabled: v })} />
           </div>
-          <label style={{ fontSize: 13, color: "#a1a1aa", display: "block" }}>
+          <label style={{ fontSize: 13, color: "#6B7280", display: "block" }}>
             Caption text size
             <select
               style={inputStyle}
@@ -884,7 +884,7 @@ export default function SettingsPage({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <div style={{ fontWeight: 700 }}>Data saving mode</div>
-              <div style={{ fontSize: 12.5, color: "#a1a1aa" }}>Reduce quality &amp; limit downloads on mobile data.</div>
+              <div style={{ fontSize: 12.5, color: "#6B7280" }}>Reduce quality &amp; limit downloads on mobile data.</div>
             </div>
             <Toggle checked={settings.dataSaving} label="Data saving mode" onChange={v => onUpdateSettings({ dataSaving: v })} />
           </div>
@@ -893,13 +893,13 @@ export default function SettingsPage({
 
       {view === "downloads" && (
         <div style={cardStyle}>
-          <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "#d4d4d8" }}>
+          <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "#374151" }}>
             Manage cached offline assets stored on this device.
           </p>
-          <button type="button" style={{ ...primaryBtn, background: "#3b2230", color: "#fecaca" }} onClick={clearOfflineCache}>
+          <button type="button" style={{ ...primaryBtn, background: "#FEE2E2", color: "#B91C1C" }} onClick={clearOfflineCache}>
             Clear offline cache
           </button>
-          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#c4b5fd" }}>{statusMsg}</p>}
+          {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#5B21B6" }}>{statusMsg}</p>}
         </div>
       )}
 
@@ -923,7 +923,7 @@ export default function SettingsPage({
 
       {view === "tv" && (
         <div style={cardStyle}>
-          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: "#d4d4d8" }}>
+          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: "#374151" }}>
             To watch MIVO on your TV, open your browser&apos;s Cast / Screen Mirroring menu and select your smart TV or Chromecast device on the same Wi-Fi network.
           </p>
         </div>
@@ -931,12 +931,12 @@ export default function SettingsPage({
 
       {view === "help" && (
         <div style={cardStyle}>
-          <h3 style={{ margin: "0 0 8px", fontSize: 15, color: "#e9d5ff" }}>Account Recovery &amp; Login</h3>
-          <p style={{ margin: "0 0 12px", fontSize: 13, color: "#d4d4d8", lineHeight: 1.55 }}>
+          <h3 style={{ margin: "0 0 8px", fontSize: 15, color: "#4C1D95" }}>Account Recovery &amp; Login</h3>
+          <p style={{ margin: "0 0 12px", fontSize: 13, color: "#374151", lineHeight: 1.55 }}>
             Use &ldquo;Account &amp; Recovery&rdquo; or &ldquo;Forgot password&rdquo; on the Login screen to receive a reset link via email.
           </p>
-          <h3 style={{ margin: "0 0 8px", fontSize: 15, color: "#e9d5ff" }}>Monetization Rules</h3>
-          <p style={{ margin: "0 0 12px", fontSize: 13, color: "#d4d4d8", lineHeight: 1.55 }}>
+          <h3 style={{ margin: "0 0 8px", fontSize: 15, color: "#4C1D95" }}>Monetization Rules</h3>
+          <p style={{ margin: "0 0 12px", fontSize: 13, color: "#374151", lineHeight: 1.55 }}>
             Shorts unlock at 500 Subs + 5,000 Shorts Views; Long Videos unlock at 1,000 Subs + 3,000 Watch Hours.
           </p>
           <button type="button" style={primaryBtn} onClick={onOpenTerms}>
@@ -947,7 +947,7 @@ export default function SettingsPage({
 
       {view === "feedback" && (
         <form style={cardStyle} onSubmit={submitFeedback}>
-          <label style={{ fontSize: 13, color: "#d4d4d8", display: "block" }}>
+          <label style={{ fontSize: 13, color: "#374151", display: "block" }}>
             Describe your feedback or issue
             <textarea
               style={{ ...inputStyle, minHeight: 110, resize: "vertical" }}
@@ -963,14 +963,14 @@ export default function SettingsPage({
               type="file"
               accept="image/*"
               onChange={e => setFbFile(e.target.files?.[0] || null)}
-              style={{ fontSize: 12.5, color: "#a1a1aa" }}
+              style={{ fontSize: 12.5, color: "#6B7280" }}
             />
           </div>
           <button type="submit" disabled={fbBusy} style={{ ...primaryBtn, marginTop: 14, opacity: fbBusy ? 0.65 : 1 }}>
             {fbBusy ? "Sending..." : "Send feedback"}
           </button>
           {fbMsg && (
-            <p style={{ marginTop: 10, fontSize: 13, color: fbMsg.toLowerCase().includes("error") ? "#fca5a5" : "#c4b5fd" }}>
+            <p style={{ marginTop: 10, fontSize: 13, color: fbMsg.toLowerCase().includes("error") ? "#B91C1C" : "#5B21B6" }}>
               {fbMsg}
             </p>
           )}
@@ -980,16 +980,16 @@ export default function SettingsPage({
       {view === "about" && (
         <div style={cardStyle}>
           <div style={{ fontSize: 20, fontWeight: 800, color: "#a78bfa" }}>MIVO</div>
-          <div style={{ fontSize: 13, color: "#a1a1aa", marginTop: 4 }}>App Version: 1.0.0</div>
-          <p style={{ fontSize: 13, color: "#d4d4d8", lineHeight: 1.6, marginTop: 12 }}>
+          <div style={{ fontSize: 13, color: "#6B7280", marginTop: 4 }}>App Version: 1.0.0</div>
+          <p style={{ fontSize: 13, color: "#374151", lineHeight: 1.6, marginTop: 12 }}>
             Watch, create, and discover videos and Shorts on MIVO.
           </p>
-          <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #2e2e40", fontSize: 13.5, color: "#e9d5ff" }}>
+          <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #E9D5FF", fontSize: 13.5, color: "#4C1D95" }}>
             🇮🇳 Founded &amp; Created by <strong>Dipchend</strong>
           </div>
           <button
             type="button"
-            style={{ ...primaryBtn, background: "#272736", marginTop: 14 }}
+            style={{ ...primaryBtn, background: "#F3E8FF", color: "#4C1D95", border: "1px solid #DDD6FE", marginTop: 14 }}
             onClick={() => (onOpenPrivacy ? onOpenPrivacy() : onOpenTerms())}
           >
             Privacy &amp; Terms of Service

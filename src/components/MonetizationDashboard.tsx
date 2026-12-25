@@ -128,8 +128,8 @@ export default function MonetizationDashboard({
         position: "fixed",
         inset: 0,
         zIndex: 96,
-        background: "#0c0c12",
-        color: "#f4f4f5",
+        background: "#FFFFFF",
+        color: "#0F0F0F",
         overflowY: "auto",
         WebkitOverflowScrolling: "touch"
       }}
@@ -144,9 +144,9 @@ export default function MonetizationDashboard({
           alignItems: "center",
           justifyContent: "space-between",
           padding: "calc(10px + env(safe-area-inset-top, 0px)) 14px 10px",
-          background: "rgba(12, 12, 18, 0.94)",
+          background: "rgba(250, 248, 255, 0.96)",
           backdropFilter: "blur(10px)",
-          borderBottom: "1px solid #222230"
+          borderBottom: "1px solid #EDE9FE"
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -158,9 +158,9 @@ export default function MonetizationDashboard({
               width: 36,
               height: 36,
               borderRadius: "50%",
-              background: "#1b1b28",
-              border: "1px solid #2e2e42",
-              color: "#fff",
+              background: "#F3E8FF",
+              border: "1px solid #E9D5FF",
+              color: "#0F0F0F",
               display: "grid",
               placeItems: "center",
               cursor: "pointer"
@@ -171,13 +171,13 @@ export default function MonetizationDashboard({
             </svg>
           </button>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 16, fontWeight: 800, color: "#fff" }}>MIVO Studio</span>
+            <span style={{ fontSize: 16, fontWeight: 800, color: "#0F0F0F" }}>MIVO Studio</span>
             <span
               style={{
                 fontSize: 10.5,
                 fontWeight: 700,
                 color: "#ddd6fe",
-                background: "rgba(124, 58, 237, 0.25)",
+                background: "#EDE9FE",
                 border: "1px solid rgba(124, 58, 237, 0.5)",
                 padding: "2px 8px",
                 borderRadius: 999
@@ -199,7 +199,7 @@ export default function MonetizationDashboard({
         {/* Header Section */}
         <section
           style={{
-            background: "linear-gradient(135deg, rgba(124,58,237,0.22) 0%, rgba(30,27,54,0.85) 60%, rgba(17,17,26,0.95) 100%)",
+            background: "linear-gradient(135deg, #EDE9FE 0%, #F5F3FF 60%, #FFFFFF 100%)",
             border: "1px solid rgba(124,58,237,0.38)",
             borderRadius: 18,
             padding: "22px 18px",
@@ -216,7 +216,7 @@ export default function MonetizationDashboard({
               display: "grid",
               placeItems: "center",
               marginBottom: 12,
-              boxShadow: "0 8px 20px rgba(124, 58, 237, 0.35)"
+              boxShadow: "0 8px 20px rgba(124, 58, 237, 0.18)"
             }}
           >
             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
@@ -224,17 +224,17 @@ export default function MonetizationDashboard({
               <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
             </svg>
           </div>
-          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: "#fff", letterSpacing: "-0.02em" }}>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: "#0F0F0F", letterSpacing: "-0.02em" }}>
             Earn on MIVO
           </h1>
-          <p style={{ margin: "6px 0 0", fontSize: 13.5, lineHeight: 1.5, color: "#d4d4d8" }}>
+          <p style={{ margin: "6px 0 0", fontSize: 13.5, lineHeight: 1.5, color: "#374151" }}>
             Turn your passion into income with the MIVO Creator Partner Program
           </p>
         </section>
 
         {/* Ways to Earn (Locked Feature Cards) */}
         <section style={{ marginBottom: 22 }}>
-          <h2 style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 700, color: "#fff" }}>
+          <h2 style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 700, color: "#0F0F0F" }}>
             Ways to Earn
           </h2>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -244,8 +244,8 @@ export default function MonetizationDashboard({
                 <article
                   key={card.id}
                   style={{
-                    background: "#151520",
-                    border: "1px solid #282838",
+                    background: "#FFFFFF",
+                    border: "1px solid #EDE9FE",
                     borderRadius: 14,
                     padding: "14px"
                   }}
@@ -256,9 +256,9 @@ export default function MonetizationDashboard({
                         width: 42,
                         height: 42,
                         borderRadius: 12,
-                        background: "rgba(124, 58, 237, 0.16)",
+                        background: "#F3E8FF",
                         border: "1px solid rgba(124, 58, 237, 0.32)",
-                        color: "#c4b5fd",
+                        color: "#5B21B6",
                         display: "grid",
                         placeItems: "center",
                         flex: "none"
@@ -268,7 +268,7 @@ export default function MonetizationDashboard({
                     </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                        <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: "#fff" }}>
+                        <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: "#0F0F0F" }}>
                           {card.title}
                         </h3>
                         <span
@@ -277,9 +277,9 @@ export default function MonetizationDashboard({
                             alignItems: "center",
                             gap: 4,
                             fontSize: 11,
-                            color: "#a1a1aa",
-                            background: "#1f1f2e",
-                            border: "1px solid #303044",
+                            color: "#6B7280",
+                            background: "#F3E8FF",
+                            border: "1px solid #DDD6FE",
                             borderRadius: 999,
                             padding: "2px 8px"
                           }}
@@ -291,7 +291,7 @@ export default function MonetizationDashboard({
                           Locked
                         </span>
                       </div>
-                      <p style={{ margin: "4px 0 10px", fontSize: 12.8, lineHeight: 1.45, color: "#b4b4c4" }}>
+                      <p style={{ margin: "4px 0 10px", fontSize: 12.8, lineHeight: 1.45, color: "#4B5563" }}>
                         {card.subtitle}
                       </p>
                       <button
@@ -301,8 +301,8 @@ export default function MonetizationDashboard({
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 4,
-                          background: "rgba(124, 58, 237, 0.14)",
-                          border: "1px solid rgba(124, 58, 237, 0.42)",
+                          background: "#F3E8FF",
+                          border: "1px solid #DDD6FE",
                           color: "#ddd6fe",
                           borderRadius: 999,
                           padding: "4px 10px",
@@ -314,7 +314,7 @@ export default function MonetizationDashboard({
                         <span>{isOpen ? "Hide details" : "Learn more"}</span>
                       </button>
                       {isOpen && (
-                        <p style={{ margin: "10px 0 0", fontSize: 12.5, lineHeight: 1.5, color: "#d4d4d8", paddingTop: 10, borderTop: "1px solid #262636" }}>
+                        <p style={{ margin: "10px 0 0", fontSize: 12.5, lineHeight: 1.5, color: "#374151", paddingTop: 10, borderTop: "1px solid #EDE9FE" }}>
                           {card.detail}
                         </p>
                       )}
@@ -329,29 +329,29 @@ export default function MonetizationDashboard({
         {/* Eligibility Progress Section */}
         <section
           style={{
-            background: "#151520",
-            border: "1px solid #282838",
+            background: "#FFFFFF",
+            border: "1px solid #EDE9FE",
             borderRadius: 16,
             padding: "16px",
             marginBottom: 20
           }}
         >
-          <h2 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 700, color: "#fff" }}>
+          <h2 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 700, color: "#0F0F0F" }}>
             How do I join?
           </h2>
-          <p style={{ margin: "0 0 16px", fontSize: 12.5, color: "#a1a1aa" }}>
+          <p style={{ margin: "0 0 16px", fontSize: 12.5, color: "#6B7280" }}>
             Reach both milestones below to unlock your Partner Program application.
           </p>
 
           {/* Subscribers */}
           <div style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 13.5, marginBottom: 6 }}>
-              <span style={{ fontWeight: 600, color: "#f4f4f5" }}>Subscribers</span>
-              <span style={{ fontWeight: 700, color: subsDone ? "#4ade80" : "#ddd6fe" }}>
+              <span style={{ fontWeight: 600, color: "#0F0F0F" }}>Subscribers</span>
+              <span style={{ fontWeight: 700, color: subsDone ? "#16A34A" : "#ddd6fe" }}>
                 {fmt(safeSubs)} / {SUB_GOAL}
               </span>
             </div>
-            <div style={{ height: 8, borderRadius: 999, background: "#252536", overflow: "hidden" }}>
+            <div style={{ height: 8, borderRadius: 999, background: "#EDE9FE", overflow: "hidden" }}>
               <div
                 style={{
                   width: `${subPct}%`,
@@ -367,12 +367,12 @@ export default function MonetizationDashboard({
           {/* Public Views */}
           <div style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 13.5, marginBottom: 6 }}>
-              <span style={{ fontWeight: 600, color: "#f4f4f5" }}>Public Views</span>
-              <span style={{ fontWeight: 700, color: viewsDone ? "#4ade80" : "#ddd6fe" }}>
+              <span style={{ fontWeight: 600, color: "#0F0F0F" }}>Public Views</span>
+              <span style={{ fontWeight: 700, color: viewsDone ? "#16A34A" : "#ddd6fe" }}>
                 {fmt(safeViews)} / 1,000
               </span>
             </div>
-            <div style={{ height: 8, borderRadius: 999, background: "#252536", overflow: "hidden" }}>
+            <div style={{ height: 8, borderRadius: 999, background: "#EDE9FE", overflow: "hidden" }}>
               <div
                 style={{
                   width: `${viewPct}%`,
@@ -393,7 +393,7 @@ export default function MonetizationDashboard({
               justifyContent: "space-between",
               gap: 10,
               paddingTop: 12,
-              borderTop: "1px solid #262636",
+              borderTop: "1px solid #EDE9FE",
               fontSize: 13
             }}
           >
@@ -404,9 +404,9 @@ export default function MonetizationDashboard({
                   width: 22,
                   height: 22,
                   borderRadius: "50%",
-                  background: "rgba(34, 197, 94, 0.16)",
+                  background: "#DCFCE7",
                   border: "1px solid rgba(34, 197, 94, 0.45)",
-                  color: "#4ade80",
+                  color: "#16A34A",
                   display: "grid",
                   placeItems: "center",
                   flex: "none"
@@ -416,9 +416,9 @@ export default function MonetizationDashboard({
                   <path d="M20 6L9 17l-5-5" />
                 </svg>
               </span>
-              <span style={{ fontWeight: 600, color: "#f4f4f5" }}>Channel Guidelines</span>
+              <span style={{ fontWeight: 600, color: "#0F0F0F" }}>Channel Guidelines</span>
             </div>
-            <span style={{ fontSize: 12, fontWeight: 600, color: "#4ade80", textAlign: "right" }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "#16A34A", textAlign: "right" }}>
               Active • No community strikes
             </span>
           </div>
@@ -432,9 +432,9 @@ export default function MonetizationDashboard({
               width: "100%",
               padding: "14px 16px",
               borderRadius: 14,
-              background: "rgba(34, 197, 94, 0.14)",
+              background: "#DCFCE7",
               border: "1px solid rgba(34, 197, 94, 0.45)",
-              color: "#86efac",
+              color: "#15803D",
               fontSize: 14.5,
               fontWeight: 700,
               textAlign: "center",
@@ -455,12 +455,12 @@ export default function MonetizationDashboard({
               border: 0,
               fontSize: 15,
               fontWeight: 700,
-              color: isEligible ? "#fff" : "#71717a",
+              color: isEligible ? "#fff" : "#6B7280",
               background: isEligible
                 ? "linear-gradient(90deg, #7C3AED 0%, #6D28D9 100%)"
-                : "#242430",
+                : "#EDE9FE",
               cursor: isEligible ? "pointer" : "not-allowed",
-              boxShadow: isEligible ? "0 8px 24px rgba(124, 58, 237, 0.35)" : "none"
+              boxShadow: isEligible ? "0 8px 24px rgba(124, 58, 237, 0.18)" : "none"
             }}
           >
             Apply Now
@@ -468,7 +468,7 @@ export default function MonetizationDashboard({
         )}
 
         {!isEligible && !submitted && (
-          <p style={{ margin: "10px 0 0", textAlign: "center", fontSize: 12, color: "#71717a" }}>
+          <p style={{ margin: "10px 0 0", textAlign: "center", fontSize: 12, color: "#6B7280" }}>
             Reach 100 subscribers and 1,000 public views to unlock &ldquo;Apply Now&rdquo;.
           </p>
         )}

@@ -229,7 +229,7 @@ export default function VoiceSearchModal({
         position: "fixed",
         inset: 0,
         zIndex: 110,
-        background: "rgba(6, 6, 12, 0.88)",
+        background: "rgba(15, 10, 30, 0.45)",
         backdropFilter: "blur(8px)",
         WebkitBackdropFilter: "blur(8px)",
         display: "flex",
@@ -251,12 +251,12 @@ export default function VoiceSearchModal({
         style={{
           width: "100%",
           maxWidth: 380,
-          background: "#13131d",
-          border: "1px solid rgba(124, 58, 237, 0.45)",
+          background: "#FFFFFF",
+          border: "1px solid rgba(124, 58, 237, 0.25)",
           borderRadius: 22,
           padding: "22px 20px 24px",
           textAlign: "center",
-          color: "#fff",
+          color: "#0F0F0F",
           boxShadow: "0 18px 48px rgba(0, 0, 0, 0.65)",
           position: "relative"
         }}
@@ -276,9 +276,9 @@ export default function VoiceSearchModal({
             width: 34,
             height: 34,
             borderRadius: "50%",
-            background: "#202030",
-            border: "1px solid #323248",
-            color: "#d4d4d8",
+            background: "#F3E8FF",
+            border: "1px solid #DDD6FE",
+            color: "#374151",
             fontSize: 16,
             cursor: "pointer",
             display: "grid",
@@ -295,8 +295,8 @@ export default function VoiceSearchModal({
             gap: 4,
             padding: 4,
             borderRadius: 999,
-            background: "#0d0d14",
-            border: "1px solid #28283b",
+            background: "#F5F3FF",
+            border: "1px solid #EDE9FE",
             marginBottom: 22
           }}
         >
@@ -311,7 +311,7 @@ export default function VoiceSearchModal({
               fontWeight: 700,
               cursor: "pointer",
               background: lang === "en-IN" ? "#7C3AED" : "transparent",
-              color: lang === "en-IN" ? "#fff" : "#a1a1aa"
+              color: lang === "en-IN" ? "#fff" : "#6B7280"
             }}
           >
             English (IN)
@@ -327,7 +327,7 @@ export default function VoiceSearchModal({
               fontWeight: 700,
               cursor: "pointer",
               background: lang === "hi-IN" ? "#7C3AED" : "transparent",
-              color: lang === "hi-IN" ? "#fff" : "#a1a1aa"
+              color: lang === "hi-IN" ? "#fff" : "#6B7280"
             }}
           >
             हिंदी
@@ -352,7 +352,7 @@ export default function VoiceSearchModal({
             margin: "0 0 26px",
             fontSize: 15,
             lineHeight: 1.45,
-            color: transcript ? "#e9d5ff" : errorMsg ? "#fca5a5" : "#a1a1aa",
+            color: transcript ? "#4C1D95" : errorMsg ? "#B91C1C" : "#6B7280",
             fontWeight: transcript ? 600 : 400
           }}
         >
@@ -382,7 +382,7 @@ export default function VoiceSearchModal({
                   position: "absolute",
                   inset: 0,
                   borderRadius: "50%",
-                  background: "rgba(124, 58, 237, 0.45)",
+                  background: "rgba(124, 58, 237, 0.25)",
                   animation: "mivoVoicePulse 1.6s ease-out infinite"
                 }}
               />
@@ -392,7 +392,7 @@ export default function VoiceSearchModal({
                   position: "absolute",
                   inset: 0,
                   borderRadius: "50%",
-                  background: "rgba(124, 58, 237, 0.35)",
+                  background: "rgba(124, 58, 237, 0.18)",
                   animation: "mivoVoicePulse 1.6s ease-out 0.6s infinite"
                 }}
               />
@@ -411,8 +411,8 @@ export default function VoiceSearchModal({
               border: 0,
               background: listening
                 ? "linear-gradient(135deg, #7C3AED 0%, #6366F1 100%)"
-                : "#262638",
-              color: "#fff",
+                : "#EDE9FE",
+              color: listening ? "#fff" : "#6D28D9",
               display: "grid",
               placeItems: "center",
               cursor: "pointer",
@@ -425,7 +425,7 @@ export default function VoiceSearchModal({
           </button>
         </div>
 
-        <div style={{ fontSize: 11.5, color: "#71717a", marginTop: 8 }}>
+        <div style={{ fontSize: 11.5, color: "#6B7280", marginTop: 8 }}>
           {listening ? "Tap mic to restart" : "Tap mic to speak"}
         </div>
       </div>

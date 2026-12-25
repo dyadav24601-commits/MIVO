@@ -18,8 +18,8 @@ export default function MonetizationRulesModal({
   }, [onClose]);
 
   const cardStyle: React.CSSProperties = {
-    background: "#171722",
-    border: "1px solid #2e2e40",
+    background: "#FFFFFF",
+    border: "1px solid #E9D5FF",
     borderRadius: 12,
     padding: 14,
     marginBottom: 12
@@ -29,7 +29,7 @@ export default function MonetizationRulesModal({
     margin: "0 0 8px",
     fontSize: 14.5,
     fontWeight: 700,
-    color: "#e9d5ff",
+    color: "#4C1D95",
     display: "flex",
     alignItems: "center",
     gap: 8
@@ -39,7 +39,7 @@ export default function MonetizationRulesModal({
     margin: 0,
     fontSize: 13,
     lineHeight: 1.55,
-    color: "#d4d4d8"
+    color: "#374151"
   };
 
   return (
@@ -93,16 +93,16 @@ export default function MonetizationRulesModal({
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div
               style={{
-                background: "#1c1630",
-                border: "1px solid #4c3a80",
+                background: "#F5F3FF",
+                border: "1px solid #C4B5FD",
                 borderRadius: 10,
                 padding: "10px 12px"
               }}
             >
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#fff" }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0F0F0F" }}>
                 ⚡ Shorts Track
               </div>
-              <div style={{ fontSize: 12.5, color: "#d8b4fe", marginTop: 2 }}>
+              <div style={{ fontSize: 12.5, color: "#6D28D9", marginTop: 2 }}>
                 Unlock Shorts Monetization at <strong>500 Subscribers</strong> +{" "}
                 <strong>5,000 Shorts Views</strong>.
               </div>
@@ -110,16 +110,16 @@ export default function MonetizationRulesModal({
 
             <div
               style={{
-                background: "#1c1630",
-                border: "1px solid #4c3a80",
+                background: "#F5F3FF",
+                border: "1px solid #C4B5FD",
                 borderRadius: 10,
                 padding: "10px 12px"
               }}
             >
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#fff" }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0F0F0F" }}>
                 🎥 Long Video Track
               </div>
-              <div style={{ fontSize: 12.5, color: "#d8b4fe", marginTop: 2 }}>
+              <div style={{ fontSize: 12.5, color: "#6D28D9", marginTop: 2 }}>
                 Unlock Long-Video Monetization at <strong>1,000 Subscribers</strong> +{" "}
                 <strong>3,000 Watch Hours</strong>.
               </div>
@@ -139,22 +139,22 @@ export default function MonetizationRulesModal({
               paddingLeft: 18,
               fontSize: 13,
               lineHeight: 1.65,
-              color: "#d4d4d8",
+              color: "#374151",
               display: "flex",
               flexDirection: "column",
               gap: 6
             }}
           >
             <li>
-              <strong style={{ color: "#fff" }}>All Creators:</strong>{" "}
+              <strong style={{ color: "#0F0F0F" }}>All Creators:</strong>{" "}
               Creator Analytics &amp; Community Posts unlocked right away.
             </li>
             <li>
-              <strong style={{ color: "#fff" }}>500 Subscribers + 5,000 Views:</strong>{" "}
+              <strong style={{ color: "#0F0F0F" }}>500 Subscribers + 5,000 Views:</strong>{" "}
               Shorts Monetization + Verified Founding Creator Badge eligible.
             </li>
             <li>
-              <strong style={{ color: "#fff" }}>1,000 Subscribers + 3,000 Watch Hours:</strong>{" "}
+              <strong style={{ color: "#0F0F0F" }}>1,000 Subscribers + 3,000 Watch Hours:</strong>{" "}
               Full Long-Video Ad Revenue Share &amp; Priority Home Feed Boost.
             </li>
           </ul>
@@ -164,11 +164,11 @@ export default function MonetizationRulesModal({
         <section
           style={{
             ...cardStyle,
-            background: "#26161b",
-            borderColor: "#7f1d1d"
+            background: "#FEF2F2",
+            borderColor: "#FECACA"
           }}
         >
-          <h3 style={{ ...h3Style, color: "#fecaca" }}>
+          <h3 style={{ ...h3Style, color: "#B91C1C" }}>
             <span>🚫</span>
             <span>Strictly Prohibited Content</span>
           </h3>
@@ -204,15 +204,15 @@ export default function MonetizationRulesModal({
           style={{
             marginTop: 14,
             paddingTop: 12,
-            borderTop: "1px solid #2e2e40",
+            borderTop: "1px solid #E9D5FF",
             textAlign: "center",
             fontSize: 12.5,
-            color: "#a1a1aa",
+            color: "#6B7280",
             lineHeight: 1.5
           }}
         >
           🇮🇳 About MIVO — Founded &amp; Created by{" "}
-          <strong style={{ color: "#e9d5ff" }}>Dipchend</strong>
+          <strong style={{ color: "#4C1D95" }}>Dipchend</strong>
         </footer>
       </div>
     </div>

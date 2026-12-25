@@ -314,16 +314,16 @@ export default function EditProfileModal({
     marginTop: 6,
     padding: 11,
     borderRadius: 10,
-    border: "1px solid #39394b",
-    background: "#171722",
-    color: "#fff",
+    border: "1px solid #DDD6FE",
+    background: "#FFFFFF",
+    color: "#0F0F0F",
     fontSize: 14,
     fontFamily: "inherit"
   };
 
   const chipBtn: React.CSSProperties = {
-    background: "#272736",
-    color: "#d8b4fe",
+    background: "#F3E8FF",
+    color: "#6D28D9",
     border: "1px solid #6d28d9",
     borderRadius: 18,
     padding: "6px 12px",
@@ -363,8 +363,8 @@ export default function EditProfileModal({
               aspectRatio: "16 / 5",
               borderRadius: 12,
               overflow: "hidden",
-              border: "1px solid #39394b",
-              background: `linear-gradient(135deg, ${color}aa 0%, #1c1630 60%, #0f0f15 100%)`,
+              border: "1px solid #DDD6FE",
+              background: `linear-gradient(135deg, ${color}aa 0%, #F5F3FF 60%, #FFFFFF 100%)`,
               cursor: "pointer",
               display: "grid",
               placeItems: "center"
@@ -377,7 +377,7 @@ export default function EditProfileModal({
                 style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
               />
             ) : (
-              <span style={{ fontSize: 12.5, color: "#e9d5ff", fontWeight: 600 }}>
+              <span style={{ fontSize: 12.5, color: "#4C1D95", fontWeight: 600 }}>
                 + Add Cover Banner
               </span>
             )}
@@ -399,7 +399,7 @@ export default function EditProfileModal({
                 type="button"
                 disabled={busy}
                 onClick={handleRemoveBanner}
-                style={{ ...chipBtn, background: "#3b2230", color: "#fecaca", borderColor: "#7f1d1d" }}
+                style={{ ...chipBtn, background: "#FEE2E2", color: "#B91C1C", borderColor: "#FECACA" }}
               >
                 Remove banner
               </button>
@@ -454,7 +454,7 @@ export default function EditProfileModal({
                 type="button"
                 disabled={busy}
                 onClick={handleRemoveAvatar}
-                style={{ ...chipBtn, background: "#3b2230", color: "#fecaca", borderColor: "#7f1d1d" }}
+                style={{ ...chipBtn, background: "#FEE2E2", color: "#B91C1C", borderColor: "#FECACA" }}
               >
                 Remove photo
               </button>
@@ -462,7 +462,7 @@ export default function EditProfileModal({
           </div>
         </div>
 
-        <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 8 }}>
+        <label style={{ display: "block", fontSize: 12.5, color: "#6B7280", marginTop: 8 }}>
           Display Name
           <input
             type="text"
@@ -474,7 +474,7 @@ export default function EditProfileModal({
           />
         </label>
 
-        <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 12 }}>
+        <label style={{ display: "block", fontSize: 12.5, color: "#6B7280", marginTop: 12 }}>
           Username
           <input
             type="text"
@@ -486,7 +486,7 @@ export default function EditProfileModal({
           />
         </label>
 
-        <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 12 }}>
+        <label style={{ display: "block", fontSize: 12.5, color: "#6B7280", marginTop: 12 }}>
           Bio / About
           <textarea
             value={about}
@@ -498,7 +498,7 @@ export default function EditProfileModal({
           />
         </label>
 
-        <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 12 }}>
+        <label style={{ display: "block", fontSize: 12.5, color: "#6B7280", marginTop: 12 }}>
           Website Link (optional)
           <input
             type="url"
@@ -510,11 +510,11 @@ export default function EditProfileModal({
           />
         </label>
 
-        <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #2e2e40" }}>
-          <div style={{ fontSize: 12.5, fontWeight: 700, color: "#d8b4fe", marginBottom: 6 }}>
+        <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #E9D5FF" }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: "#6D28D9", marginBottom: 6 }}>
             Social Media Links (optional)
           </div>
-          <label style={{ display: "block", fontSize: 12, color: "#a1a1aa", marginTop: 8 }}>
+          <label style={{ display: "block", fontSize: 12, color: "#6B7280", marginTop: 8 }}>
             Instagram
             <input
               type="url"
@@ -525,7 +525,7 @@ export default function EditProfileModal({
               style={inputStyle}
             />
           </label>
-          <label style={{ display: "block", fontSize: 12, color: "#a1a1aa", marginTop: 8 }}>
+          <label style={{ display: "block", fontSize: 12, color: "#6B7280", marginTop: 8 }}>
             YouTube
             <input
               type="url"
@@ -536,7 +536,7 @@ export default function EditProfileModal({
               style={inputStyle}
             />
           </label>
-          <label style={{ display: "block", fontSize: 12, color: "#a1a1aa", marginTop: 8 }}>
+          <label style={{ display: "block", fontSize: 12, color: "#6B7280", marginTop: 8 }}>
             X / Twitter
             <input
               type="url"
@@ -550,7 +550,7 @@ export default function EditProfileModal({
         </div>
 
         {msg && (
-          <p style={{ color: msg.toLowerCase().includes("error") ? "#fca5a5" : "#fbbf24", fontSize: 12.5, lineHeight: 1.5, marginTop: 12 }}>
+          <p style={{ color: msg.toLowerCase().includes("error") ? "#B91C1C" : "#fbbf24", fontSize: 12.5, lineHeight: 1.5, marginTop: 12 }}>
             {msg}
           </p>
         )}
@@ -579,8 +579,8 @@ export default function EditProfileModal({
             disabled={busy}
             onClick={onClose}
             style={{
-              background: "#2d2d3a",
-              color: "#fff",
+              background: "#F3E8FF",
+              color: "#0F0F0F",
               border: 0,
               borderRadius: 22,
               padding: "11px 18px",

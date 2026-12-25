@@ -7,7 +7,7 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "theme_color": "#FAF8FF",
   "lang": "en",
   "categories": ["entertainment", "video", "social"],
   "icons": [

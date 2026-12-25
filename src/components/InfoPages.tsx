@@ -24,13 +24,13 @@ const pageWrap: React.CSSProperties = {
   maxWidth: 780,
   margin: "0 auto",
   padding: "20px 16px 88px",
-  color: "#e4e4e7",
+  color: "#1F2937",
   lineHeight: 1.65
 };
 
 const cardStyle: React.CSSProperties = {
-  background: "#171722",
-  border: "1px solid #2b2b3a",
+  background: "#FFFFFF",
+  border: "1px solid #EDE9FE",
   borderRadius: 16,
   padding: "22px 20px",
   marginTop: 14
@@ -39,19 +39,19 @@ const cardStyle: React.CSSProperties = {
 const h1Style: React.CSSProperties = {
   fontSize: 26,
   margin: "0 0 6px",
-  color: "#fff",
+  color: "#0F0F0F",
   letterSpacing: "-0.02em"
 };
 
 const h2Style: React.CSSProperties = {
   fontSize: 17,
   margin: "20px 0 8px",
-  color: "#f4f4f5"
+  color: "#0F0F0F"
 };
 
 const pStyle: React.CSSProperties = {
   fontSize: 14.5,
-  color: "#d4d4d8",
+  color: "#374151",
   margin: "0 0 12px"
 };
 
@@ -59,14 +59,14 @@ const ulStyle: React.CSSProperties = {
   margin: "0 0 14px",
   paddingLeft: 20,
   fontSize: 14.5,
-  color: "#d4d4d8"
+  color: "#374151"
 };
 
 const inputStyle: React.CSSProperties = {
   width: "100%",
-  background: "#0f0f17",
-  color: "#fff",
-  border: "1px solid #353548",
+  background: "#FAF8FF",
+  color: "#0F0F0F",
+  border: "1px solid #DDD6FE",
   borderRadius: 10,
   padding: "11px 12px",
   fontSize: 14,
@@ -100,9 +100,9 @@ export function SiteFooter({
         style={{
           marginTop: "auto",
           padding: "14px 10px 6px",
-          borderTop: "1px solid #262634",
+          borderTop: "1px solid #EDE9FE",
           fontSize: 11.5,
-          color: "#a1a1aa",
+          color: "#6B7280",
           display: "flex",
           flexDirection: "column",
           gap: 6
@@ -114,13 +114,13 @@ export function SiteFooter({
               key={item.key}
               href={INFO_PAGE_PATHS[item.key]}
               onClick={e => handleLink(e, item.key)}
-              style={{ color: "#a1a1aa", textDecoration: "none" }}
+              style={{ color: "#6B7280", textDecoration: "none" }}
             >
               {item.label}
             </a>
           ))}
         </div>
-        <div style={{ fontSize: 10.5, color: "#71717a" }}>
+        <div style={{ fontSize: 10.5, color: "#6B7280" }}>
           © {new Date().getFullYear()} MIVO
         </div>
       </footer>
@@ -133,10 +133,10 @@ export function SiteFooter({
       style={{
         marginTop: 28,
         padding: "20px 16px 88px",
-        borderTop: "1px solid #242433",
+        borderTop: "1px solid #EDE9FE",
         textAlign: "center",
         fontSize: 13,
-        color: "#a1a1aa"
+        color: "#6B7280"
       }}
     >
       <nav
@@ -153,13 +153,13 @@ export function SiteFooter({
             key={item.key}
             href={INFO_PAGE_PATHS[item.key]}
             onClick={e => handleLink(e, item.key)}
-            style={{ color: "#c4b5fd", textDecoration: "none", fontWeight: 500 }}
+            style={{ color: "#5B21B6", textDecoration: "none", fontWeight: 500 }}
           >
             {item.label}
           </a>
         ))}
       </nav>
-      <p style={{ margin: 0, fontSize: 12, color: "#71717a" }}>
+      <p style={{ margin: 0, fontSize: 12, color: "#6B7280" }}>
         © {new Date().getFullYear()} MIVO · Created by Dipchend
       </p>
     </footer>
@@ -215,9 +215,9 @@ export default function InfoPage({
           type="button"
           onClick={onBack}
           style={{
-            background: "#252535",
-            color: "#fff",
-            border: "1px solid #38384d",
+            background: "#F3E8FF",
+            color: "#0F0F0F",
+            border: "1px solid #DDD6FE",
             borderRadius: 10,
             padding: "8px 14px",
             fontSize: 13.5,
@@ -243,9 +243,9 @@ export default function InfoPage({
                   borderRadius: 999,
                   fontSize: 12.5,
                   textDecoration: "none",
-                  background: active ? "#8b5cf6" : "#1c1c28",
-                  color: active ? "#fff" : "#c4b5fd",
-                  border: active ? "1px solid #a78bfa" : "1px solid #2e2e40"
+                  background: active ? "#8b5cf6" : "#F3E8FF",
+                  color: active ? "#fff" : "#5B21B6",
+                  border: active ? "1px solid #a78bfa" : "1px solid #E9D5FF"
                 }}
               >
                 {item.label}
@@ -259,12 +259,12 @@ export default function InfoPage({
         {page === "about" && (
           <>
             <h1 style={h1Style}>About MIVO</h1>
-            <p style={{ ...pStyle, color: "#a1a1aa", fontSize: 13 }}>
+            <p style={{ ...pStyle, color: "#6B7280", fontSize: 13 }}>
               A fast, creator-first video &amp; Shorts platform built in India.
             </p>
             <p style={pStyle}>
               MIVO is a modern video sharing and discovery platform founded and created by{" "}
-              <strong style={{ color: "#fff" }}>Dipchend</strong>. Our goal is to make publishing
+              <strong style={{ color: "#0F0F0F" }}>Dipchend</strong>. Our goal is to make publishing
               long-form videos, vertical Shorts, and community updates effortless, mobile-friendly,
               and accessible to independent creators everywhere.
             </p>
@@ -310,7 +310,7 @@ export default function InfoPage({
         {page === "contact" && (
           <>
             <h1 style={h1Style}>Contact Us</h1>
-            <p style={{ ...pStyle, color: "#a1a1aa", fontSize: 13 }}>
+            <p style={{ ...pStyle, color: "#6B7280", fontSize: 13 }}>
               Questions, feedback, copyright requests, or support inquiries.
             </p>
             <p style={pStyle}>
@@ -322,7 +322,7 @@ export default function InfoPage({
             </p>
 
             <form onSubmit={handleContactSubmit} style={{ marginTop: 14 }}>
-              <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 12 }}>
+              <label style={{ display: "block", fontSize: 13, color: "#374151", marginBottom: 12 }}>
                 Your Name
                 <input
                   type="text"
@@ -334,7 +334,7 @@ export default function InfoPage({
                 />
               </label>
 
-              <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 12 }}>
+              <label style={{ display: "block", fontSize: 13, color: "#374151", marginBottom: 12 }}>
                 Your Email
                 <input
                   type="email"
@@ -346,7 +346,7 @@ export default function InfoPage({
                 />
               </label>
 
-              <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 12 }}>
+              <label style={{ display: "block", fontSize: 13, color: "#374151", marginBottom: 12 }}>
                 Subject
                 <input
                   type="text"
@@ -357,7 +357,7 @@ export default function InfoPage({
                 />
               </label>
 
-              <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 14 }}>
+              <label style={{ display: "block", fontSize: 13, color: "#374151", marginBottom: 14 }}>
                 Message
                 <textarea
                   required
@@ -386,7 +386,7 @@ export default function InfoPage({
               </button>
 
               {formNote && (
-                <p style={{ ...pStyle, color: "#c4b5fd", marginTop: 12, marginBottom: 0 }}>
+                <p style={{ ...pStyle, color: "#5B21B6", marginTop: 12, marginBottom: 0 }}>
                   {formNote}
                 </p>
               )}
@@ -397,7 +397,7 @@ export default function InfoPage({
         {page === "privacy" && (
           <>
             <h1 style={h1Style}>Privacy Policy</h1>
-            <p style={{ ...pStyle, color: "#a1a1aa", fontSize: 13 }}>
+            <p style={{ ...pStyle, color: "#6B7280", fontSize: 13 }}>
               Last updated: December 24, 2026
             </p>
             <p style={pStyle}>
@@ -514,7 +514,7 @@ export default function InfoPage({
         {page === "terms" && (
           <>
             <h1 style={h1Style}>Terms &amp; Conditions</h1>
-            <p style={{ ...pStyle, color: "#a1a1aa", fontSize: 13 }}>
+            <p style={{ ...pStyle, color: "#6B7280", fontSize: 13 }}>
               Last updated: December 24, 2026
             </p>
             <p style={pStyle}>

@@ -112,9 +112,9 @@ function ChannelVideoCard({
               onAction();
             }}
             style={{
-              background: "#272734",
-              color: "#e4e4e7",
-              border: "1px solid #3c3c4d",
+              background: "#F3E8FF",
+              color: "#1F2937",
+              border: "1px solid #DDD6FE",
               borderRadius: 14,
               padding: "5px 10px",
               fontSize: 11.5,
@@ -567,8 +567,8 @@ export default function ChannelProfile({
         style={{
           position: "relative",
           background: bannerUrl
-            ? "#0f0f15"
-            : `linear-gradient(135deg, ${color}cc 0%, #1c1630 55%, #0f0f15 100%)`,
+            ? "#FFFFFF"
+            : `linear-gradient(135deg, ${color}cc 0%, #F5F3FF 55%, #FFFFFF 100%)`,
           overflow: "hidden"
         }}
       >
@@ -592,7 +592,7 @@ export default function ChannelProfile({
               bottom: 10,
               background: "rgba(15,15,22,0.78)",
               backdropFilter: "blur(6px)",
-              color: "#fff",
+              color: "#0F0F0F",
               border: "1px solid rgba(255,255,255,0.28)",
               borderRadius: 18,
               padding: "6px 12px",
@@ -635,7 +635,7 @@ export default function ChannelProfile({
             <div className="ch-email">{userEmail}</div>
           )}
           {about && (
-            <p style={{ margin: "6px 0 0", fontSize: 13, color: "#d4d4d8", lineHeight: 1.45 }}>
+            <p style={{ margin: "6px 0 0", fontSize: 13, color: "#374151", lineHeight: 1.45 }}>
               {about}
             </p>
           )}
@@ -646,7 +646,7 @@ export default function ChannelProfile({
                   href={websiteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                  style={{ fontSize: 11.5, color: "#5B21B6", background: "#F3E8FF", border: "1px solid #C4B5FD", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
                 >
                   🔗 Website
                 </a>
@@ -656,7 +656,7 @@ export default function ChannelProfile({
                   href={socialLinks.instagram}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                  style={{ fontSize: 11.5, color: "#5B21B6", background: "#F3E8FF", border: "1px solid #C4B5FD", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
                 >
                   Instagram
                 </a>
@@ -666,7 +666,7 @@ export default function ChannelProfile({
                   href={socialLinks.youtube}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                  style={{ fontSize: 11.5, color: "#5B21B6", background: "#F3E8FF", border: "1px solid #C4B5FD", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
                 >
                   YouTube
                 </a>
@@ -676,7 +676,7 @@ export default function ChannelProfile({
                   href={socialLinks.twitter}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ fontSize: 11.5, color: "#c4b5fd", background: "#231b35", border: "1px solid #4c3a80", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
+                  style={{ fontSize: 11.5, color: "#5B21B6", background: "#F3E8FF", border: "1px solid #C4B5FD", borderRadius: 14, padding: "3px 10px", textDecoration: "none" }}
                 >
                   X / Twitter
                 </a>
@@ -731,7 +731,7 @@ export default function ChannelProfile({
       </div>
 
       {subError && (
-        <p style={{ color: "#fca5a5", fontSize: 12.5, padding: "0 16px", margin: "4px 0 0" }}>
+        <p style={{ color: "#B91C1C", fontSize: 12.5, padding: "0 16px", margin: "4px 0 0" }}>
           {subError}
         </p>
       )}
@@ -882,7 +882,7 @@ export default function ChannelProfile({
           )}
 
           {postsError && (
-            <p style={{ color: "#fca5a5", fontSize: 12.5, margin: 0 }}>{postsError}</p>
+            <p style={{ color: "#B91C1C", fontSize: 12.5, margin: 0 }}>{postsError}</p>
           )}
 
           {postsLoading ? (
@@ -899,11 +899,11 @@ export default function ChannelProfile({
                 <article
                   key={post.id}
                   style={{
-                    background: "#171722",
-                    border: "1px solid #2e2e40",
+                    background: "#FFFFFF",
+                    border: "1px solid #E9D5FF",
                     borderRadius: 14,
                     padding: 14,
-                    color: "#fff"
+                    color: "#0F0F0F"
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
@@ -936,7 +936,7 @@ export default function ChannelProfile({
                       <div style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                         {channelName}
                       </div>
-                      <div style={{ fontSize: 11.5, color: "#9ca3af" }}>
+                      <div style={{ fontSize: 11.5, color: "#6B7280" }}>
                         {timeAgo(post.created_at)}
                       </div>
                     </div>
@@ -954,9 +954,9 @@ export default function ChannelProfile({
                           minHeight: 86,
                           padding: 10,
                           borderRadius: 10,
-                          border: "1px solid #4c3a80",
-                          background: "#12121b",
-                          color: "#fff",
+                          border: "1px solid #C4B5FD",
+                          background: "#FAF8FF",
+                          color: "#0F0F0F",
                           fontSize: 14,
                           fontFamily: "inherit",
                           resize: "vertical"
@@ -988,8 +988,8 @@ export default function ChannelProfile({
                             setEditingPostText("");
                           }}
                           style={{
-                            background: "#2d2d3a",
-                            color: "#fff",
+                            background: "#F3E8FF",
+                            color: "#0F0F0F",
                             border: 0,
                             borderRadius: 18,
                             padding: "6px 14px",
@@ -1004,7 +1004,7 @@ export default function ChannelProfile({
                     </div>
                   ) : (
                     post.content && (
-                      <p style={{ margin: "0 0 10px", fontSize: 14, lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "#f4f4f5" }}>
+                      <p style={{ margin: "0 0 10px", fontSize: 14, lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "#0F0F0F" }}>
                         {post.content}
                       </p>
                     )
@@ -1020,7 +1020,7 @@ export default function ChannelProfile({
                         maxHeight: 420,
                         objectFit: "cover",
                         borderRadius: 12,
-                        border: "1px solid #2e2e40",
+                        border: "1px solid #E9D5FF",
                         display: "block",
                         marginBottom: 10
                       }}
@@ -1032,9 +1032,9 @@ export default function ChannelProfile({
                       type="button"
                       onClick={() => togglePostLike(post)}
                       style={{
-                        background: isLiked ? "#3b2766" : "#252535",
-                        color: isLiked ? "#e9d5ff" : "#e4e4e7",
-                        border: `1px solid ${isLiked ? "#8b5cf6" : "#39394b"}`,
+                        background: isLiked ? "#DDD6FE" : "#F3E8FF",
+                        color: isLiked ? "#4C1D95" : "#1F2937",
+                        border: `1px solid ${isLiked ? "#8b5cf6" : "#DDD6FE"}`,
                         borderRadius: 18,
                         padding: "6px 14px",
                         fontSize: 12.5,
@@ -1058,9 +1058,9 @@ export default function ChannelProfile({
                             setEditingPostText(post.content || "");
                           }}
                           style={{
-                            background: "#272736",
-                            color: "#e9d5ff",
-                            border: "1px solid #4c3a80",
+                            background: "#F3E8FF",
+                            color: "#4C1D95",
+                            border: "1px solid #C4B5FD",
                             borderRadius: 18,
                             padding: "6px 12px",
                             fontSize: 12,
@@ -1074,9 +1074,9 @@ export default function ChannelProfile({
                           type="button"
                           onClick={() => deletePost(post)}
                           style={{
-                            background: "#3b2230",
-                            color: "#fecaca",
-                            border: "1px solid #7f1d1d",
+                            background: "#FEE2E2",
+                            color: "#B91C1C",
+                            border: "1px solid #FECACA",
                             borderRadius: 18,
                             padding: "6px 12px",
                             fontSize: 12,
@@ -1172,50 +1172,50 @@ export default function ChannelProfile({
           <h3 style={{ margin: "18px 0 10px", fontSize: 15 }}>Monetization Progress</h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {/* Shorts Track */}
-            <div style={{ background: "#1b1b26", border: "1px solid #3c3163", borderRadius: 12, padding: 13 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#e9d5ff", marginBottom: 10 }}>
+            <div style={{ background: "#FAF8FF", border: "1px solid #DDD6FE", borderRadius: 12, padding: 13 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#4C1D95", marginBottom: 10 }}>
                 ⚡ Shorts Track (500 Subs + 5,000 Shorts Views)
               </div>
               <div style={{ marginBottom: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#374151", marginBottom: 4 }}>
                   <span>Subscribers</span>
                   <span>{fmt(subCount)} / 500</span>
                 </div>
-                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                <div style={{ height: 7, borderRadius: 999, background: "#EDE9FE", overflow: "hidden" }}>
                   <div style={{ height: "100%", width: `${Math.min(100, (subCount / 500) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
                 </div>
               </div>
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#374151", marginBottom: 4 }}>
                   <span>Shorts Views</span>
                   <span>{fmt(shortsViews)} / 5,000</span>
                 </div>
-                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                <div style={{ height: 7, borderRadius: 999, background: "#EDE9FE", overflow: "hidden" }}>
                   <div style={{ height: "100%", width: `${Math.min(100, (shortsViews / 5000) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
                 </div>
               </div>
             </div>
 
             {/* Long Video Track */}
-            <div style={{ background: "#1b1b26", border: "1px solid #3c3163", borderRadius: 12, padding: 13 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#e9d5ff", marginBottom: 10 }}>
+            <div style={{ background: "#FAF8FF", border: "1px solid #DDD6FE", borderRadius: 12, padding: 13 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#4C1D95", marginBottom: 10 }}>
                 🎥 Long Video Track (1,000 Subs + 3,000 Watch Hours)
               </div>
               <div style={{ marginBottom: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#374151", marginBottom: 4 }}>
                   <span>Subscribers</span>
                   <span>{fmt(subCount)} / 1,000</span>
                 </div>
-                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                <div style={{ height: 7, borderRadius: 999, background: "#EDE9FE", overflow: "hidden" }}>
                   <div style={{ height: "100%", width: `${Math.min(100, (subCount / 1000) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
                 </div>
               </div>
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#d4d4d8", marginBottom: 4 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#374151", marginBottom: 4 }}>
                   <span>Watch Hours</span>
                   <span>{totalWatchHours.toFixed(1)}h / 3,000h</span>
                 </div>
-                <div style={{ height: 7, borderRadius: 999, background: "#29293a", overflow: "hidden" }}>
+                <div style={{ height: 7, borderRadius: 999, background: "#EDE9FE", overflow: "hidden" }}>
                   <div style={{ height: "100%", width: `${Math.min(100, (totalWatchHours / 3000) * 100)}%`, borderRadius: 999, background: "linear-gradient(90deg, #7c3aed, #a78bfa)" }} />
                 </div>
               </div>
@@ -1237,11 +1237,11 @@ export default function ChannelProfile({
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 10,
-                    background: "#1b1b26",
-                    border: "1px solid #2e2e40",
+                    background: "#FAF8FF",
+                    border: "1px solid #E9D5FF",
                     borderRadius: 12,
                     padding: "11px 14px",
-                    color: "#fff"
+                    color: "#0F0F0F"
                   }}
                 >
                   <div
@@ -1251,7 +1251,7 @@ export default function ChannelProfile({
                     <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {v.title}
                     </div>
-                    <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
+                    <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
                       {isEffectiveShort(v) ? "Short" : "Long video"} · {fmt(v.views || 0)} views · {timeAgo(v.created_at)}
                     </div>
                   </div>

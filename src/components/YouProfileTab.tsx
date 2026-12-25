@@ -80,7 +80,7 @@ function VideoThumb({
   }
   if (isYt) {
     return (
-      <div style={{ width: "100%", height: "100%", background: "#1c1c28", aspectRatio }} />
+      <div style={{ width: "100%", height: "100%", background: "#F3E8FF", aspectRatio }} />
     );
   }
   return (
@@ -101,11 +101,11 @@ const glassPillStyle: React.CSSProperties = {
   justifyContent: "center",
   gap: 6,
   whiteSpace: "nowrap",
-  background: "rgba(24, 21, 38, 0.82)",
+  background: "#F3E8FF",
   backdropFilter: "blur(8px)",
   WebkitBackdropFilter: "blur(8px)",
-  color: "#f4f4f5",
-  border: "1px solid rgba(124, 58, 237, 0.42)",
+  color: "#0F0F0F",
+  border: "1px solid #DDD6FE",
   borderRadius: 999,
   padding: "9px 14px",
   fontSize: 12.5,
@@ -205,8 +205,8 @@ export default function YouProfileTab({
       style={{
         minHeight: "calc(100dvh - 64px)",
         paddingBottom: "calc(88px + env(safe-area-inset-bottom, 0px))",
-        background: "#0c0c12",
-        color: "#fff"
+        background: "#FFFFFF",
+        color: "#0F0F0F"
       }}
     >
       {/* Dedicated Top Header Bar */}
@@ -219,13 +219,13 @@ export default function YouProfileTab({
           alignItems: "center",
           justifyContent: "space-between",
           padding: "calc(10px + env(safe-area-inset-top, 0px)) 14px 10px",
-          background: "rgba(12, 12, 18, 0.94)",
+          background: "rgba(250, 248, 255, 0.96)",
           backdropFilter: "blur(10px)",
-          borderBottom: "1px solid #1e1e2c"
+          borderBottom: "1px solid #EDE9FE"
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <strong style={{ fontSize: 19, fontWeight: 800, color: "#fff", letterSpacing: "-0.02em" }}>
+          <strong style={{ fontSize: 19, fontWeight: 800, color: "#0F0F0F", letterSpacing: "-0.02em" }}>
             Profile
           </strong>
           <span
@@ -233,8 +233,8 @@ export default function YouProfileTab({
               fontSize: 10,
               fontWeight: 700,
               color: "#ddd6fe",
-              background: "rgba(124, 58, 237, 0.2)",
-              border: "1px solid rgba(124, 58, 237, 0.45)",
+              background: "#F3E8FF",
+              border: "1px solid rgba(124, 58, 237, 0.25)",
               borderRadius: 999,
               padding: "2px 7px"
             }}
@@ -271,7 +271,7 @@ export default function YouProfileTab({
                   display: "grid",
                   placeItems: "center",
                   padding: "0 4px",
-                  border: "1.5px solid #0c0c12"
+                  border: "1.5px solid #FFFFFF"
                 }}
               >
                 {unreadNotifs > 9 ? "9+" : unreadNotifs}
@@ -326,10 +326,10 @@ export default function YouProfileTab({
             justifyContent: "space-between",
             gap: 10,
             padding: "9px 14px",
-            background: "#231b35",
-            borderBottom: "1px solid #4c3a80",
+            background: "#F3E8FF",
+            borderBottom: "1px solid #C4B5FD",
             fontSize: 12.5,
-            color: "#e9d5ff"
+            color: "#4C1D95"
           }}
         >
           <span>Incognito is on — history paused</span>
@@ -361,7 +361,7 @@ export default function YouProfileTab({
             borderRadius: "50%",
             padding: 3,
             background: "linear-gradient(135deg, #7C3AED 0%, #6366F1 60%, #A855F7 100%)",
-            boxShadow: "0 0 20px rgba(124, 58, 237, 0.45)",
+            boxShadow: "0 0 20px rgba(124, 58, 237, 0.25)",
             flex: "none"
           }}
         >
@@ -375,7 +375,7 @@ export default function YouProfileTab({
                 borderRadius: "50%",
                 objectFit: "cover",
                 display: "block",
-                border: "2px solid #0c0c12",
+                border: "2px solid #FFFFFF",
                 boxSizing: "border-box"
               }}
             />
@@ -391,7 +391,7 @@ export default function YouProfileTab({
                 placeItems: "center",
                 fontSize: 28,
                 fontWeight: 800,
-                border: "2px solid #0c0c12",
+                border: "2px solid #FFFFFF",
                 boxSizing: "border-box"
               }}
             >
@@ -406,7 +406,7 @@ export default function YouProfileTab({
               margin: 0,
               fontSize: 22,
               fontWeight: 800,
-              color: "#fff",
+              color: "#0F0F0F",
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -418,7 +418,7 @@ export default function YouProfileTab({
           <div
             style={{
               fontSize: 13.5,
-              color: "#c4b5fd",
+              color: "#5B21B6",
               fontWeight: 500,
               marginTop: 2,
               whiteSpace: "nowrap",
@@ -428,7 +428,7 @@ export default function YouProfileTab({
           >
             {displayHandle}
           </div>
-          <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 3 }}>
+          <div style={{ fontSize: 12.5, color: "#6B7280", marginTop: 3 }}>
             {fmt(safeSubs)} {safeSubs === 1 ? "Subscriber" : "Subscribers"} · {myUploads.length} {myUploads.length === 1 ? "Upload" : "Uploads"}
           </div>
         </div>
@@ -445,14 +445,14 @@ export default function YouProfileTab({
         }}
       >
         <button type="button" onClick={onOpenAccounts} style={glassPillStyle}>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#5B21B6" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
             <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
           </svg>
           Switch Account
         </button>
 
         <button type="button" onClick={onViewChannel} style={glassPillStyle}>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#5B21B6" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="8" r="4" />
             <path d="M4 20a8 8 0 0 1 16 0" />
           </svg>
@@ -460,7 +460,7 @@ export default function YouProfileTab({
         </button>
 
         <button type="button" onClick={onOpenAccountRecovery} style={glassPillStyle}>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#5B21B6" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 2l7 4v6c0 5-3.5 9.5-7 10-3.5-.5-7-5-7-10V6l7-4z" />
           </svg>
           Account &amp; Security
@@ -487,11 +487,11 @@ export default function YouProfileTab({
                 alignItems: "center",
                 justifyContent: "space-between",
                 gap: 12,
-                background: "linear-gradient(135deg, #171326 0%, #11111b 100%)",
+                background: "linear-gradient(135deg, #FAF8FF 0%, #FFFFFF 100%)",
                 border: 0,
                 borderRadius: 14.5,
                 padding: "14px",
-                color: "#fff",
+                color: "#0F0F0F",
                 cursor: "pointer",
                 textAlign: "left"
               }}
@@ -516,15 +516,15 @@ export default function YouProfileTab({
                 </span>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 15, fontWeight: 800, color: "#fff" }}>
+                    <span style={{ fontSize: 15, fontWeight: 800, color: "#0F0F0F" }}>
                       MIVO Studio • Earn
                     </span>
                     <span
                       style={{
                         fontSize: 10.5,
                         fontWeight: 700,
-                        color: "#e9d5ff",
-                        background: "rgba(124, 58, 237, 0.25)",
+                        color: "#4C1D95",
+                        background: "#EDE9FE",
                         border: "1px solid rgba(167, 139, 250, 0.45)",
                         borderRadius: 999,
                         padding: "2px 8px",
@@ -534,12 +534,12 @@ export default function YouProfileTab({
                       {levelLabel}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 3 }}>
+                  <div style={{ fontSize: 12, color: "#6B7280", marginTop: 3 }}>
                     MIVO Creator Hub · Track partner milestones
                   </div>
                 </div>
               </div>
-              <span style={{ color: "#c4b5fd", fontSize: 22, lineHeight: 1, flex: "none" }}>›</span>
+              <span style={{ color: "#5B21B6", fontSize: 22, lineHeight: 1, flex: "none" }}>›</span>
             </button>
           </div>
         </div>
@@ -557,7 +557,7 @@ export default function YouProfileTab({
             width: "100%",
             background: "none",
             border: 0,
-            color: "#fff",
+            color: "#0F0F0F",
             padding: "6px 16px 10px",
             fontSize: 17,
             fontWeight: 700,
@@ -565,11 +565,11 @@ export default function YouProfileTab({
           }}
         >
           <span>Watch History</span>
-          <span style={{ color: "#c4b5fd", fontSize: 13, fontWeight: 600 }}>See all ›</span>
+          <span style={{ color: "#5B21B6", fontSize: 13, fontWeight: 600 }}>See all ›</span>
         </button>
 
         {historyVideos.length === 0 ? (
-          <p style={{ margin: "0 16px", fontSize: 13, color: "#9ca3af" }}>
+          <p style={{ margin: "0 16px", fontSize: 13, color: "#6B7280" }}>
             No watch history yet. Videos and Shorts you watch will appear here.
           </p>
         ) : (
@@ -595,8 +595,8 @@ export default function YouProfileTab({
                     aspectRatio: "16 / 9",
                     borderRadius: 10,
                     overflow: "hidden",
-                    background: "#1a1a26",
-                    border: "1px solid #262638"
+                    background: "#F5F3FF",
+                    border: "1px solid #EDE9FE"
                   }}
                 >
                   <VideoThumb video={v} alt={v.title} />
@@ -620,7 +620,7 @@ export default function YouProfileTab({
                   style={{
                     fontSize: 12.5,
                     fontWeight: 600,
-                    color: "#fff",
+                    color: "#0F0F0F",
                     marginTop: 6,
                     display: "-webkit-box",
                     WebkitLineClamp: 2,
@@ -631,7 +631,7 @@ export default function YouProfileTab({
                 >
                   {v.title}
                 </div>
-                <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                   {channelNameOf(v)}
                 </div>
               </article>
@@ -641,13 +641,13 @@ export default function YouProfileTab({
       </div>
 
       {/* Divider */}
-      <div style={{ height: 1, background: "#1e1e2c", margin: "2px 16px 14px" }} />
+      <div style={{ height: 1, background: "#EDE9FE", margin: "2px 16px 14px" }} />
 
       {/* 4. My Vault Section (Saved Videos, Liked Shorts, My Uploads) */}
       <div style={{ padding: "0 16px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
           <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.01em" }}>My Vault</div>
-          <span style={{ fontSize: 11.5, color: "#a1a1aa" }}>
+          <span style={{ fontSize: 11.5, color: "#6B7280" }}>
             {privacyLikedPrivate ? "Private" : "Public"}
           </span>
         </div>
@@ -660,8 +660,8 @@ export default function YouProfileTab({
             gap: 12,
             padding: "10px 12px",
             borderRadius: 12,
-            background: "#14141f",
-            border: "1px solid #242436",
+            background: "#FFFFFF",
+            border: "1px solid #EDE9FE",
             marginBottom: 10,
             cursor: "pointer"
           }}
@@ -673,7 +673,7 @@ export default function YouProfileTab({
               aspectRatio: "16 / 9",
               borderRadius: 8,
               overflow: "hidden",
-              background: "#1f1a33",
+              background: "#F3E8FF",
               display: "grid",
               placeItems: "center",
               flex: "none",
@@ -683,18 +683,18 @@ export default function YouProfileTab({
             {firstWatchLaterThumb ? (
               <img src={firstWatchLaterThumb} alt="Saved Videos" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
             ) : (
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
               </svg>
             )}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14.5, fontWeight: 700 }}>Saved Videos</div>
-            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
               {watchLaterVideos.length} {watchLaterVideos.length === 1 ? "video" : "videos"} bookmarked
             </div>
           </div>
-          <span style={{ color: "#c4b5fd", fontSize: 18 }}>›</span>
+          <span style={{ color: "#5B21B6", fontSize: 18 }}>›</span>
         </div>
 
         {/* Liked Shorts */}
@@ -705,8 +705,8 @@ export default function YouProfileTab({
             gap: 12,
             padding: "10px 12px",
             borderRadius: 12,
-            background: "#14141f",
-            border: "1px solid #242436",
+            background: "#FFFFFF",
+            border: "1px solid #EDE9FE",
             marginBottom: showLikedShortsList ? 6 : 10,
             cursor: "pointer"
           }}
@@ -718,7 +718,7 @@ export default function YouProfileTab({
               aspectRatio: "16 / 9",
               borderRadius: 8,
               overflow: "hidden",
-              background: "#1f1a33",
+              background: "#F3E8FF",
               display: "grid",
               placeItems: "center",
               flex: "none",
@@ -735,11 +735,11 @@ export default function YouProfileTab({
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14.5, fontWeight: 700 }}>Liked Shorts</div>
-            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
               {likedShorts.length} {likedShorts.length === 1 ? "Short" : "Shorts"} · {likedVideos.length} total likes
             </div>
           </div>
-          <span style={{ color: "#c4b5fd", fontSize: 18 }}>
+          <span style={{ color: "#5B21B6", fontSize: 18 }}>
             {showLikedShortsList ? "⌄" : "›"}
           </span>
         </div>
@@ -747,7 +747,7 @@ export default function YouProfileTab({
         {showLikedShortsList && (
           <div style={{ margin: "0 0 12px 10px", paddingLeft: 10, borderLeft: "2px solid #7C3AED", display: "flex", flexDirection: "column", gap: 8 }}>
             {likedShorts.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 12.5, color: "#9ca3af" }}>No liked Shorts yet.</p>
+              <p style={{ margin: 0, fontSize: 12.5, color: "#6B7280" }}>No liked Shorts yet.</p>
             ) : (
               likedShorts.slice(0, 12).map(v => (
                 <div
@@ -755,14 +755,14 @@ export default function YouProfileTab({
                   onClick={() => openItem(v)}
                   style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
                 >
-                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#1c1c28", flex: "none" }}>
+                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#F3E8FF", flex: "none" }}>
                     <VideoThumb video={v} alt={v.title} />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {v.title}
                     </div>
-                    <div style={{ fontSize: 11, color: "#9ca3af" }}>{channelNameOf(v)}</div>
+                    <div style={{ fontSize: 11, color: "#6B7280" }}>{channelNameOf(v)}</div>
                   </div>
                 </div>
               ))
@@ -778,8 +778,8 @@ export default function YouProfileTab({
             gap: 12,
             padding: "10px 12px",
             borderRadius: 12,
-            background: "#14141f",
-            border: "1px solid #242436",
+            background: "#FFFFFF",
+            border: "1px solid #EDE9FE",
             marginBottom: showUploadsList ? 6 : 10,
             cursor: "pointer"
           }}
@@ -791,7 +791,7 @@ export default function YouProfileTab({
               aspectRatio: "16 / 9",
               borderRadius: 8,
               overflow: "hidden",
-              background: "#1f1a33",
+              background: "#F3E8FF",
               display: "grid",
               placeItems: "center",
               flex: "none",
@@ -801,7 +801,7 @@ export default function YouProfileTab({
             {firstUploadThumb ? (
               <img src={firstUploadThumb} alt="My Uploads" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
             ) : (
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                 <polyline points="17 8 12 3 7 8" />
                 <line x1="12" y1="3" x2="12" y2="15" />
@@ -810,11 +810,11 @@ export default function YouProfileTab({
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14.5, fontWeight: 700 }}>My Uploads</div>
-            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
               {myUploads.length} published {myUploads.length === 1 ? "item" : "items"}
             </div>
           </div>
-          <span style={{ color: "#c4b5fd", fontSize: 18 }}>
+          <span style={{ color: "#5B21B6", fontSize: 18 }}>
             {showUploadsList ? "⌄" : "›"}
           </span>
         </div>
@@ -822,7 +822,7 @@ export default function YouProfileTab({
         {showUploadsList && (
           <div style={{ margin: "0 0 12px 10px", paddingLeft: 10, borderLeft: "2px solid #7C3AED", display: "flex", flexDirection: "column", gap: 8 }}>
             {myUploads.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 12.5, color: "#9ca3af" }}>You haven&apos;t published any videos or Shorts yet.</p>
+              <p style={{ margin: 0, fontSize: 12.5, color: "#6B7280" }}>You haven&apos;t published any videos or Shorts yet.</p>
             ) : (
               myUploads.slice(0, 12).map(v => (
                 <div
@@ -830,14 +830,14 @@ export default function YouProfileTab({
                   onClick={() => openItem(v)}
                   style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
                 >
-                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#1c1c28", flex: "none" }}>
+                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#F3E8FF", flex: "none" }}>
                     <VideoThumb video={v} alt={v.title} />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {v.title}
                     </div>
-                    <div style={{ fontSize: 11, color: "#9ca3af" }}>
+                    <div style={{ fontSize: 11, color: "#6B7280" }}>
                       {v.is_short ? "Short" : "Video"} · {fmt(v.views || 0)} views
                     </div>
                   </div>
@@ -855,8 +855,8 @@ export default function YouProfileTab({
             gap: 12,
             padding: "10px 12px",
             borderRadius: 12,
-            background: "#14141f",
-            border: "1px solid #242436",
+            background: "#FFFFFF",
+            border: "1px solid #EDE9FE",
             cursor: "pointer"
           }}
           onClick={onOpenPlaylists}
@@ -866,25 +866,25 @@ export default function YouProfileTab({
               width: 72,
               aspectRatio: "16 / 9",
               borderRadius: 8,
-              background: "#1f1a33",
+              background: "#F3E8FF",
               display: "grid",
               placeItems: "center",
               flex: "none",
               border: "1px solid rgba(124, 58, 237, 0.3)"
             }}
           >
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4 6h12M4 12h12M4 18h8" />
               <path d="M18 14l4 2.5L18 19v-5z" />
             </svg>
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14.5, fontWeight: 700 }}>Playlists</div>
-            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
               Organize &amp; manage your collections
             </div>
           </div>
-          <span style={{ color: "#c4b5fd", fontSize: 18 }}>›</span>
+          <span style={{ color: "#5B21B6", fontSize: 18 }}>›</span>
         </div>
 
         {/* Install MIVO App (auto-hidden once installed) */}
@@ -900,9 +900,9 @@ export default function YouProfileTab({
                 gap: 12,
                 padding: "11px 12px",
                 borderRadius: 12,
-                background: "linear-gradient(135deg, rgba(124,58,237,0.18) 0%, #14141f 100%)",
-                border: "1px solid rgba(124, 58, 237, 0.45)",
-                color: "#fff",
+                background: "linear-gradient(135deg, #F3E8FF 0%, #FAF8FF 100%)",
+                border: "1px solid rgba(124, 58, 237, 0.25)",
+                color: "#0F0F0F",
                 cursor: "pointer",
                 textAlign: "left"
               }}
@@ -914,14 +914,14 @@ export default function YouProfileTab({
               />
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 14.5, fontWeight: 700 }}>Install MIVO App</div>
-                <div style={{ fontSize: 12, color: "#c4b5fd", marginTop: 2 }}>
+                <div style={{ fontSize: 12, color: "#5B21B6", marginTop: 2 }}>
                   Add to home screen for instant full-screen launch
                 </div>
               </div>
-              <span style={{ color: "#c4b5fd", fontSize: 18 }}>›</span>
+              <span style={{ color: "#5B21B6", fontSize: 18 }}>›</span>
             </button>
             {iosInstallHint && (
-              <p style={{ margin: "8px 4px 0", fontSize: 12, color: "#d4d4d8", lineHeight: 1.45 }}>
+              <p style={{ margin: "8px 4px 0", fontSize: 12, color: "#374151", lineHeight: 1.45 }}>
                 On iPhone / iPad: tap <strong>Share</strong> in Safari, then choose <strong>Add to Home Screen</strong>.
               </p>
             )}
