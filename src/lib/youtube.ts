@@ -72,6 +72,7 @@ export function getYouTubeEmbedUrl(
     muted?: boolean;
     loop?: boolean;
     controls?: boolean;
+    enableJsApi?: boolean;
   }
 ): string {
   const params = new URLSearchParams({
@@ -84,9 +85,44 @@ export function getYouTubeEmbedUrl(
   if (opts?.autoplay) params.set("autoplay", "1");
   if (opts?.muted) params.set("mute", "1");
   if (opts?.controls === false) params.set("controls", "0");
+  if (opts?.enableJsApi) {
+    params.set("enablejsapi", "1");
+    if (typeof window !== "undefined" && window.location?.origin) {
+      params.set("origin", window.location.origin);
+    }
+  }
   if (opts?.loop) {
     params.set("loop", "1");
     params.set("playlist", videoId);
   }
   return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+}
+
+export function sendYouTubeCommand(
+  iframe: HTMLIFrameElement | null,
+  func: string,
+  args: unknown[] = []
+): void {
+  const win = iframe?.contentWindow;
+  if (!win) return;
+  try {
+    win.postMessage(
+      JSON.stringify({ event: "command", func, args }),
+      "*"
+    );
+  } catch {
+    // Ignore cross-origin messaging errors
+  }
+}
+
+export function subscribeYouTubeIframe(iframe: HTMLIFrameElement | null): void {
+  const win = iframe?.contentWindow;
+  if (!win) return;
+  try {
+    win.postMessage(JSON.stringify({ event: "listening" }), "*");
+    sendYouTubeCommand(iframe, "addEventListener", ["onReady"]);
+    sendYouTubeCommand(iframe, "addEventListener", ["onStateChange"]);
+  } catch {
+    // Ignore cross-origin messaging errors
+  }
 }

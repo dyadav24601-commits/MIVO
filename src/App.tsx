@@ -106,6 +106,14 @@ const topTabs = [
   "Entertainment", "Gaming", "Tech", "Music", "Stories", "News"
 ];
 
+const cleanVideoTitle = (raw: string): string =>
+  (raw || "")
+    .replace(
+      /^\s*(?:\*{1,2}|[-•]\s*)?(?:title\s*(?:\(\s*टाइटल\s*\))?|टाइटल\s*(?:\(\s*title\s*\))?|वीडियो\s*टाइटल|video\s*title)\s*[:：\-–—]\s*(?:\*{1,2})?\s*/i,
+      ""
+    )
+    .trimStart();
+
 const navigation = [
   "Home", "Shorts", "Subscriptions", "History",
   "Playlists", "Your Channel", "Explore", "Series", "Live"
@@ -1570,7 +1578,7 @@ export default function App() {
       } else if (data) {
         const list = (data as Video[]).map(v => ({
           ...v,
-          title: v.title || "Untitled Video",
+          title: cleanVideoTitle(v.title || "").trim() || "Untitled Video",
           is_short: Boolean(v.is_short),
           views: Number(v.views || 0)
         }));
@@ -2323,7 +2331,7 @@ export default function App() {
 
       const basePayload = {
         user_id: userId,
-        title: title.trim(),
+        title: cleanVideoTitle(title).trim(),
         description: uploadDescription.trim() || null,
         category: uploadCategory,
         is_short: isShortUpload,
@@ -2523,7 +2531,7 @@ export default function App() {
         .join("\n")
         .trim();
 
-      setTitle(viralTitle);
+      setTitle(cleanVideoTitle(viralTitle));
       setUploadDescription(structuredDesc);
       setAiPack({
         chapters,
@@ -5845,7 +5853,7 @@ export default function App() {
                     placeholder={uploadKind === "short" ? "Short Title or keywords" : "Video Title or keywords"}
                     value={title}
                     disabled={busy}
-                    onChange={e => setTitle(e.target.value)}
+                    onChange={e => setTitle(cleanVideoTitle(e.target.value))}
                   />
                   <button
                     type="button"
