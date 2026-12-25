@@ -204,6 +204,16 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const loopRef = useRef(loopVideo);
     const settingsOpenRef = useRef(settingsOpen);
     const lockedRef = useRef(locked);
+    const mutedRef = useRef(muted);
+    const curtainVisibleRef = useRef(curtainVisible);
+
+    useEffect(() => {
+      mutedRef.current = muted;
+    }, [muted]);
+
+    useEffect(() => {
+      curtainVisibleRef.current = curtainVisible;
+    }, [curtainVisible]);
 
     useEffect(() => {
       loopRef.current = loopVideo;
@@ -245,11 +255,20 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     const startCurtain = useCallback(() => {
       clearCurtainTimer();
+      curtainVisibleRef.current = true;
       setCurtainVisible(true);
       curtainActiveForPlayRef.current = true;
+      // Keep strictly muted while thumbnail cover hides the initializing player
+      sendYouTubeCommand(ytIframeRef.current, "mute");
       curtainTimerRef.current = window.setTimeout(() => {
+        curtainVisibleRef.current = false;
         setCurtainVisible(false);
         curtainTimerRef.current = null;
+        // Unmute at the exact millisecond the thumbnail fades out and live video appears
+        if (!mutedRef.current && ytIframeRef.current) {
+          sendYouTubeCommand(ytIframeRef.current, "unMute");
+          sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
+        }
       }, 2500);
     }, [clearCurtainTimer]);
 
@@ -298,6 +317,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setReportedYtQuality("");
       clearCurtainTimer();
       curtainActiveForPlayRef.current = false;
+      curtainVisibleRef.current = Boolean(youtubeId);
       setCurtainVisible(Boolean(youtubeId));
       clearHideTimer();
     }, [src, youtubeId, autoPlay, clearHideTimer, clearCurtainTimer]);
@@ -388,7 +408,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
         if (msg.event === "onReady") {
           subscribeYouTubeIframe(iframe);
-          if (!muted) {
+          // Strictly muted while thumbnail cover is displayed
+          if (curtainVisibleRef.current || mutedRef.current) {
+            sendYouTubeCommand(iframe, "mute");
+          } else {
             sendYouTubeCommand(iframe, "unMute");
             sendYouTubeCommand(iframe, "setVolume", [100]);
           }
@@ -435,6 +458,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             setPlaying(true);
             if (!curtainActiveForPlayRef.current) {
               startCurtain();
+            } else if (curtainVisibleRef.current) {
+              sendYouTubeCommand(iframe, "mute");
             }
             if (!settingsOpenRef.current) scheduleHide();
           } else if (info.playerState === 2) {
@@ -539,8 +564,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (e) e.stopPropagation();
         setMuted(prev => {
           const next = !prev;
+          mutedRef.current = next;
           if (youtubeId) {
-            if (next) {
+            // Keep strictly muted until the thumbnail curtain fades out
+            if (next || curtainVisibleRef.current) {
               sendYouTubeCommand(ytIframeRef.current, "mute");
             } else {
               sendYouTubeCommand(ytIframeRef.current, "unMute");
@@ -925,7 +952,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               onLoad={handleYouTubeLoad}
               src={getYouTubeEmbedUrl(youtubeId, {
                 autoplay: Boolean(autoPlay),
-                muted: false,
+                muted: true,
                 controls: false,
                 enableJsApi: true
               })}

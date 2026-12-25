@@ -357,7 +357,7 @@ function FeedCard({
   onToggleMute?: () => void;
   onAudioBlocked?: () => void;
   onRegisterCard?: (id: string, el: HTMLDivElement | null) => void;
-  onRegisterActiveMedia?: (media: { iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null } | null) => void;
+  onRegisterActiveMedia?: (media: { iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null; isCurtainVisible?: () => boolean } | null) => void;
   alwaysReadDuration?: boolean;
   displayName?: string;
   avatarUrl?: string;
@@ -368,10 +368,8 @@ function FeedCard({
   const ytTimersRef = useRef<number[]>([]);
   const curtainTimerRef = useRef<number | null>(null);
   const curtainStartedRef = useRef(false);
+  const curtainVisibleRef = useRef(false);
   const impressedRef = useRef(false);
-  // Capture initial mute flag per preview session so unlocking audio never reloads the iframe
-  const initialYtMutedRef = useRef(true);
-  const prevPreviewActiveRef = useRef(false);
 
   const [dur, setDur] = useState(0);
   const [pct, setPct] = useState(0);
@@ -387,11 +385,8 @@ function FeedCard({
   const resolvedThumb = cleanThumbSrc || autoThumb || null;
   const previewActive = Boolean(autoPreview && isActivePreview);
   const effectiveMuted = Boolean(userMuted || !audioUnlocked);
-
-  if (previewActive && !prevPreviewActiveRef.current) {
-    initialYtMutedRef.current = userMuted || !audioUnlocked;
-  }
-  prevPreviewActiveRef.current = previewActive;
+  const effectiveMutedRef = useRef(effectiveMuted);
+  effectiveMutedRef.current = effectiveMuted;
 
   const captureFirstFrame = (v: HTMLVideoElement) => {
     if (video.thumbnail_url || ytId || autoThumb) return;
@@ -427,7 +422,8 @@ function FeedCard({
     if (!previewActive || !onRegisterActiveMedia) return;
     onRegisterActiveMedia({
       iframe: ytId ? ytIframeRef.current : null,
-      video: !ytId ? vidRef.current : null
+      video: !ytId ? vidRef.current : null,
+      isCurtainVisible: () => Boolean(ytId && curtainVisibleRef.current)
     });
     return () => {
       onRegisterActiveMedia(null);
@@ -460,9 +456,11 @@ function FeedCard({
     }
     curtainStartedRef.current = false;
     if (previewActive && ytId) {
+      curtainVisibleRef.current = true;
       setCurtainVisible(true);
       setYtState(-1);
     } else {
+      curtainVisibleRef.current = false;
       setCurtainVisible(false);
       setYtState(-1);
     }
@@ -493,8 +491,11 @@ function FeedCard({
       };
       if (msg.event === "onReady") {
         subscribeYouTubeIframe(iframe);
-        onRegisterActiveMedia?.({ iframe, video: null });
-        if (!effectiveMuted) {
+        onRegisterActiveMedia?.({ iframe, video: null, isCurtainVisible: () => curtainVisibleRef.current });
+        // Strictly muted while thumbnail cover is shown
+        if (curtainVisibleRef.current || effectiveMutedRef.current) {
+          sendYouTubeCommand(iframe, "mute");
+        } else {
           sendYouTubeCommand(iframe, "unMute");
           sendYouTubeCommand(iframe, "setVolume", [100]);
         }
@@ -504,18 +505,28 @@ function FeedCard({
       if (typeof st === "number") {
         setYtState(st);
         if (st === 1) {
-          if (!effectiveMuted) {
+          if (curtainVisibleRef.current || effectiveMutedRef.current) {
+            sendYouTubeCommand(iframe, "mute");
+          } else {
             sendYouTubeCommand(iframe, "unMute");
             sendYouTubeCommand(iframe, "setVolume", [100]);
           }
           if (!curtainStartedRef.current) {
             curtainStartedRef.current = true;
+            curtainVisibleRef.current = true;
             setCurtainVisible(true);
+            sendYouTubeCommand(iframe, "mute");
             if (curtainTimerRef.current !== null) window.clearTimeout(curtainTimerRef.current);
             curtainTimerRef.current = window.setTimeout(() => {
+              curtainVisibleRef.current = false;
               setCurtainVisible(false);
               curtainTimerRef.current = null;
-            }, 2800);
+              // Unmute at the exact millisecond the thumbnail fades out
+              if (!effectiveMutedRef.current && ytIframeRef.current) {
+                sendYouTubeCommand(ytIframeRef.current, "unMute");
+                sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
+              }
+            }, 2500);
           }
         } else if (st === 0) {
           curtainStartedRef.current = false;
@@ -526,18 +537,18 @@ function FeedCard({
     return () => window.removeEventListener("message", onMessage);
   }, [previewActive, ytId, effectiveMuted, onRegisterActiveMedia]);
 
-  // Dynamically apply mute/unmute to active YouTube iframe without reloading
+  // Dynamically apply mute/unmute to active YouTube iframe only after thumbnail fades out
   useEffect(() => {
     if (!previewActive || !ytId) return;
     const iframe = ytIframeRef.current;
     if (!iframe) return;
-    if (effectiveMuted) {
+    if (effectiveMuted || curtainVisible) {
       sendYouTubeCommand(iframe, "mute");
     } else {
       sendYouTubeCommand(iframe, "unMute");
       sendYouTubeCommand(iframe, "setVolume", [100]);
     }
-  }, [effectiveMuted, previewActive, ytId]);
+  }, [effectiveMuted, curtainVisible, previewActive, ytId]);
 
   const handleYtPreviewLoad = () => {
     ytTimersRef.current.forEach(id => window.clearTimeout(id));
@@ -546,11 +557,13 @@ function FeedCard({
       const iframe = ytIframeRef.current;
       if (!iframe) return;
       subscribeYouTubeIframe(iframe);
-      if (!effectiveMuted) {
+      if (curtainVisibleRef.current || effectiveMutedRef.current) {
+        sendYouTubeCommand(iframe, "mute");
+      } else {
         sendYouTubeCommand(iframe, "unMute");
         sendYouTubeCommand(iframe, "setVolume", [100]);
       }
-      onRegisterActiveMedia?.({ iframe, video: null });
+      onRegisterActiveMedia?.({ iframe, video: null, isCurtainVisible: () => curtainVisibleRef.current });
     };
     ping();
     [250, 800, 1600].forEach(delay => {
@@ -624,7 +637,7 @@ function FeedCard({
                   onLoad={handleYtPreviewLoad}
                   src={getYouTubeEmbedUrl(ytId, {
                     autoplay: true,
-                    muted: initialYtMutedRef.current,
+                    muted: true,
                     loop: true,
                     controls: false,
                     enableJsApi: true
@@ -635,10 +648,10 @@ function FeedCard({
                   tabIndex={-1}
                   style={{
                     position: "absolute",
-                    top: "-9%",
-                    left: "-2%",
-                    width: "104%",
-                    height: "118%",
+                    top: "-21%",
+                    left: 0,
+                    width: "100%",
+                    height: "142%",
                     border: 0,
                     display: "block",
                     background: "#000",
@@ -653,7 +666,7 @@ function FeedCard({
                     style={{
                       position: "absolute",
                       inset: 0,
-                      background: "rgba(0, 0, 0, 0.55)",
+                      background: "rgba(0, 0, 0, 0.6)",
                       zIndex: 12,
                       pointerEvents: "none"
                     }}
@@ -1989,11 +2002,11 @@ export default function App() {
   const [feedAudioUnlocked, setFeedAudioUnlocked] = useState(false);
   const [feedUserMuted, setFeedUserMuted] = useState(false);
   const feedUserMutedRef = useRef(false);
-  const activeFeedMediaRef = useRef<{ iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null } | null>(null);
+  const activeFeedMediaRef = useRef<{ iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null; isCurtainVisible?: () => boolean } | null>(null);
   const feedCardElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const registerActiveFeedMedia = React.useCallback(
-    (media: { iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null } | null) => {
+    (media: { iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null; isCurtainVisible?: () => boolean } | null) => {
       activeFeedMediaRef.current = media;
     },
     []
@@ -2006,7 +2019,7 @@ export default function App() {
       feedUserMutedRef.current = next;
       const m = activeFeedMediaRef.current;
       if (m?.iframe) {
-        if (next) {
+        if (next || m.isCurtainVisible?.()) {
           sendYouTubeCommand(m.iframe, "mute");
         } else {
           sendYouTubeCommand(m.iframe, "unMute");
@@ -2032,8 +2045,12 @@ export default function App() {
       if (!feedUserMutedRef.current) {
         const m = activeFeedMediaRef.current;
         if (m?.iframe) {
-          sendYouTubeCommand(m.iframe, "unMute");
-          sendYouTubeCommand(m.iframe, "setVolume", [100]);
+          if (m.isCurtainVisible?.()) {
+            sendYouTubeCommand(m.iframe, "mute");
+          } else {
+            sendYouTubeCommand(m.iframe, "unMute");
+            sendYouTubeCommand(m.iframe, "setVolume", [100]);
+          }
           sendYouTubeCommand(m.iframe, "playVideo");
         }
         if (m?.video) {
