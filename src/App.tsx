@@ -69,6 +69,8 @@ import {
   type TrafficSource
 } from "./lib/analytics";
 
+import type { CommunityPost } from "./components/CommunityPostModal";
+
 type Video = {
   id: string;
   user_id: string;
@@ -84,6 +86,8 @@ type Video = {
   is_premium: boolean | null;
   price_inr: number | null;
   allow_download?: boolean | null;
+  visibility?: string | null;
+  scheduled_at?: string | null;
 };
 
 type Comment = {
@@ -499,19 +503,36 @@ function FeedCard({
   );
 }
 
-/* ---------- Shorts 2-column grid inside Home ---------- */
-function Shelf({ shorts, onOpen, onViewAll }: {
+/* ---------- Shorts shelf inside Home ---------- */
+function Shelf({ shorts, onOpen, onViewAll, title = "MIVO Shorts" }: {
   shorts: Video[];
   onOpen: (v: Video) => void;
   onViewAll?: () => void;
   onMore?: (v: Video) => void;
+  title?: string;
 }) {
   return (
-    <section className="shelf">
-      <div className="shelfhead">
-        <div className="shelfhead-title">
-          <span style={{ color: "#a78bfa", display: "flex" }}><ShortsIcon /></span>
-          <span>Shorts</span>
+    <section className="shelf" style={{ gridColumn: "1 / -1", padding: "4px 0 6px" }}>
+      <div className="shelfhead" style={{ padding: "0 2px 10px" }}>
+        <div className="shelfhead-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 9,
+              background: "linear-gradient(135deg, #7C3AED, #4F46E5)",
+              color: "#ffffff",
+              display: "inline-grid",
+              placeItems: "center",
+              boxShadow: "0 2px 8px rgba(109, 40, 217, 0.28)",
+              flex: "none"
+            }}
+          >
+            <ShortsIcon size={16} />
+          </span>
+          <span style={{ fontWeight: 800, fontSize: 17, color: "#0f0f0f", letterSpacing: "-0.2px" }}>
+            {title}
+          </span>
         </div>
         {onViewAll && (
           <button type="button" className="shelfhead-btn" onClick={onViewAll}>
@@ -521,23 +542,153 @@ function Shelf({ shorts, onOpen, onViewAll }: {
       </div>
       <div className="shelfgrid">
         {shorts.map(v => (
-            <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
-              <SmartCardThumb
-                videoId={v.id}
-                videoUrl={v.video_url}
-                thumbnailUrl={v.thumbnail_url}
-                title={v.title}
-              />
-              <div className="shelftitle">
-                <div className="shelftitle-text">{v.title}</div>
-                <div className="shelftitle-views">
-                  {fmt(v.views || 0)} views
-                </div>
+          <div
+            key={v.id}
+            className="shelfcard"
+            onClick={() => onOpen(v)}
+            style={{
+              position: "relative",
+              borderRadius: 14,
+              overflow: "hidden",
+              border: "1px solid #EDE9FE",
+              boxShadow: "0 3px 10px rgba(109, 40, 217, 0.08)"
+            }}
+          >
+            <SmartCardThumb
+              videoId={v.id}
+              videoUrl={v.video_url}
+              thumbnailUrl={v.thumbnail_url}
+              title={v.title}
+            />
+            <span
+              style={{
+                position: "absolute",
+                top: 8,
+                left: 8,
+                zIndex: 2,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                background: "#6D28D9",
+                color: "#ffffff",
+                fontSize: 10,
+                fontWeight: 700,
+                padding: "3px 7px",
+                borderRadius: 999,
+                boxShadow: "0 2px 6px rgba(15, 10, 30, 0.35)"
+              }}
+            >
+              <ShortsIcon size={11} />
+              Shorts
+            </span>
+            <div className="shelftitle">
+              <div className="shelftitle-text">{v.title}</div>
+              <div className="shelftitle-views">
+                {fmt(v.views || 0)} views
               </div>
             </div>
+          </div>
         ))}
       </div>
     </section>
+  );
+}
+
+function HomeCommunityPostCard({
+  post,
+  creatorName,
+  avatarUrl,
+  onOpenChannel
+}: {
+  post: CommunityPost;
+  creatorName: string;
+  avatarUrl?: string;
+  onOpenChannel: () => void;
+}) {
+  return (
+    <article
+      style={{
+        gridColumn: "1 / -1",
+        background: "#FFFFFF",
+        border: "1px solid #E9D5FF",
+        borderRadius: 16,
+        padding: "14px 16px",
+        boxShadow: "0 4px 16px rgba(109, 40, 217, 0.06)",
+        color: "#0F0F0F"
+      }}
+    >
+      <div
+        onClick={onOpenChannel}
+        style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, cursor: "pointer" }}
+      >
+        <Avatar id={post.user_id} name={creatorName} avatarUrl={avatarUrl || undefined} size={36} />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>{creatorName}</span>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                background: "#F3E8FF",
+                color: "#6D28D9",
+                border: "1px solid #DDD6FE",
+                padding: "1.5px 7px",
+                borderRadius: 999
+              }}
+            >
+              Community Post
+            </span>
+          </div>
+          <div style={{ fontSize: 11.5, color: "#6B7280", marginTop: 1 }}>
+            {timeAgo(post.created_at)}
+          </div>
+        </div>
+      </div>
+      {post.content && (
+        <p style={{ margin: "0 0 10px", fontSize: 14, lineHeight: 1.5, color: "#1F2937", whiteSpace: "pre-wrap" }}>
+          {post.content}
+        </p>
+      )}
+      {post.image_url && (
+        <div
+          onClick={onOpenChannel}
+          style={{
+            borderRadius: 12,
+            overflow: "hidden",
+            border: "1px solid #EDE9FE",
+            marginBottom: 10,
+            cursor: "pointer",
+            background: "#F5F3FF"
+          }}
+        >
+          <img
+            src={post.image_url}
+            alt="Community post"
+            loading="lazy"
+            style={{ width: "100%", maxHeight: 340, objectFit: "cover", display: "block" }}
+          />
+        </div>
+      )}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5, color: "#5B21B6", fontWeight: 600 }}>
+        <span>♥ {fmt(post.likes_count || 0)} likes</span>
+        <button
+          type="button"
+          onClick={onOpenChannel}
+          style={{
+            background: "#F5F3FF",
+            color: "#6D28D9",
+            border: "1px solid #DDD6FE",
+            borderRadius: 999,
+            padding: "5px 12px",
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: "pointer"
+          }}
+        >
+          View channel ›
+        </button>
+      </div>
+    </article>
   );
 }
 
@@ -1534,7 +1685,9 @@ export default function App() {
   const [thumbPreview, setThumbPreview] = useState("");
   const [title, setTitle] = useState("");
   const [uploadDescription, setUploadDescription] = useState("");
-  const [uploadVisibility, setUploadVisibility] = useState<"public" | "unlisted" | "private">("public");
+  const [uploadVisibility, setUploadVisibility] = useState<"public" | "unlisted" | "private" | "schedule">("public");
+  const [scheduledAt, setScheduledAt] = useState<string>("");
+  const [feedPosts, setFeedPosts] = useState<CommunityPost[]>([]);
   const [allowDownload, setAllowDownload] = useState(false);
   const [uploadCategory, setUploadCategory] = useState("Comedy");
   const [uploadKind, setUploadKind] = useState("long");
@@ -1737,6 +1890,19 @@ export default function App() {
         }));
         setVideos(list);
         saveCachedVideos(list);
+
+        // Silently load community posts to interleave in the mixed Home feed
+        void supabase
+          .from("community_posts")
+          .select("id,user_id,content,image_url,likes_count,created_at")
+          .order("created_at", { ascending: false })
+          .limit(20)
+          .then(
+            ({ data: pData }) => {
+              if (Array.isArray(pData)) setFeedPosts(pData as CommunityPost[]);
+            },
+            () => {}
+          );
 
         if (!deepLinked.current) {
           deepLinked.current = true;
@@ -2260,6 +2426,7 @@ export default function App() {
     setTitle("");
     setUploadDescription("");
     setUploadVisibility("public");
+    setScheduledAt("");
     setAllowDownload(false);
     setUploadProgress(0);
     setAiPack(null);
@@ -2496,6 +2663,20 @@ export default function App() {
         }
       }
 
+      let scheduledIso: string | null = null;
+      if (uploadVisibility === "schedule") {
+        if (!scheduledAt) {
+          setUploadMsg("Please choose a publish date and time for your scheduled video.");
+          return;
+        }
+        const parsedTs = new Date(scheduledAt).getTime();
+        if (!Number.isFinite(parsedTs) || parsedTs <= Date.now()) {
+          setUploadMsg("Scheduled publish time must be in the future.");
+          return;
+        }
+        scheduledIso = new Date(parsedTs).toISOString();
+      }
+
       const basePayload = {
         user_id: userId,
         title: cleanVideoTitle(title).trim(),
@@ -2507,10 +2688,27 @@ export default function App() {
         allow_download: isYoutubeMode ? false : allowDownload
       };
 
-      let { error } = await supabase.from("videos").insert({
+      const persistedVisibility = uploadVisibility === "schedule" ? "scheduled" : uploadVisibility;
+      const fullPayload = {
         ...basePayload,
-        visibility: uploadVisibility
-      });
+        visibility: persistedVisibility,
+        ...(scheduledIso ? { scheduled_at: scheduledIso } : {})
+      };
+
+      let { error } = await supabase.from("videos").insert(fullPayload);
+
+      // Safe fallback if public.videos does not yet have a `scheduled_at` column
+      if (
+        error &&
+        /scheduled_at/i.test(error.message) &&
+        /(column|schema cache|does not exist)/i.test(error.message)
+      ) {
+        const retryVis = await supabase.from("videos").insert({
+          ...basePayload,
+          visibility: persistedVisibility
+        });
+        error = retryVis.error;
+      }
 
       // Safe fallback if public.videos does not yet have a `visibility` column
       if (
@@ -2900,9 +3098,16 @@ export default function App() {
   };
 
   const openShorts = (start?: Video, source?: Video[]) => {
-    const list = (source || videos).filter(
-      v => v.is_short && !hiddenShorts.includes(v.id) && !blockedChannels.includes(v.user_id)
-    );
+    const nowMs = Date.now();
+    const list = (source || videos).filter(v => {
+      if (!v.is_short || hiddenShorts.includes(v.id) || blockedChannels.includes(v.user_id)) return false;
+      if (!source) {
+        const sMs = v.scheduled_at ? new Date(v.scheduled_at).getTime() : NaN;
+        if (Number.isFinite(sMs) && sMs > nowMs) return false;
+        if (v.visibility === "private" || v.visibility === "unlisted") return false;
+      }
+      return true;
+    });
 
     if (list.length === 0) {
       setMessage("अभी कोई Short वीडियो नहीं है। Upload में Short Video चुनकर डालें।");
@@ -3498,6 +3703,15 @@ export default function App() {
       active === "Live" || active === "Series" ? false :
       true;
 
+    const scheduledMs = video.scheduled_at ? new Date(video.scheduled_at).getTime() : NaN;
+    const isFutureScheduled =
+      Number.isFinite(scheduledMs) && scheduledMs > Date.now();
+    const isHiddenFromFeed =
+      (video.visibility === "private" || video.visibility === "unlisted" || isFutureScheduled) &&
+      active !== "History" &&
+      active !== "Watch Later" &&
+      active !== "Liked";
+
     const matchesSearch = !searchQuery || (
       (video.title || "").toLowerCase().includes(searchQuery) ||
       (video.category || "").toLowerCase().includes(searchQuery) ||
@@ -3509,7 +3723,7 @@ export default function App() {
       category === "All" || category === "Trending" ||
       (video.category || "").trim().toLowerCase() === category.toLowerCase();
 
-    return matchesTab && matchesSearch && matchesCategory;
+    return matchesTab && !isHiddenFromFeed && matchesSearch && matchesCategory;
   });
 
   const myVideos = userId ? videos.filter(v => v.user_id === userId) : [];
@@ -3526,44 +3740,145 @@ export default function App() {
   const longs = feedVideos.filter(v => !v.is_short);
   const shortsF = feedVideos.filter(v => v.is_short);
 
+  const isPublishedPublic = (v: Video) => {
+    const ms = v.scheduled_at ? new Date(v.scheduled_at).getTime() : NaN;
+    if (Number.isFinite(ms) && ms > Date.now()) return false;
+    return v.visibility !== "private" && v.visibility !== "unlisted";
+  };
 
   const relatedVideos = playing
-    ? videos.filter(v => v.id !== playing.id && !v.is_short)
+    ? videos.filter(v => v.id !== playing.id && !v.is_short && isPublishedPublic(v))
     : [];
+
+  const getShortsSlice = (shelfIdx: number, maxCount = 6) => {
+    if (!shortsF.length) return [];
+    if (shortsF.length <= maxCount) return shortsF;
+    const start = (shelfIdx * 3) % shortsF.length;
+    const out: Video[] = [];
+    for (let k = 0; k < maxCount; k++) {
+      out.push(shortsF[(start + k) % shortsF.length]);
+    }
+    return out;
+  };
 
   const rows: React.ReactNode[] = [];
   if (isHome) {
-    longs.forEach((v, i) => {
+    let shelfIdx = 0;
+    let postIdx = 0;
+    let insertedInitialShelf = false;
+    const showMixedPosts = feedPosts.length > 0 && !searchQuery && category === "All";
+
+    if (longs.length === 0 && shortsF.length > 0) {
       rows.push(
-        <FeedCard
-          key={v.id}
-          video={v}
-          eager={i < 3}
-          onOpen={x => openVideo(x)}
-          onChannel={x => openChannel(x)}
-          displayName={profileInfoOf(v.user_id, v.channel_name).name}
-          avatarUrl={profileInfoOf(v.user_id, v.channel_name).avatarUrl}
-          onMore={x => setMoreVideo(x)}
-          onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
-        />
-      );
-      if (i === 3 && shortsF.length) {
-        rows.push(
-          <Shelf key="shelf-home"
-            shorts={shortsF}
-            onOpen={x => openShorts(x)}
-            onViewAll={() => openShorts()}
-            onMore={x => setMoreVideo(x)} />
-        );
-      }
-    });
-    if (longs.length < 4 && shortsF.length) {
-      rows.push(
-        <Shelf key="shelf-home" shorts={shortsF}
+        <Shelf
+          key="shelf-home-only"
+          shorts={getShortsSlice(0, 8)}
+          title="MIVO Shorts"
           onOpen={x => openShorts(x)}
           onViewAll={() => openShorts()}
-          onMore={x => setMoreVideo(x)} />
+          onMore={x => setMoreVideo(x)}
+        />
       );
+    } else {
+      longs.forEach((v, i) => {
+        rows.push(
+          <FeedCard
+            key={v.id}
+            video={v}
+            eager={i < 3}
+            onOpen={x => openVideo(x)}
+            onChannel={x => openChannel(x)}
+            displayName={profileInfoOf(v.user_id, v.channel_name).name}
+            avatarUrl={profileInfoOf(v.user_id, v.channel_name).avatarUrl}
+            onMore={x => setMoreVideo(x)}
+            onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
+          />
+        );
+
+        // First 2 long videos -> MIVO Shorts Shelf
+        if (i === 1 && shortsF.length > 0) {
+          insertedInitialShelf = true;
+          rows.push(
+            <Shelf
+              key={`shelf-home-${shelfIdx}`}
+              shorts={getShortsSlice(shelfIdx)}
+              title="MIVO Shorts"
+              onOpen={x => openShorts(x)}
+              onViewAll={() => openShorts()}
+              onMore={x => setMoreVideo(x)}
+            />
+          );
+          shelfIdx++;
+        } else if (i > 1) {
+          const afterFirstShelf = i - 1;
+          // After next 2–3 long videos, show a Community Post card if posts exist
+          if (showMixedPosts && afterFirstShelf % 3 === 0 && postIdx < feedPosts.length) {
+            const post = feedPosts[postIdx];
+            const creator = profileInfoOf(post.user_id, null);
+            rows.push(
+              <HomeCommunityPostCard
+                key={`post-home-${post.id}`}
+                post={post}
+                creatorName={creator.name}
+                avatarUrl={creator.avatarUrl || undefined}
+                onOpenChannel={() => {
+                  setSelectedChannel({ id: post.user_id, name: creator.name });
+                  setPlaying(null);
+                  window.scrollTo(0, 0);
+                }}
+              />
+            );
+            postIdx++;
+          }
+          // Repeat MIVO Shorts shelf every 4 long videos down the feed
+          if (shortsF.length > 0 && afterFirstShelf % 4 === 0) {
+            rows.push(
+              <Shelf
+                key={`shelf-home-${shelfIdx}`}
+                shorts={getShortsSlice(shelfIdx)}
+                title="MIVO Shorts"
+                onOpen={x => openShorts(x)}
+                onViewAll={() => openShorts()}
+                onMore={x => setMoreVideo(x)}
+              />
+            );
+            shelfIdx++;
+          }
+        }
+      });
+
+      // If there were only 1 long video, still show the MIVO Shorts shelf
+      if (!insertedInitialShelf && shortsF.length > 0) {
+        rows.push(
+          <Shelf
+            key="shelf-home-fallback"
+            shorts={getShortsSlice(0)}
+            title="MIVO Shorts"
+            onOpen={x => openShorts(x)}
+            onViewAll={() => openShorts()}
+            onMore={x => setMoreVideo(x)}
+          />
+        );
+      }
+
+      // If there are few long videos (1–4) and community posts exist, show the latest post card too
+      if (showMixedPosts && postIdx === 0 && feedPosts.length > 0) {
+        const post = feedPosts[0];
+        const creator = profileInfoOf(post.user_id, null);
+        rows.push(
+          <HomeCommunityPostCard
+            key={`post-home-${post.id}`}
+            post={post}
+            creatorName={creator.name}
+            avatarUrl={creator.avatarUrl || undefined}
+            onOpenChannel={() => {
+              setSelectedChannel({ id: post.user_id, name: creator.name });
+              setPlaying(null);
+              window.scrollTo(0, 0);
+            }}
+          />
+        );
+      }
     }
   } else {
     filteredVideos.forEach((v, i) => {
@@ -6448,21 +6763,66 @@ export default function App() {
                   />
                 </label>
 
-                <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 10 }}>
+                <label style={{ display: "block", fontSize: 12.5, color: "#4C1D95", fontWeight: 600, marginTop: 10 }}>
                   Visibility
                   <select
                     style={{ ...input, marginTop: 6 }}
                     value={uploadVisibility}
                     disabled={busy}
-                    onChange={e => setUploadVisibility(e.target.value as "public" | "unlisted" | "private")}
+                    onChange={e => setUploadVisibility(e.target.value as "public" | "unlisted" | "private" | "schedule")}
                   >
                     <option value="public">Public</option>
                     <option value="unlisted">Unlisted</option>
                     <option value="private">Private</option>
+                    <option value="schedule">📅 Schedule</option>
                   </select>
                 </label>
 
-                <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 10 }}>
+                {uploadVisibility === "schedule" && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      padding: 12,
+                      borderRadius: 12,
+                      background: "#F5F3FF",
+                      border: "1px solid #DDD6FE"
+                    }}
+                  >
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        color: "#4C1D95",
+                        marginBottom: 6
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#6D28D9" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="18" rx="2" />
+                        <path d="M16 2v4M8 2v4M3 10h18" />
+                        <path d="M12 14v3l2 1" />
+                      </svg>
+                      Publish Date &amp; Time
+                    </label>
+                    <input
+                      type="datetime-local"
+                      style={{ ...input, marginTop: 0, background: "#FFFFFF", border: "1px solid #C4B5FD", color: "#0F0F0F" }}
+                      value={scheduledAt}
+                      disabled={busy}
+                      min={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)}
+                      onChange={e => setScheduledAt(e.target.value)}
+                    />
+                    <p style={{ margin: "6px 0 0", fontSize: 11.5, color: "#5B21B6", lineHeight: 1.4 }}>
+                      {scheduledAt
+                        ? `Will publish automatically on ${new Date(scheduledAt).toLocaleString()}.`
+                        : "Pick a future date and time. This video stays hidden from Home & Shorts feeds until then."}
+                    </p>
+                  </div>
+                )}
+
+                <label style={{ display: "block", fontSize: 12.5, color: "#4C1D95", fontWeight: 600, marginTop: 10 }}>
                   Category
                   <select
                     style={{ ...input, marginTop: 6 }}
