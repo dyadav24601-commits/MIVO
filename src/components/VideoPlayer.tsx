@@ -301,7 +301,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       ytPlayingRef.current = false;
       ytTimeRef.current = 0;
       ytDurationRef.current = 0;
-      setBuffering(Boolean(autoPlay && !youtubeId));
+      setBuffering(false);
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
@@ -980,12 +980,12 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               key={src}
               ref={videoRef}
               src={src}
-              poster={poster}
+              poster={resolvedPoster || poster}
               playsInline
               muted={muted}
               autoPlay={autoPlay}
               loop={loopVideo}
-              preload="auto"
+              preload="metadata"
               aria-label={title || "Video player"}
               style={{
                 position: "absolute",
@@ -996,7 +996,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 background: "#000",
                 objectFit: "contain"
               }}
-              onLoadStart={() => setBuffering(true)}
+              onLoadedData={() => setBuffering(false)}
               onWaiting={() => setBuffering(true)}
               onCanPlay={e => {
                 setBuffering(false);

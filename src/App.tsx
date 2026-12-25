@@ -327,20 +327,12 @@ const Avatar = ({ id, name, avatarUrl, size = 36 }:
   );
 };
 
-/* ---------- Home feed: long video card (single active inline autoplay with sound + zero YouTube chrome) ---------- */
+/* ---------- Home feed: lightweight thumbnail-only video card (zero inline autoplay) ---------- */
 function FeedCard({
   video,
   onOpen,
   onChannel,
   onAnalytics,
-  autoPreview = true,
-  isActivePreview = false,
-  audioUnlocked = false,
-  userMuted = false,
-  onToggleMute,
-  onAudioBlocked,
-  onRegisterCard,
-  onRegisterActiveMedia,
   alwaysReadDuration,
   displayName,
   avatarUrl
@@ -350,32 +342,15 @@ function FeedCard({
   onChannel: (v: Video) => void;
   onMore?: (v: Video) => void;
   onAnalytics?: (v: Video) => void;
-  autoPreview?: boolean;
-  isActivePreview?: boolean;
-  audioUnlocked?: boolean;
-  userMuted?: boolean;
-  onToggleMute?: () => void;
-  onAudioBlocked?: () => void;
-  onRegisterCard?: (id: string, el: HTMLDivElement | null) => void;
-  onRegisterActiveMedia?: (media: { iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null; isCurtainVisible?: () => boolean } | null) => void;
   alwaysReadDuration?: boolean;
   displayName?: string;
   avatarUrl?: string;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const vidRef = useRef<HTMLVideoElement>(null);
-  const ytIframeRef = useRef<HTMLIFrameElement>(null);
-  const ytTimersRef = useRef<number[]>([]);
-  const curtainTimerRef = useRef<number | null>(null);
-  const curtainStartedRef = useRef(false);
-  const curtainVisibleRef = useRef(false);
   const impressedRef = useRef(false);
 
   const [dur, setDur] = useState(0);
-  const [pct, setPct] = useState(0);
   const [autoThumb, setAutoThumb] = useState<string>("");
-  const [ytState, setYtState] = useState<number>(-1);
-  const [curtainVisible, setCurtainVisible] = useState(false);
 
   const ytId = extractYouTubeVideoId(video.video_url);
   const { src: cleanThumbSrc, fallback: cleanThumbFallback } = resolveCleanThumbnail(
@@ -383,10 +358,6 @@ function FeedCard({
     video.video_url
   );
   const resolvedThumb = cleanThumbSrc || autoThumb || null;
-  const previewActive = Boolean(autoPreview && isActivePreview);
-  const effectiveMuted = Boolean(userMuted || !audioUnlocked);
-  const effectiveMutedRef = useRef(effectiveMuted);
-  effectiveMutedRef.current = effectiveMuted;
 
   const captureFirstFrame = (v: HTMLVideoElement) => {
     if (video.thumbnail_url || ytId || autoThumb) return;
@@ -407,33 +378,11 @@ function FeedCard({
     }
   };
 
-  // Register this card with the single shared viewport IntersectionObserver coordinator
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!onRegisterCard) return;
-    onRegisterCard(video.id, el);
-    return () => {
-      onRegisterCard(video.id, null);
-    };
-  }, [video.id, onRegisterCard]);
-
-  // Register active media refs so first global touchstart/click/scroll can immediately unmute
-  useEffect(() => {
-    if (!previewActive || !onRegisterActiveMedia) return;
-    onRegisterActiveMedia({
-      iframe: ytId ? ytIframeRef.current : null,
-      video: !ytId ? vidRef.current : null,
-      isCurtainVisible: () => Boolean(ytId && curtainVisibleRef.current)
-    });
-    return () => {
-      onRegisterActiveMedia(null);
-    };
-  }, [previewActive, ytId, onRegisterActiveMedia]);
-
   // One-shot impression analytics
   useEffect(() => {
     const el = boxRef.current;
     if (!el || impressedRef.current) return;
+    if (typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting && !impressedRef.current) {
@@ -448,161 +397,10 @@ function FeedCard({
     return () => io.disconnect();
   }, [video.id]);
 
-  // Reset & manage 4-second solid black curtain for YouTube inline previews
-  useEffect(() => {
-    if (curtainTimerRef.current !== null) {
-      window.clearTimeout(curtainTimerRef.current);
-      curtainTimerRef.current = null;
-    }
-    curtainStartedRef.current = false;
-    if (previewActive && ytId) {
-      curtainVisibleRef.current = true;
-      setCurtainVisible(true);
-      setYtState(-1);
-    } else {
-      curtainVisibleRef.current = false;
-      setCurtainVisible(false);
-      setYtState(-1);
-    }
-    return () => {
-      if (curtainTimerRef.current !== null) {
-        window.clearTimeout(curtainTimerRef.current);
-        curtainTimerRef.current = null;
-      }
-      ytTimersRef.current.forEach(id => window.clearTimeout(id));
-      ytTimersRef.current = [];
-    };
-  }, [previewActive, ytId]);
-
-  // YouTube inline postMessage listener (unMute + setVolume(100), 4s curtain on PLAYING, dark cover on paused/buffering/ended)
-  useEffect(() => {
-    if (!previewActive || !ytId) return;
-    const onMessage = (event: MessageEvent) => {
-      const iframe = ytIframeRef.current;
-      if (!iframe || event.source !== iframe.contentWindow) return;
-      let payload: unknown = event.data;
-      if (typeof payload === "string") {
-        try { payload = JSON.parse(payload); } catch { return; }
-      }
-      if (!payload || typeof payload !== "object") return;
-      const msg = payload as {
-        event?: string;
-        info?: { playerState?: number };
-      };
-      if (msg.event === "onReady") {
-        subscribeYouTubeIframe(iframe);
-        onRegisterActiveMedia?.({ iframe, video: null, isCurtainVisible: () => curtainVisibleRef.current });
-        // Strictly muted while thumbnail cover is shown
-        if (curtainVisibleRef.current || effectiveMutedRef.current) {
-          sendYouTubeCommand(iframe, "mute");
-        } else {
-          sendYouTubeCommand(iframe, "unMute");
-          sendYouTubeCommand(iframe, "setVolume", [100]);
-        }
-        sendYouTubeCommand(iframe, "playVideo");
-      }
-      const st = msg.info?.playerState;
-      if (typeof st === "number") {
-        setYtState(st);
-        if (st === 1) {
-          if (curtainVisibleRef.current || effectiveMutedRef.current) {
-            sendYouTubeCommand(iframe, "mute");
-          } else {
-            sendYouTubeCommand(iframe, "unMute");
-            sendYouTubeCommand(iframe, "setVolume", [100]);
-          }
-          if (!curtainStartedRef.current) {
-            curtainStartedRef.current = true;
-            curtainVisibleRef.current = true;
-            setCurtainVisible(true);
-            sendYouTubeCommand(iframe, "mute");
-            if (curtainTimerRef.current !== null) window.clearTimeout(curtainTimerRef.current);
-            curtainTimerRef.current = window.setTimeout(() => {
-              curtainVisibleRef.current = false;
-              setCurtainVisible(false);
-              curtainTimerRef.current = null;
-              // Unmute at the exact millisecond the thumbnail fades out
-              if (!effectiveMutedRef.current && ytIframeRef.current) {
-                sendYouTubeCommand(ytIframeRef.current, "unMute");
-                sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
-              }
-            }, 2500);
-          }
-        } else if (st === 0) {
-          curtainStartedRef.current = false;
-        }
-      }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [previewActive, ytId, effectiveMuted, onRegisterActiveMedia]);
-
-  // Dynamically apply mute/unmute to active YouTube iframe only after thumbnail fades out
-  useEffect(() => {
-    if (!previewActive || !ytId) return;
-    const iframe = ytIframeRef.current;
-    if (!iframe) return;
-    if (effectiveMuted || curtainVisible) {
-      sendYouTubeCommand(iframe, "mute");
-    } else {
-      sendYouTubeCommand(iframe, "unMute");
-      sendYouTubeCommand(iframe, "setVolume", [100]);
-    }
-  }, [effectiveMuted, curtainVisible, previewActive, ytId]);
-
-  const handleYtPreviewLoad = () => {
-    ytTimersRef.current.forEach(id => window.clearTimeout(id));
-    ytTimersRef.current = [];
-    const ping = () => {
-      const iframe = ytIframeRef.current;
-      if (!iframe) return;
-      subscribeYouTubeIframe(iframe);
-      if (curtainVisibleRef.current || effectiveMutedRef.current) {
-        sendYouTubeCommand(iframe, "mute");
-      } else {
-        sendYouTubeCommand(iframe, "unMute");
-        sendYouTubeCommand(iframe, "setVolume", [100]);
-      }
-      onRegisterActiveMedia?.({ iframe, video: null, isCurtainVisible: () => curtainVisibleRef.current });
-    };
-    ping();
-    [250, 800, 1600].forEach(delay => {
-      ytTimersRef.current.push(window.setTimeout(ping, delay));
-    });
-  };
-
-  // Start direct <video> inline playback unmuted first (falling back to muted only if browser blocks autoplay)
-  useEffect(() => {
-    if (ytId) return;
-    const v = vidRef.current;
-    if (!previewActive) {
-      if (v) {
-        v.pause();
-        v.currentTime = 0;
-      }
-      setPct(0);
-      return;
-    }
-    if (!v) return;
-    onRegisterActiveMedia?.({ iframe: null, video: v });
-    v.muted = effectiveMuted;
-    if (!effectiveMuted) v.volume = 1;
-    const p = v.play();
-    if (p && typeof p.catch === "function") {
-      p.catch(() => {
-        if (!userMuted) {
-          onAudioBlocked?.();
-        }
-        v.muted = true;
-        v.play().catch(() => {});
-      });
-    }
-  }, [previewActive, ytId, effectiveMuted, userMuted, onAudioBlocked, onRegisterActiveMedia]);
-
   return (
     <article className="feedcard">
-      <div ref={boxRef} className="feedthumb" onClick={() => onOpen(video)}>
-        {ytId && resolvedThumb ? (
+      <div ref={boxRef} className="feedthumb" style={{ background: "#16161C" }} onClick={() => onOpen(video)}>
+        {resolvedThumb ? (
           <>
             <img
               src={resolvedThumb}
@@ -620,107 +418,7 @@ function FeedCard({
                 }
               }}
             />
-            {previewActive && (
-              <div
-                aria-hidden="true"
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  overflow: "hidden",
-                  background: "#000",
-                  pointerEvents: "none"
-                }}
-              >
-                <iframe
-                  key={`preview-${ytId}`}
-                  ref={ytIframeRef}
-                  onLoad={handleYtPreviewLoad}
-                  src={getYouTubeEmbedUrl(ytId, {
-                    autoplay: true,
-                    muted: true,
-                    loop: true,
-                    controls: false,
-                    enableJsApi: true
-                  })}
-                  title={video.title}
-                  allow="autoplay; encrypted-media; picture-in-picture"
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  tabIndex={-1}
-                  style={{
-                    position: "absolute",
-                    top: "-29%",
-                    left: 0,
-                    width: "100%",
-                    height: "158%",
-                    border: 0,
-                    display: "block",
-                    background: "#000",
-                    pointerEvents: "none",
-                    transform: "translateZ(0)",
-                    willChange: "transform"
-                  }}
-                />
-                {/* Dark cover when paused, buffering, or ended so YouTube native UI never shows */}
-                {(ytState === 2 || ytState === 3 || ytState === 0) && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      background: "rgba(0, 0, 0, 0.6)",
-                      zIndex: 12,
-                      pointerEvents: "none"
-                    }}
-                  />
-                )}
-                {/* Instant thumbnail-to-video crossfade (fades out 2.8s after PLAYING, zero black wait) */}
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    background: "#000",
-                    zIndex: 15,
-                    opacity: curtainVisible ? 1 : 0,
-                    transition: "opacity 0.25s ease",
-                    pointerEvents: "none"
-                  }}
-                >
-                  <img
-                    src={resolvedThumb}
-                    alt=""
-                    onLoad={e => {
-                      if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
-                        e.currentTarget.src = cleanThumbFallback;
-                      }
-                    }}
-                    onError={e => {
-                      if (cleanThumbFallback && e.currentTarget.src !== cleanThumbFallback) {
-                        e.currentTarget.src = cleanThumbFallback;
-                      }
-                    }}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      objectFit: "cover",
-                      display: "block"
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </>
-        ) : resolvedThumb && !previewActive ? (
-          <>
-            <img
-              src={resolvedThumb}
-              alt={video.title}
-              loading="lazy"
-              onError={e => {
-                if (cleanThumbFallback && e.currentTarget.src !== cleanThumbFallback) {
-                  e.currentTarget.src = cleanThumbFallback;
-                }
-              }}
-            />
-            {alwaysReadDuration && (
+            {alwaysReadDuration && !ytId && (
               <video
                 src={video.video_url}
                 preload="metadata"
@@ -732,68 +430,21 @@ function FeedCard({
               />
             )}
           </>
-        ) : (
+        ) : !ytId ? (
           <video
-            ref={vidRef}
-            src={previewActive ? video.video_url : `${video.video_url}#t=0.5`}
-            poster={resolvedThumb || undefined}
-            preload={previewActive ? "auto" : "metadata"}
+            src={`${video.video_url}#t=0.5`}
+            preload="metadata"
             crossOrigin="anonymous"
-            loop
             playsInline
-            muted={effectiveMuted}
-            autoPlay={previewActive}
+            muted
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
             onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
             onLoadedData={e => captureFirstFrame(e.currentTarget)}
             onSeeked={e => captureFirstFrame(e.currentTarget)}
-            onTimeUpdate={e => {
-              const v = e.currentTarget;
-              if (v.duration) setPct((v.currentTime / v.duration) * 100);
-            }}
           />
-        )}
+        ) : null}
         {!ytId && dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
-        {previewActive && (
-          <button
-            type="button"
-            aria-label={effectiveMuted ? "Unmute video" : "Mute video"}
-            title={effectiveMuted ? "Unmute" : "Mute"}
-            onClick={e => {
-              e.stopPropagation();
-              onToggleMute?.();
-            }}
-            style={{
-              position: "absolute",
-              top: 10,
-              right: 10,
-              zIndex: 20,
-              width: 34,
-              height: 34,
-              borderRadius: "50%",
-              background: "rgba(0, 0, 0, 0.65)",
-              border: "1px solid rgba(255, 255, 255, 0.24)",
-              color: "#fff",
-              display: "grid",
-              placeItems: "center",
-              padding: 0
-            }}
-          >
-            {effectiveMuted ? (
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                <path d="M23 9l-6 6M17 9l6 6" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </svg>
-            )}
-          </button>
-        )}
-        {previewActive && !ytId && <div className="feedbar" style={{ width: pct + "%" }} />}
       </div>
-
       <div className="feedrow">
         <button
           type="button"
@@ -2037,181 +1688,6 @@ export default function App() {
   const [aiNote, setAiNote] = useState("");
   const [aiOpen, setAiOpen] = useState(false);
   const playerRef = useRef<HTMLVideoElement>(null);
-  const [activeFeedVideoId, setActiveFeedVideoId] = useState<string | null>(null);
-  const [feedAudioUnlocked, setFeedAudioUnlocked] = useState(false);
-  const [feedUserMuted, setFeedUserMuted] = useState(false);
-  const feedUserMutedRef = useRef(false);
-  const activeFeedMediaRef = useRef<{ iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null; isCurtainVisible?: () => boolean } | null>(null);
-  const feedCardElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
-
-  const registerActiveFeedMedia = React.useCallback(
-    (media: { iframe: HTMLIFrameElement | null; video: HTMLVideoElement | null; isCurtainVisible?: () => boolean } | null) => {
-      activeFeedMediaRef.current = media;
-    },
-    []
-  );
-
-  const handleToggleFeedMute = React.useCallback(() => {
-    setFeedAudioUnlocked(true);
-    setFeedUserMuted(prev => {
-      const next = !prev;
-      feedUserMutedRef.current = next;
-      const m = activeFeedMediaRef.current;
-      if (m?.iframe) {
-        if (next || m.isCurtainVisible?.()) {
-          sendYouTubeCommand(m.iframe, "mute");
-        } else {
-          sendYouTubeCommand(m.iframe, "unMute");
-          sendYouTubeCommand(m.iframe, "setVolume", [100]);
-        }
-      }
-      if (m?.video) {
-        m.video.muted = next;
-        if (!next) {
-          m.video.volume = 1;
-          m.video.play().catch(() => {});
-        }
-      }
-      return next;
-    });
-  }, []);
-
-  // Global one-time user interaction listener to immediately unmute active Home feed player
-  useEffect(() => {
-    if (feedAudioUnlocked) return;
-    const unlock = () => {
-      setFeedAudioUnlocked(true);
-      if (!feedUserMutedRef.current) {
-        const m = activeFeedMediaRef.current;
-        if (m?.iframe) {
-          if (m.isCurtainVisible?.()) {
-            sendYouTubeCommand(m.iframe, "mute");
-          } else {
-            sendYouTubeCommand(m.iframe, "unMute");
-            sendYouTubeCommand(m.iframe, "setVolume", [100]);
-          }
-          sendYouTubeCommand(m.iframe, "playVideo");
-        }
-        if (m?.video) {
-          m.video.muted = false;
-          m.video.volume = 1;
-          m.video.play().catch(() => {});
-        }
-      }
-      cleanup();
-    };
-    const cleanup = () => {
-      window.removeEventListener("touchstart", unlock);
-      window.removeEventListener("click", unlock);
-      window.removeEventListener("scroll", unlock);
-    };
-    window.addEventListener("touchstart", unlock, { passive: true, once: true });
-    window.addEventListener("click", unlock, { passive: true, once: true });
-    window.addEventListener("scroll", unlock, { passive: true, once: true });
-    return cleanup;
-  }, [feedAudioUnlocked]);
-  const feedRatiosRef = useRef<Map<string, number>>(new Map());
-  const feedObserverRef = useRef<IntersectionObserver | null>(null);
-  const firstLongIdRef = useRef<string | null>(null);
-  const homePreviewEnabledRef = useRef(false);
-
-  const pickMostVisibleFeedVideo = React.useCallback(() => {
-    if (!homePreviewEnabledRef.current) {
-      setActiveFeedVideoId(prev => (prev === null ? prev : null));
-      return;
-    }
-
-    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
-    const targetCenter = vh * 0.45;
-    const els = feedCardElsRef.current;
-    const ratios = feedRatiosRef.current;
-
-    // Prioritize the very first video when at the top of the Home feed
-    const firstId = firstLongIdRef.current;
-    if (window.scrollY < 40 && firstId && els.has(firstId)) {
-      const firstEl = els.get(firstId)!;
-      const rect = firstEl.getBoundingClientRect();
-      const visibleH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
-      const ratio = rect.height > 0 ? visibleH / rect.height : 0;
-      if (ratio >= 0.45) {
-        setActiveFeedVideoId(prev => (prev === firstId ? prev : firstId));
-        return;
-      }
-    }
-
-    let bestId: string | null = null;
-    let bestScore = Infinity;
-    els.forEach((el, id) => {
-      const rect = el.getBoundingClientRect();
-      const visibleH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
-      const computedRatio = rect.height > 0 ? visibleH / rect.height : 0;
-      const ratio = Math.max(computedRatio, ratios.get(id) ?? 0);
-      if (ratio >= 0.65) {
-        const center = (rect.top + rect.bottom) / 2;
-        const dist = Math.abs(center - targetCenter);
-        if (dist < bestScore) {
-          bestScore = dist;
-          bestId = id;
-        }
-      }
-    });
-
-    setActiveFeedVideoId(prev => (prev === bestId ? prev : bestId));
-  }, []);
-
-  useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver(
-      entries => {
-        entries.forEach(entry => {
-          const id = (entry.target as HTMLElement).dataset.feedVideoId;
-          if (id) feedRatiosRef.current.set(id, entry.intersectionRatio);
-        });
-        pickMostVisibleFeedVideo();
-      },
-      { threshold: [0, 0.25, 0.5, 0.65, 0.85, 1] }
-    );
-    feedObserverRef.current = io;
-    feedCardElsRef.current.forEach(el => io.observe(el));
-
-    let rafId: number | null = null;
-    const onScrollOrResize = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        pickMostVisibleFeedVideo();
-      });
-    };
-    window.addEventListener("scroll", onScrollOrResize, { passive: true });
-    window.addEventListener("resize", onScrollOrResize, { passive: true });
-
-    return () => {
-      io.disconnect();
-      feedObserverRef.current = null;
-      window.removeEventListener("scroll", onScrollOrResize);
-      window.removeEventListener("resize", onScrollOrResize);
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-    };
-  }, [pickMostVisibleFeedVideo]);
-
-  const registerFeedCard = React.useCallback(
-    (id: string, el: HTMLDivElement | null) => {
-      const prev = feedCardElsRef.current.get(id);
-      if (prev && prev !== el && feedObserverRef.current) {
-        feedObserverRef.current.unobserve(prev);
-      }
-      if (el) {
-        el.dataset.feedVideoId = id;
-        feedCardElsRef.current.set(id, el);
-        feedObserverRef.current?.observe(el);
-      } else {
-        feedCardElsRef.current.delete(id);
-        feedRatiosRef.current.delete(id);
-      }
-    },
-    []
-  );
-
   const scheduleSilentRetry = React.useCallback(() => {
     if (retryTimerRef.current !== null) return;
     retryTimerRef.current = window.setTimeout(() => {
@@ -4057,26 +3533,7 @@ export default function App() {
   const isHome = active === "Home" || active === "Explore";
   const longs = feedVideos.filter(v => !v.is_short);
   const shortsF = feedVideos.filter(v => v.is_short);
-  const homePreviewEnabled = Boolean(showFeed && isHome && !playing && !loading);
-  firstLongIdRef.current = longs[0]?.id ?? null;
-  homePreviewEnabledRef.current = homePreviewEnabled;
 
-  useEffect(() => {
-    if (!homePreviewEnabled) {
-      setActiveFeedVideoId(null);
-      return;
-    }
-    const raf = window.requestAnimationFrame(() => {
-      pickMostVisibleFeedVideo();
-    });
-    const t = window.setTimeout(() => {
-      pickMostVisibleFeedVideo();
-    }, 120);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.clearTimeout(t);
-    };
-  }, [homePreviewEnabled, category, search, longs.length, pickMostVisibleFeedVideo]);
 
   const relatedVideos = playing
     ? videos.filter(v => v.id !== playing.id && !v.is_short)
@@ -4089,14 +3546,6 @@ export default function App() {
         <FeedCard
           key={v.id}
           video={v}
-          autoPreview={homePreviewEnabled}
-          isActivePreview={activeFeedVideoId === v.id}
-          audioUnlocked={feedAudioUnlocked}
-          userMuted={feedUserMuted}
-          onToggleMute={handleToggleFeedMute}
-          onAudioBlocked={() => setFeedAudioUnlocked(false)}
-          onRegisterCard={registerFeedCard}
-          onRegisterActiveMedia={registerActiveFeedMedia}
           onOpen={x => openVideo(x)}
           onChannel={x => openChannel(x)}
           displayName={profileInfoOf(v.user_id, v.channel_name).name}
@@ -4336,8 +3785,7 @@ export default function App() {
         .main {
           flex:1; min-width:0; width:100%; max-width:100%;
           height:auto; min-height:100dvh;
-          overflow-x:clip; overflow-y:auto;
-          -webkit-overflow-scrolling:touch;
+          overflow-x:clip; overflow-y:visible;
           padding:0 0 84px;
         }
         .pad { padding:16px; }
@@ -4798,7 +4246,7 @@ export default function App() {
           .hidem { display:none; }
           .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
-          .main { height:auto; min-height:100dvh; overflow-y:auto; padding:0 0 calc(84px + env(safe-area-inset-bottom, 0px)); }
+          .main { height:auto; min-height:100dvh; overflow-x:clip; overflow-y:visible; padding:0 0 calc(84px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
           .feed { grid-template-columns:minmax(0, 1fr); width:100%; max-width:100%; padding:20px 12px 24px; gap:18px; }
           .feedrow { padding:10px 2px 2px; }
@@ -5063,7 +4511,7 @@ export default function App() {
         @media(max-width:768px) {
           .is-watching .mivo-header,
           .is-watching .mivo-searchbar { display:none; }
-          .is-watching .layout { min-height:100vh; }
+          .is-watching .layout { min-height:100dvh; }
         }
         .yt-seek-buf { position:absolute; left:0; top:0; bottom:0; background:rgba(255,255,255,0.45); }
         .yt-seek-fill { position:absolute; left:0; top:0; bottom:0; background:#a78bfa; }
@@ -5328,12 +4776,17 @@ export default function App() {
 
         /* Autoplay Next toggle inside Up next header */
         .watch-player-wrap {
-          position:sticky; top:56px; z-index:26; background:#000;
+          position:sticky;
+          top:0;
+          z-index:50;
+          background-color:#000;
+          width:100%;
+          padding-top:env(safe-area-inset-top, 0px);
         }
-        @media(max-width:768px) {
+        @media(min-width:769px) {
           .watch-player-wrap {
-            top:0;
-            padding-top:env(safe-area-inset-top, 24px);
+            top:56px;
+            padding-top:0;
           }
         }
         .upnext-header-row {
@@ -6953,7 +6406,7 @@ export default function App() {
               </div>
 
               {!miniPlayer && (
-              <>
+              <div style={{ position: "relative", zIndex: 1 }}>
               <div className="pad">
                 <h2 style={{ margin: "0 0 6px", fontSize: 18, lineHeight: 1.3 }}>
                   {playing.title}
@@ -7223,7 +6676,6 @@ export default function App() {
                         key={rv.id}
                         video={rv}
                         alwaysReadDuration
-                        autoPreview={false}
                         onOpen={x => openVideo(x)}
                         onChannel={x => openChannel(x)}
                       />
@@ -7231,7 +6683,7 @@ export default function App() {
                   </div>
                 </div>
               )}
-              </>
+              </div>
               )}
             </section>
           )}
