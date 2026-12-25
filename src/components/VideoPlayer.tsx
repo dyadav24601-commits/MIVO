@@ -550,7 +550,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             position: "relative",
             width: "100%",
             aspectRatio: "16 / 9",
-            background: "#000"
+            background: "#000",
+            overflow: "hidden"
           }}
         >
           <iframe
@@ -564,7 +565,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               width: "100%",
               height: "100%",
               border: 0,
-              display: "block"
+              display: "block",
+              background: "#000"
             }}
           />
           {onMinimize && (
@@ -576,18 +578,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               title="Minimize"
               style={{
                 position: "absolute",
-                top: 10,
-                left: 10,
-                background: "rgba(15,15,20,0.72)",
+                top: 8,
+                left: 8,
+                background: "rgba(0,0,0,0.62)",
                 borderRadius: "50%",
-                width: 36,
-                height: 36,
+                width: 30,
+                height: 30,
                 display: "grid",
                 placeItems: "center",
-                zIndex: 5
+                zIndex: 5,
+                opacity: 0.85
               }}
             >
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M6 9l6 6 6-6" />
               </svg>
             </button>
