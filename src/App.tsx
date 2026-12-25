@@ -97,13 +97,13 @@ type Playlist = {
 };
 
 const categories = [
-  "Comedy", "Music", "Gaming", "Sports", "Travel",
-  "Nature", "Family", "News", "Entertainment", "Tech"
+  "All", "Trending", "Horror", "Vlogs", "Comedy", "Cricket",
+  "Entertainment", "Gaming", "Tech", "Music", "Stories", "News"
 ];
 
 const topTabs = [
-  "All", "Trending", "News", "Entertainment", "Music",
-  "Live", "Comedy", "Sports", "Tech", "Gaming"
+  "All", "Trending", "Horror", "Vlogs", "Comedy", "Cricket",
+  "Entertainment", "Gaming", "Tech", "Music", "Stories", "News"
 ];
 
 const navigation = [
