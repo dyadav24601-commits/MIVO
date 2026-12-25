@@ -4242,16 +4242,26 @@ export default function App() {
       )}
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }
-        html, body, #root {
+        html, body {
           width: 100%;
           max-width: 100vw;
-          overflow-x: hidden !important;
-          overscroll-behavior-y: none;
-          touch-action: pan-y;
-          background: #0F0F13;
+          overflow-x: hidden;
+          overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+          touch-action: auto;
           margin: 0;
           padding: 0;
-          box-sizing: border-box;
+          background: #0F0F13;
+        }
+        #root {
+          width: 100%;
+          max-width: 100vw;
+          min-height: 100dvh;
+          height: auto;
+          overflow-y: visible;
+          margin: 0;
+          padding: 0;
+          background: #0F0F13;
         }
         button { cursor: pointer; font-family: inherit; }
         .mivo-header {
@@ -4286,10 +4296,12 @@ export default function App() {
         }
         .layout {
           display:flex;
-          min-height:calc(100vh - 56px);
+          min-height:calc(100dvh - 56px);
+          height:auto;
           width:100%;
           max-width:100vw;
           overflow-x:clip;
+          overflow-y:visible;
         }
         .side {
           position:sticky; top:calc(56px + env(safe-area-inset-top, 0px));
@@ -4323,8 +4335,10 @@ export default function App() {
         }
         .main {
           flex:1; min-width:0; width:100%; max-width:100%;
-          padding:0 0 24px;
-          overflow-x:clip;
+          height:auto; min-height:100dvh;
+          overflow-x:clip; overflow-y:auto;
+          -webkit-overflow-scrolling:touch;
+          padding:0 0 84px;
         }
         .pad { padding:16px; }
         .topicon {
@@ -4784,7 +4798,7 @@ export default function App() {
           .hidem { display:none; }
           .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
-          .main { padding:0 0 calc(80px + env(safe-area-inset-bottom, 0px)); }
+          .main { height:auto; min-height:100dvh; overflow-y:auto; padding:0 0 calc(84px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
           .feed { grid-template-columns:minmax(0, 1fr); width:100%; max-width:100%; padding:20px 12px 24px; gap:18px; }
           .feedrow { padding:10px 2px 2px; }
