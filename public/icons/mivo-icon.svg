@@ -1,17 +1,54 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="mivoBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1A1033" />
-      <stop offset="100%" stop-color="#0A0A0F" />
+    <linearGradient id="mivo-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7C3AED" />
+      <stop offset="52%" stop-color="#4C1D95" />
+      <stop offset="100%" stop-color="#1E1B4B" />
     </linearGradient>
-    <linearGradient id="mivoAccent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#A855F7" />
-      <stop offset="55%" stop-color="#7C3AED" />
-      <stop offset="100%" stop-color="#4F46E5" />
+    <radialGradient id="mivo-halo" cx="50%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#C084FC" stop-opacity="0.48" />
+      <stop offset="48%" stop-color="#8B5CF6" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#1E1B4B" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="mivo-top-sheen" cx="18%" cy="14%" r="58%">
+      <stop offset="0%" stop-color="#A78BFA" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="mivo-play-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#EDE9FE" />
     </linearGradient>
+    <filter id="mivo-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="16" result="blur1" />
+      <feColorMatrix
+        in="blur1"
+        type="matrix"
+        values="0 0 0 0 0.72
+                0 0 0 0 0.45
+                0 0 0 0 1
+                0 0 0 0.9 0"
+        result="violetGlow"
+      />
+      <feMerge>
+        <feMergeNode in="violetGlow" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#mivoBg)" />
-  <rect x="44" y="44" width="424" height="424" rx="92" fill="none" stroke="url(#mivoAccent)" stroke-width="10" stroke-opacity="0.55" />
-  <rect x="112" y="138" width="288" height="236" rx="64" fill="url(#mivoAccent)" />
-  <polygon points="222,198 324,256 222,314" fill="#FFFFFF" />
+
+  <!-- Full-bleed edge-to-edge gradient background (zero borders or frames) -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#mivo-bg)" />
+  <rect x="0" y="0" width="512" height="512" fill="url(#mivo-top-sheen)" />
+  <circle cx="256" cy="256" r="190" fill="url(#mivo-halo)" />
+
+  <!-- Subtle glowing rounded Play symbol strictly inside inner 55% adaptive safe zone -->
+  <g filter="url(#mivo-glow)">
+    <path
+      d="M214 176 L332 246 Q348 256 332 266 L214 336 Q196 346 196 326 L196 186 Q196 166 214 176 Z"
+      fill="url(#mivo-play-grad)"
+      stroke="#FFFFFF"
+      stroke-width="6"
+      stroke-linejoin="round"
+    />
+  </g>
 </svg>

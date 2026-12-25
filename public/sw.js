@@ -1,12 +1,13 @@
-const CACHE_NAME = "mivo-static-v3";
+const CACHE_NAME = "mivo-static-v4";
 const CORE_ASSETS = [
   "/",
   "/index.html",
-  "/manifest.json",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-  "/icons/apple-touch-icon.png",
-  "/icons/mivo-icon.svg"
+  "/manifest.json?v=2",
+  "/icon-192.png?v=2",
+  "/icon-512.png?v=2",
+  "/apple-touch-icon.png?v=2",
+  "/favicon.svg?v=2",
+  "/favicon.ico?v=2"
 ];
 
 self.addEventListener("install", event => {
