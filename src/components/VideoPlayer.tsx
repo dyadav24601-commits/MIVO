@@ -934,10 +934,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               referrerPolicy="strict-origin-when-cross-origin"
               style={{
                 position: "absolute",
-                top: "-18%",
-                left: "-4%",
-                width: "108%",
-                height: "136%",
+                top: "-9%",
+                left: "-2%",
+                width: "104%",
+                height: "118%",
                 border: 0,
                 display: "block",
                 background: "#000",

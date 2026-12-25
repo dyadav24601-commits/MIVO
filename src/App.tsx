@@ -635,10 +635,10 @@ function FeedCard({
                   tabIndex={-1}
                   style={{
                     position: "absolute",
-                    top: "-18%",
-                    left: "-4%",
-                    width: "108%",
-                    height: "136%",
+                    top: "-9%",
+                    left: "-2%",
+                    width: "104%",
+                    height: "118%",
                     border: 0,
                     display: "block",
                     background: "#000",
@@ -1121,10 +1121,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 referrerPolicy="strict-origin-when-cross-origin"
                 style={{
                   position: "absolute",
-                  height: "136%",
-                  top: "-18%",
-                  width: "108%",
-                  left: "-4%",
+                  height: "118%",
+                  top: "-9%",
+                  width: "104%",
+                  left: "-2%",
                   border: 0,
                   background: "#000",
                   display: "block",
@@ -5173,6 +5173,15 @@ export default function App() {
         .ai-full-btn:hover { filter:brightness(1.08); }
 
         /* Autoplay Next toggle inside Up next header */
+        .watch-player-wrap {
+          position:sticky; top:56px; z-index:26; background:#000;
+        }
+        @media(max-width:768px) {
+          .watch-player-wrap {
+            top:0;
+            padding-top:env(safe-area-inset-top, 24px);
+          }
+        }
         .upnext-header-row {
           display:flex; align-items:center; justify-content:space-between;
           padding:0 12px 10px;
@@ -6754,6 +6763,7 @@ export default function App() {
 
           {playing && (
             <section style={miniPlayer ? undefined : { maxWidth: 900, margin: "auto" }}>
+              <div className={miniPlayer ? undefined : "watch-player-wrap"}>
               <YTVideoPlayer
                 ref={playerRef}
                 src={playing.video_url}
@@ -6786,6 +6796,7 @@ export default function App() {
                   }
                 }}
               />
+              </div>
 
               {!miniPlayer && (
               <>
@@ -7051,18 +7062,6 @@ export default function App() {
                 <div className="upnext-wrap">
                   <div className="upnext-header-row">
                     <span className="upnext-header" style={{ padding: 0 }}>Up next</span>
-                    <button
-                      type="button"
-                      className="autoplay-toggle"
-                      role="switch"
-                      aria-checked={autoplayNext}
-                      onClick={() => setAutoplayNext(a => !a)}
-                    >
-                      <span>Autoplay</span>
-                      <span className={`autoplay-track${autoplayNext ? " on" : ""}`}>
-                        <span className="autoplay-thumb" />
-                      </span>
-                    </button>
                   </div>
                   <div className="upnext-list">
                     {relatedVideos.map(rv => (
