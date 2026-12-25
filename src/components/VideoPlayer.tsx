@@ -595,14 +595,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             referrerPolicy="strict-origin-when-cross-origin"
             style={{
               position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
+              height: "136%",
+              top: "-18%",
+              width: "106%",
+              left: "-3%",
               border: 0,
               display: "block",
               background: "#000",
-              transform: "scale(1.12)",
-              transformOrigin: "center center",
               pointerEvents: "none"
             }}
           />
@@ -754,7 +753,6 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto" }}
             >
               <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M11 17l-1 0" opacity="0" />
                 <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
                 <path d="M3 3v5h5" />
                 <text x="12" y="15.2" textAnchor="middle" fill="currentColor" stroke="none" fontSize="7.5" fontWeight="700" fontFamily="system-ui, sans-serif">

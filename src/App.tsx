@@ -39,7 +39,9 @@ import {
   isYouTubeShortsUrl,
   getYouTubeThumbnailUrl,
   getYouTubeEmbedUrl,
-  getYouTubeWatchUrl
+  getYouTubeWatchUrl,
+  sendYouTubeCommand,
+  subscribeYouTubeIframe
 } from "./lib/youtube";
 import { usePwaInstall } from "./lib/usePwaInstall";
 import {
@@ -109,7 +111,7 @@ const topTabs = [
 const cleanVideoTitle = (raw: string): string =>
   (raw || "")
     .replace(
-      /^\s*(?:\*{1,2}|[-•]\s*)?(?:title\s*(?:\(\s*टाइटल\s*\))?|टाइटल\s*(?:\(\s*title\s*\))?|वीडियो\s*टाइटल|video\s*title)\s*[:：\-–—]\s*(?:\*{1,2})?\s*/i,
+      /^\s*(?:\*{1,2}|[-•]\s*)?(?:(?:video\s*)?(?:title|description)\s*(?:\(\s*(?:टाइटल|डिस्क्रिप्शन|विवरण)\s*\))?|(?:टाइटल|डिस्क्रिप्शन|वीडियो\s*टाइटल|वीडियो\s*डिस्क्रिप्शन|विवरण)\s*(?:\(\s*(?:title|description)\s*\))?)\s*[:：\-–—]\s*(?:\*{1,2})?\s*/i,
       ""
     )
     .trimStart();
@@ -649,6 +651,15 @@ type ShortActions = {
   onFeedback?: (v: Video) => void;
 };
 
+const fmtShortTime = (s: number) => {
+  if (!Number.isFinite(s) || s < 0) return "0:00";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = Math.floor(s % 60);
+  if (h > 0) return `${h}:${m < 10 ? "0" : ""}${m}:${sec < 10 ? "0" : ""}${sec}`;
+  return `${m}:${sec < 10 ? "0" : ""}${sec}`;
+};
+
 function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScreen, ccEnabled, onRestoreScreen, ui, actions }: {
   video: Video;
   active: boolean;
@@ -662,19 +673,28 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   actions: ShortActions;
 }) {
   const vid = useRef<HTMLVideoElement>(null);
+  const ytIframeRef = useRef<HTMLIFrameElement>(null);
+  const ytTimersRef = useRef<number[]>([]);
+  const ytPlayingRef = useRef(true);
+  const scrubbingRef = useRef(false);
   const pulseTimer = useRef<number | null>(null);
-  const [pct, setPct] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [curTime, setCurTime] = useState(0);
+  const [dur, setDur] = useState(0);
   const [pulseIcon, setPulseIcon] = useState<"play" | "pause" | null>(null);
 
+  const ytId = extractYouTubeVideoId(video.video_url);
+  const ytThumb = ytId ? video.thumbnail_url || getYouTubeThumbnailUrl(ytId) : null;
+
   useEffect(() => {
+    setCurTime(0);
+    setDur(0);
+    ytPlayingRef.current = true;
     const v = vid.current;
     if (!v) return;
     if (active) {
       v.currentTime = 0;
       v.muted = muted;
       v.playbackRate = playbackRate;
-      setPaused(false);
       v.play().catch(() => {
         v.muted = true;
         v.play().catch(() => {});
@@ -686,22 +706,76 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
 
   useEffect(() => {
     if (vid.current) vid.current.muted = muted;
-  }, [muted]);
+    if (ytId && active) {
+      sendYouTubeCommand(ytIframeRef.current, muted ? "mute" : "unMute");
+    }
+  }, [muted, ytId, active]);
 
   useEffect(() => {
     if (vid.current) vid.current.playbackRate = playbackRate;
   }, [playbackRate]);
 
   useEffect(() => {
+    if (!ytId || !active) return;
+    const onMessage = (event: MessageEvent) => {
+      const iframe = ytIframeRef.current;
+      if (!iframe || event.source !== iframe.contentWindow) return;
+      let payload: unknown = event.data;
+      if (typeof payload === "string") {
+        try { payload = JSON.parse(payload); } catch { return; }
+      }
+      if (!payload || typeof payload !== "object") return;
+      const msg = payload as {
+        event?: string;
+        info?: { currentTime?: number; duration?: number; playerState?: number };
+      };
+      if (msg.event === "onReady") {
+        subscribeYouTubeIframe(iframe);
+        sendYouTubeCommand(iframe, muted ? "mute" : "unMute");
+      }
+      const info = msg.info;
+      if (!info || typeof info !== "object") return;
+      if (typeof info.duration === "number" && Number.isFinite(info.duration) && info.duration > 0) {
+        setDur(info.duration);
+      }
+      if (typeof info.currentTime === "number" && Number.isFinite(info.currentTime) && !scrubbingRef.current) {
+        setCurTime(info.currentTime);
+      }
+      if (typeof info.playerState === "number") {
+        if (info.playerState === 1) ytPlayingRef.current = true;
+        else if (info.playerState === 2 || info.playerState === 0) ytPlayingRef.current = false;
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      ytTimersRef.current.forEach(id => window.clearTimeout(id));
+      ytTimersRef.current = [];
+    };
+  }, [ytId, active, muted]);
+
+  useEffect(() => {
     return () => {
       if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
+      ytTimersRef.current.forEach(id => window.clearTimeout(id));
+      ytTimersRef.current = [];
     };
   }, []);
+
+  const handleYtLoad = () => {
+    ytTimersRef.current.forEach(id => window.clearTimeout(id));
+    ytTimersRef.current = [];
+    const ping = () => subscribeYouTubeIframe(ytIframeRef.current);
+    ping();
+    [250, 800, 1600].forEach(delay => {
+      ytTimersRef.current.push(window.setTimeout(ping, delay));
+    });
+  };
 
   const triggerPulse = (kind: "play" | "pause") => {
     setPulseIcon(kind);
     if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
-    pulseTimer.current = window.setTimeout(() => setPulseIcon(null), 550);
+    pulseTimer.current = window.setTimeout(() => setPulseIcon(null), 800);
   };
 
   const tap = () => {
@@ -709,25 +783,46 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
       onRestoreScreen();
       return;
     }
+    if (ytId) {
+      const iframe = ytIframeRef.current;
+      if (!iframe) return;
+      if (ytPlayingRef.current) {
+        sendYouTubeCommand(iframe, "pauseVideo");
+        ytPlayingRef.current = false;
+        triggerPulse("pause");
+      } else {
+        sendYouTubeCommand(iframe, "playVideo");
+        ytPlayingRef.current = true;
+        triggerPulse("play");
+      }
+      return;
+    }
     const v = vid.current;
     if (!v) return;
     if (v.paused) {
       v.play().catch(() => {});
-      setPaused(false);
       triggerPulse("play");
     } else {
       v.pause();
-      setPaused(true);
       triggerPulse("pause");
     }
   };
 
-  const captionText = ccEnabled
-    ? (video.description?.trim() || "No caption track available for this Short")
-    : "";
+  const handleShortSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = Number(e.target.value);
+    setCurTime(val);
+    if (ytId) {
+      sendYouTubeCommand(ytIframeRef.current, "seekTo", [val, true]);
+    } else if (vid.current) {
+      vid.current.currentTime = val;
+    }
+  };
 
-  const ytId = extractYouTubeVideoId(video.video_url);
-  const ytThumb = ytId ? video.thumbnail_url || getYouTubeThumbnailUrl(ytId) : null;
+  const pct = dur > 0 ? Math.min(100, (curTime / dur) * 100) : 0;
+
+  const captionText = ccEnabled
+    ? (cleanVideoTitle(video.description || "").trim() || "No caption track available for this Short")
+    : "";
 
   return (
     <div className="shortitem">
@@ -735,6 +830,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
         {ytId ? (
           active ? (
             <div
+              onClick={tap}
               style={{
                 width: "100%",
                 height: "100%",
@@ -745,24 +841,29 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
             >
               <iframe
                 key={ytId}
+                ref={ytIframeRef}
+                onLoad={handleYtLoad}
                 src={getYouTubeEmbedUrl(ytId, {
                   autoplay: true,
                   muted,
                   loop: true,
-                  controls: false
+                  controls: false,
+                  enableJsApi: true
                 })}
                 title={video.title || "YouTube Short"}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
                 referrerPolicy="strict-origin-when-cross-origin"
                 style={{
-                  width: "100%",
-                  height: "100%",
+                  position: "absolute",
+                  height: "136%",
+                  top: "-18%",
+                  width: "106%",
+                  left: "-3%",
                   border: 0,
                   background: "#000",
                   display: "block",
-                  transform: "scale(1.16)",
-                  transformOrigin: "center center"
+                  pointerEvents: "none"
                 }}
               />
             </div>
@@ -786,9 +887,14 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
             poster={video.thumbnail_url || undefined}
             loop playsInline preload={preloadMode}
             onClick={tap}
+            onLoadedMetadata={e => {
+              const d = e.currentTarget.duration;
+              if (Number.isFinite(d) && d > 0) setDur(d);
+            }}
             onTimeUpdate={e => {
               const v = e.currentTarget;
-              if (v.duration) setPct((v.currentTime / v.duration) * 100);
+              if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
+              if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
             }}
           />
         )}
@@ -810,14 +916,14 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           </div>
         )}
 
-        {!clearScreen && (pulseIcon || paused) && (
-          <div className={`short-pulse${pulseIcon ? " anim" : ""}`}>
+        {!clearScreen && pulseIcon && (
+          <div className="short-pulse anim">
             {pulseIcon === "play" ? (
-              <svg viewBox="0 0 24 24" width="38" height="38" fill="currentColor">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
                 <path d="M8 5v14l11-7z" />
               </svg>
             ) : (
-              <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
                 <rect x="6" y="4" width="4" height="16" rx="1" />
                 <rect x="14" y="4" width="4" height="16" rx="1" />
               </svg>
@@ -888,7 +994,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
 
               {(() => {
                 const rawTitle = (video.title || "").trim();
-                const rawDesc = (video.description || "").trim();
+                const rawDesc = cleanVideoTitle(video.description || "").trim();
                 const tagMatches = `${rawTitle} ${rawDesc}`.match(/#[\p{L}\p{N}_]+/gu) || [];
                 const uniqueTags = Array.from(new Set(tagMatches.map(t => t.trim()))).slice(0, 4);
                 const cleanTitle = rawTitle.replace(/#[\p{L}\p{N}_]+/gu, "").replace(/\s{2,}/g, " ").trim() || rawTitle;
@@ -933,9 +1039,58 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               })()}
             </div>
 
+            <div
+              onClick={e => e.stopPropagation()}
+              style={{
+                position: "absolute",
+                left: 12,
+                bottom: 6,
+                zIndex: 6,
+                fontSize: 11,
+                fontWeight: 500,
+                color: "rgba(255,255,255,0.92)",
+                fontVariantNumeric: "tabular-nums",
+                textShadow: "0 1px 3px rgba(0,0,0,0.9)",
+                pointerEvents: "none"
+              }}
+            >
+              {fmtShortTime(curTime)}
+              <span style={{ color: "rgba(255,255,255,0.65)", fontWeight: 400 }}>
+                {" / "}
+                {fmtShortTime(dur)}
+              </span>
+            </div>
+
             <div className="shortbar-track">
               <div className="shortbar" style={{ width: pct + "%" }} />
             </div>
+            {dur > 0 && (
+              <input
+                type="range"
+                min={0}
+                max={dur}
+                step={0.1}
+                value={Math.min(curTime, dur)}
+                aria-label="Seek Short"
+                onClick={e => e.stopPropagation()}
+                onPointerDown={() => { scrubbingRef.current = true; }}
+                onPointerUp={() => { scrubbingRef.current = false; }}
+                onPointerCancel={() => { scrubbingRef.current = false; }}
+                onChange={handleShortSeek}
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: "100%",
+                  height: 18,
+                  margin: 0,
+                  opacity: 0,
+                  cursor: "pointer",
+                  zIndex: 7
+                }}
+              />
+            )}
           </>
         )}
       </div>
@@ -1259,7 +1414,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
                   {activeVideo.category ? ` · ${activeVideo.category}` : ""}
                 </div>
                 <p style={{ fontSize: 14, color: "#e4e4e7", lineHeight: 1.55, marginTop: 12 }}>
-                  {activeVideo.description?.trim() || "कोई description नहीं लिखा गया है।"}
+                  {cleanVideoTitle(activeVideo.description || "").trim() || "कोई description नहीं लिखा गया है।"}
                 </p>
               </div>
             )}
@@ -1579,6 +1734,7 @@ export default function App() {
         const list = (data as Video[]).map(v => ({
           ...v,
           title: cleanVideoTitle(v.title || "").trim() || "Untitled Video",
+          description: v.description ? cleanVideoTitle(v.description).trim() || null : null,
           is_short: Boolean(v.is_short),
           views: Number(v.views || 0)
         }));
@@ -2332,7 +2488,7 @@ export default function App() {
       const basePayload = {
         user_id: userId,
         title: cleanVideoTitle(title).trim(),
-        description: uploadDescription.trim() || null,
+        description: cleanVideoTitle(uploadDescription).trim() || null,
         category: uploadCategory,
         is_short: isShortUpload,
         video_url: finalVideoUrl,
@@ -2532,7 +2688,7 @@ export default function App() {
         .trim();
 
       setTitle(cleanVideoTitle(viralTitle));
-      setUploadDescription(structuredDesc);
+      setUploadDescription(cleanVideoTitle(structuredDesc));
       setAiPack({
         chapters,
         hashtags: allTags,
@@ -3865,11 +4021,11 @@ export default function App() {
         }
         .shortbar-track {
           position:absolute; left:0; right:0; bottom:0;
-          height:2px; background:rgba(255,255,255,0.22);
+          height:2.5px; background:rgba(255,255,255,0.26);
           z-index:6; pointer-events:none;
         }
         .shortbar {
-          height:100%; background:#ff0033;
+          height:100%; background:#7C3AED;
         }
         .sheet {
           position:fixed; left:0; right:0; bottom:0;
@@ -4036,14 +4192,14 @@ export default function App() {
           display:flex; align-items:center; justify-content:center;
           pointer-events:none; z-index:4;
         }
-        .short-pulse.anim { animation:shortPulse 0.52s ease-out forwards; }
+        .short-pulse.anim { animation:shortPulse 0.8s ease-out forwards; }
         @keyframes shortPulse {
           0% { transform:translate(-50%,-50%) scale(0.82); opacity:0; }
           30% { transform:translate(-50%,-50%) scale(1.05); opacity:1; }
           100% { transform:translate(-50%,-50%) scale(1.22); opacity:0; }
         }
         .rail {
-          position:absolute; right:10px; bottom:12px;
+          position:absolute; right:10px; bottom:24px;
           display:flex; flex-direction:column;
           align-items:center; gap:14px; z-index:4;
           pointer-events:none;
@@ -4057,7 +4213,7 @@ export default function App() {
         }
         .rail-ico.active { background:transparent; color:#a78bfa; }
         .shortinfo {
-          position:absolute; left:12px; right:0; bottom:12px;
+          position:absolute; left:12px; right:0; bottom:24px;
           padding-right:64px;
           z-index:4; pointer-events:none;
           text-shadow:0 1px 4px rgba(0,0,0,.95);
@@ -5940,7 +6096,7 @@ export default function App() {
                     value={uploadDescription}
                     disabled={busy}
                     maxLength={2000}
-                    onChange={e => setUploadDescription(e.target.value)}
+                    onChange={e => setUploadDescription(cleanVideoTitle(e.target.value))}
                   />
                 </label>
 
@@ -6218,7 +6374,7 @@ export default function App() {
                     </div>
                     {playing.description ? (
                       <p style={{ margin: "0 0 10px", whiteSpace: "pre-wrap" }}>
-                        {playing.description}
+                        {cleanVideoTitle(playing.description)}
                       </p>
                     ) : (
                       <p style={{ margin: "0 0 10px", color: "#9ca3af" }}>
