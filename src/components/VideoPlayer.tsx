@@ -131,6 +131,27 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [controlsVisible, setControlsVisible] = useState(true);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
+    const [ytState, setYtState] = useState<number>(-1);
+    const [curtainVisible, setCurtainVisible] = useState<boolean>(Boolean(youtubeId));
+    const curtainTimerRef = useRef<number | null>(null);
+    const curtainActiveForPlayRef = useRef(false);
+
+    const clearCurtainTimer = useCallback(() => {
+      if (curtainTimerRef.current !== null) {
+        window.clearTimeout(curtainTimerRef.current);
+        curtainTimerRef.current = null;
+      }
+    }, []);
+
+    const startFourSecondCurtain = useCallback(() => {
+      clearCurtainTimer();
+      setCurtainVisible(true);
+      curtainActiveForPlayRef.current = true;
+      curtainTimerRef.current = window.setTimeout(() => {
+        setCurtainVisible(false);
+        curtainTimerRef.current = null;
+      }, 4000);
+    }, [clearCurtainTimer]);
 
     const clearHideTimer = useCallback(() => {
       if (hideTimerRef.current !== null) {
@@ -166,8 +187,12 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setBufferedEnd(0);
       setControlsVisible(true);
       setSeekFeedback(null);
+      setYtState(-1);
+      clearCurtainTimer();
+      curtainActiveForPlayRef.current = false;
+      setCurtainVisible(Boolean(youtubeId));
       clearHideTimer();
-    }, [src, youtubeId, autoPlay, clearHideTimer]);
+    }, [src, youtubeId, autoPlay, clearHideTimer, clearCurtainTimer]);
 
     useEffect(() => {
       const v = videoRef.current;
@@ -226,6 +251,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
         if (msg.event === "onReady") {
           subscribeYouTubeIframe(iframe);
+          if (!muted) {
+            sendYouTubeCommand(iframe, "unMute");
+            sendYouTubeCommand(iframe, "setVolume", [100]);
+          }
           if (autoPlay) {
             sendYouTubeCommand(iframe, "playVideo");
           }
@@ -257,10 +286,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         }
 
         if (typeof info.playerState === "number") {
+          setYtState(info.playerState);
           if (info.playerState === 1) {
             setBuffering(false);
             ytPlayingRef.current = true;
             setPlaying(true);
+            if (!curtainActiveForPlayRef.current) {
+              startFourSecondCurtain();
+            }
             scheduleHide();
           } else if (info.playerState === 2) {
             setBuffering(false);
@@ -274,6 +307,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             setBuffering(false);
             ytPlayingRef.current = false;
             setPlaying(false);
+            curtainActiveForPlayRef.current = false;
             clearHideTimer();
             setControlsVisible(true);
             onEndedRef.current?.();
@@ -287,18 +321,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         ytTimersRef.current.forEach(id => window.clearTimeout(id));
         ytTimersRef.current = [];
       };
-    }, [youtubeId, minimized, autoPlay, scheduleHide, clearHideTimer]);
+    }, [youtubeId, minimized, autoPlay, muted, scheduleHide, clearHideTimer, startFourSecondCurtain]);
 
     // Clean up timers on unmount
     useEffect(() => {
       return () => {
         clearHideTimer();
+        clearCurtainTimer();
         if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
         if (seekResetRef.current !== null) window.clearTimeout(seekResetRef.current);
         ytTimersRef.current.forEach(id => window.clearTimeout(id));
         ytTimersRef.current = [];
       };
-    }, [clearHideTimer]);
+    }, [clearHideTimer, clearCurtainTimer]);
 
     const handleYouTubeLoad = useCallback(() => {
       ytTimersRef.current.forEach(id => window.clearTimeout(id));
@@ -586,6 +621,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             onLoad={handleYouTubeLoad}
             src={getYouTubeEmbedUrl(youtubeId, {
               autoplay: Boolean(autoPlay),
+              muted: false,
               controls: false,
               enableJsApi: true
             })}
@@ -595,14 +631,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             referrerPolicy="strict-origin-when-cross-origin"
             style={{
               position: "absolute",
-              height: "136%",
-              top: "-18%",
-              width: "106%",
-              left: "-3%",
+              top: "-60%",
+              left: "-15%",
+              width: "130%",
+              height: "220%",
               border: 0,
               display: "block",
               background: "#000",
-              pointerEvents: "none"
+              pointerEvents: "none",
+              zIndex: 1
             }}
           />
         ) : (
@@ -716,19 +753,62 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           </div>
         )}
 
+        {/* Dark cover when paused, buffering, or ended so native YouTube UI never shows */}
+        {youtubeId && (ytState === 2 || ytState === 3 || ytState === 0) && (
+          <div
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              inset: 0,
+              background: "rgba(0, 0, 0, 0.65)",
+              zIndex: 12,
+              pointerEvents: "none"
+            }}
+          />
+        )}
+
+        {/* Mandatory 4-second solid black loading curtain hiding YouTube initial title & watermark */}
+        {youtubeId && (
+          <div
+            aria-hidden={!curtainVisible}
+            style={{
+              position: "absolute",
+              inset: 0,
+              background: "#000",
+              zIndex: 15,
+              display: "grid",
+              placeItems: "center",
+              opacity: curtainVisible ? 1 : 0,
+              pointerEvents: "none",
+              transition: "opacity 0.35s ease"
+            }}
+          >
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                border: "3px solid rgba(124, 58, 237, 0.28)",
+                borderTopColor: "#7C3AED",
+                animation: "mivoSpin 0.8s linear infinite"
+              }}
+            />
+          </div>
+        )}
+
         {/* Minimalist YouTube mobile overlay (fades in bg-black/40, auto-hides after 2.5s) */}
         <div
           style={{
             position: "absolute",
             inset: 0,
-            background: "rgba(0, 0, 0, 0.4)",
+            background: youtubeId && (ytState === 2 || ytState === 3 || ytState === 0) ? "transparent" : "rgba(0, 0, 0, 0.4)",
             display: "flex",
             flexDirection: "column",
             justifyContent: "flex-end",
-            opacity: overlayShown ? 1 : 0,
-            pointerEvents: overlayShown ? "auto" : "none",
+            opacity: overlayShown && !(youtubeId && curtainVisible && playing) ? 1 : 0,
+            pointerEvents: overlayShown && !(youtubeId && curtainVisible && playing) ? "auto" : "none",
             transition: "opacity 0.22s ease",
-            zIndex: 5
+            zIndex: 18
           }}
         >
           {/* Minimal 3-icon Center Controls (no bulky circle backgrounds) */}
@@ -876,7 +956,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             bottom: 0,
             height: 2,
             background: "rgba(255,255,255,0.28)",
-            zIndex: 6,
+            zIndex: 20,
             pointerEvents: "none"
           }}
         >
@@ -951,7 +1031,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               margin: 0,
               opacity: 0,
               cursor: "pointer",
-              zIndex: 7,
+              zIndex: 21,
               pointerEvents: overlayShown ? "auto" : "none"
             }}
           />

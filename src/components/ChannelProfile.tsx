@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { supabase, getChannelSubCount } from "../lib/supabase";
-import { extractYouTubeVideoId, getYouTubeThumbnailUrl } from "../lib/youtube";
+import { resolveCleanThumbnail } from "../lib/youtube";
 import type { CommunityPost } from "./CommunityPostModal";
 import SubscriptionBellButton from "./SubscriptionBellButton";
 
@@ -830,8 +830,7 @@ export default function ChannelProfile({
             </p>
           ) : (
             shortVideos.map(v => {
-              const ytId = extractYouTubeVideoId(v.video_url);
-              const thumb = v.thumbnail_url || (ytId ? getYouTubeThumbnailUrl(ytId) : null);
+              const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(v.thumbnail_url, v.video_url);
               return (
                 <div
                   key={v.id}
@@ -843,6 +842,11 @@ export default function ChannelProfile({
                       src={thumb}
                       alt={v.title}
                       loading="lazy"
+                      onError={e => {
+                        if (thumbFallback && e.currentTarget.src !== thumbFallback) {
+                          e.currentTarget.src = thumbFallback;
+                        }
+                      }}
                       style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                     />
                   ) : (

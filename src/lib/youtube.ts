@@ -54,8 +54,44 @@ export function isYouTubeShortsUrl(rawUrl: string | null | undefined): boolean {
   }
 }
 
+export function getCleanYouTubeThumbnailUrl(videoId: string): string {
+  return `https://img.youtube.com/vi/${encodeURIComponent(videoId)}/2.jpg`;
+}
+
+export function getYouTubeFallbackThumbnailUrl(videoId: string): string {
+  return `https://img.youtube.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+}
+
 export function getYouTubeThumbnailUrl(videoId: string): string {
-  return `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+  return getCleanYouTubeThumbnailUrl(videoId);
+}
+
+/**
+ * Returns true when a thumbnail URL looks like a custom image uploaded directly
+ * to Supabase (or another non-YouTube host), rather than a YouTube thumbnail URL.
+ */
+export function isCustomUploadedThumbnail(url: string | null | undefined): boolean {
+  const val = (url || "").trim();
+  if (!val) return false;
+  if (/ytimg\.com|img\.youtube\.com|youtube\.com/i.test(val)) return false;
+  return /^https?:\/\//i.test(val) || val.startsWith("data:") || val.startsWith("blob:");
+}
+
+export function resolveCleanThumbnail(
+  thumbnailUrl: string | null | undefined,
+  videoUrl: string | null | undefined
+): { src: string | null; fallback: string | null } {
+  if (isCustomUploadedThumbnail(thumbnailUrl)) {
+    return { src: thumbnailUrl!.trim(), fallback: null };
+  }
+  const ytId = extractYouTubeVideoId(videoUrl);
+  if (ytId) {
+    return {
+      src: getCleanYouTubeThumbnailUrl(ytId),
+      fallback: getYouTubeFallbackThumbnailUrl(ytId)
+    };
+  }
+  return { src: thumbnailUrl?.trim() || null, fallback: null };
 }
 
 export function getYouTubeWatchUrl(videoId: string, isShort = false): string {
@@ -83,7 +119,9 @@ export function getYouTubeEmbedUrl(
     playsinline: "1"
   });
   if (opts?.autoplay) params.set("autoplay", "1");
-  if (opts?.muted) params.set("mute", "1");
+  if (typeof opts?.muted === "boolean") {
+    params.set("mute", opts.muted ? "1" : "0");
+  }
   if (opts?.controls === false) params.set("controls", "0");
   if (opts?.enableJsApi) {
     params.set("enablejsapi", "1");

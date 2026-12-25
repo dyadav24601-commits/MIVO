@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { ChannelVideo } from "./ChannelProfile";
-import { extractYouTubeVideoId, getYouTubeThumbnailUrl } from "../lib/youtube";
+import { extractYouTubeVideoId, resolveCleanThumbnail } from "../lib/youtube";
 import { MicIcon } from "./VoiceSearchModal";
 
 type Props = {
@@ -46,9 +46,7 @@ function cleanInitial(name: string): string {
 
 function resolveThumb(v: ChannelVideo | undefined): string | null {
   if (!v) return null;
-  if (v.thumbnail_url) return v.thumbnail_url;
-  const ytId = extractYouTubeVideoId(v.video_url);
-  return ytId ? getYouTubeThumbnailUrl(ytId) : null;
+  return resolveCleanThumbnail(v.thumbnail_url, v.video_url).src;
 }
 
 function VideoThumb({
@@ -60,7 +58,10 @@ function VideoThumb({
   alt: string;
   aspectRatio?: string;
 }) {
-  const thumb = resolveThumb(video);
+  const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(
+    video.thumbnail_url,
+    video.video_url
+  );
   const isYt = Boolean(extractYouTubeVideoId(video.video_url));
   if (thumb) {
     return (
@@ -68,6 +69,11 @@ function VideoThumb({
         src={thumb}
         alt={alt}
         loading="lazy"
+        onError={e => {
+          if (thumbFallback && e.currentTarget.src !== thumbFallback) {
+            e.currentTarget.src = thumbFallback;
+          }
+        }}
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
       />
     );
