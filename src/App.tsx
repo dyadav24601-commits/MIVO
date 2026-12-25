@@ -5466,6 +5466,20 @@ export default function App() {
           border:1px solid #6D28D9 !important;
           color:#ffffff !important;
         }
+        /* ===== Native Mobile App Feel & Disable Pull-to-Refresh ===== */
+        html, body, #root {
+          overscroll-behavior-y:none !important;
+        }
+        .is-watching, .watch-player-wrap, .yt-player, .shortsview, .shortitem, .shortbox, .yt-sheet {
+          overscroll-behavior:contain !important;
+        }
+        button, nav, .tabs, .tabs button, .bottomnav, .bottomnav button,
+        .side button, .topicon, .pillbtn, .watch-sub-pill, .ch-sub-btn,
+        .yt-player, .yt-player button, .yt-sheet-row, .shelfcard, .feedthumb {
+          -webkit-tap-highlight-color:transparent !important;
+          user-select:none !important;
+          -webkit-user-select:none !important;
+        }
         .watch-player-wrap {
           position:sticky !important;
           top:env(safe-area-inset-top, 0px) !important;
