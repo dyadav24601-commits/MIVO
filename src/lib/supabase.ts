@@ -51,6 +51,7 @@ const fetchWithRetry: typeof fetch = async (input, init) => {
       const response = await fetch(input, {
         ...init,
         mode: init?.mode || "cors",
+        cache: canRetry ? "no-cache" : init?.cache,
         signal: controller.signal
       });
       globalThis.clearTimeout(timeoutId);

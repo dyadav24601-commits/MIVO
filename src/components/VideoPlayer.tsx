@@ -10,6 +10,7 @@ import {
   extractYouTubeVideoId,
   getYouTubeEmbedUrl,
   getYouTubeThumbnailUrl,
+  resolveCleanThumbnail,
   sendYouTubeCommand,
   subscribeYouTubeIframe
 } from "../lib/youtube";
@@ -172,6 +173,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     useImperativeHandle(ref, () => videoRef.current as HTMLVideoElement);
 
     const youtubeId = extractYouTubeVideoId(src);
+    const { src: resolvedPoster, fallback: posterFallback } = resolveCleanThumbnail(poster, src);
 
     const [playing, setPlaying] = useState(false);
     const [muted, setMuted] = useState(false);
@@ -248,7 +250,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       curtainTimerRef.current = window.setTimeout(() => {
         setCurtainVisible(false);
         curtainTimerRef.current = null;
-      }, 1200);
+      }, 2800);
     }, [clearCurtainTimer]);
 
     const isCurrentlyPlaying = useCallback(() => {
@@ -932,14 +934,16 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               referrerPolicy="strict-origin-when-cross-origin"
               style={{
                 position: "absolute",
-                top: "-60%",
-                left: "-15%",
-                width: "130%",
-                height: "220%",
+                top: "-18%",
+                left: "-4%",
+                width: "108%",
+                height: "136%",
                 border: 0,
                 display: "block",
                 background: "#000",
                 pointerEvents: "none",
+                transform: "translateZ(0)",
+                willChange: "transform",
                 zIndex: 1
               }}
             />
@@ -1065,14 +1069,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               style={{
                 position: "absolute",
                 inset: 0,
-                background: "rgba(0, 0, 0, 0.65)",
+                background: "rgba(0, 0, 0, 0.55)",
                 zIndex: 12,
                 pointerEvents: "none"
               }}
             />
           )}
 
-          {/* 1.2-second solid black loading curtain hiding YouTube initial flash */}
+          {/* Instant thumbnail-to-video crossfade (fades out 2.8s after PLAYING, hides initial title/logo with zero black wait) */}
           {youtubeId && (
             <div
               aria-hidden={!curtainVisible}
@@ -1081,23 +1085,33 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 inset: 0,
                 background: "#000",
                 zIndex: 15,
-                display: "grid",
-                placeItems: "center",
                 opacity: curtainVisible ? 1 : 0,
                 pointerEvents: "none",
-                transition: "opacity 0.3s ease"
+                transition: "opacity 0.25s ease"
               }}
             >
-              <div
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: "50%",
-                  border: "3px solid rgba(124, 58, 237, 0.28)",
-                  borderTopColor: "#7C3AED",
-                  animation: "mivoSpin 0.8s linear infinite"
-                }}
-              />
+              {resolvedPoster && (
+                <img
+                  src={resolvedPoster}
+                  alt=""
+                  onLoad={e => {
+                    if (posterFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== posterFallback) {
+                      e.currentTarget.src = posterFallback;
+                    }
+                  }}
+                  onError={e => {
+                    if (posterFallback && e.currentTarget.src !== posterFallback) {
+                      e.currentTarget.src = posterFallback;
+                    }
+                  }}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    display: "block"
+                  }}
+                />
+              )}
             </div>
           )}
 

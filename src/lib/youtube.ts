@@ -105,6 +105,16 @@ export function getYouTubeWatchUrl(videoId: string, isShort = false): string {
     : `https://www.youtube.com/watch?v=${id}`;
 }
 
+export function normalizeVideoUrl(rawUrl: string | null | undefined, isShortHint = false): string {
+  const input = (rawUrl || "").trim();
+  if (!input) return "";
+  const ytId = extractYouTubeVideoId(input);
+  if (ytId) {
+    return getYouTubeWatchUrl(ytId, isShortHint || isYouTubeShortsUrl(input));
+  }
+  return input;
+}
+
 export function getYouTubeEmbedUrl(
   videoId: string,
   opts?: {

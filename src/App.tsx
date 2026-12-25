@@ -41,6 +41,7 @@ import {
   resolveCleanThumbnail,
   getYouTubeEmbedUrl,
   getYouTubeWatchUrl,
+  normalizeVideoUrl,
   sendYouTubeCommand,
   subscribeYouTubeIframe
 } from "./lib/youtube";
@@ -514,7 +515,7 @@ function FeedCard({
             curtainTimerRef.current = window.setTimeout(() => {
               setCurtainVisible(false);
               curtainTimerRef.current = null;
-            }, 1200);
+            }, 2800);
           }
         } else if (st === 0) {
           curtainStartedRef.current = false;
@@ -634,14 +635,16 @@ function FeedCard({
                   tabIndex={-1}
                   style={{
                     position: "absolute",
-                    top: "-60%",
-                    left: "-15%",
-                    width: "130%",
-                    height: "220%",
+                    top: "-18%",
+                    left: "-4%",
+                    width: "108%",
+                    height: "136%",
                     border: 0,
                     display: "block",
                     background: "#000",
-                    pointerEvents: "none"
+                    pointerEvents: "none",
+                    transform: "translateZ(0)",
+                    willChange: "transform"
                   }}
                 />
                 {/* Dark cover when paused, buffering, or ended so YouTube native UI never shows */}
@@ -650,34 +653,42 @@ function FeedCard({
                     style={{
                       position: "absolute",
                       inset: 0,
-                      background: "rgba(0, 0, 0, 0.65)",
+                      background: "rgba(0, 0, 0, 0.55)",
                       zIndex: 12,
                       pointerEvents: "none"
                     }}
                   />
                 )}
-                {/* Mandatory 4-second solid black loading curtain hiding YouTube initial title & watermark */}
+                {/* Instant thumbnail-to-video crossfade (fades out 2.8s after PLAYING, zero black wait) */}
                 <div
                   style={{
                     position: "absolute",
                     inset: 0,
                     background: "#000",
                     zIndex: 15,
-                    display: "grid",
-                    placeItems: "center",
                     opacity: curtainVisible ? 1 : 0,
-                    transition: "opacity 0.35s ease",
+                    transition: "opacity 0.25s ease",
                     pointerEvents: "none"
                   }}
                 >
-                  <div
+                  <img
+                    src={resolvedThumb}
+                    alt=""
+                    onLoad={e => {
+                      if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
+                        e.currentTarget.src = cleanThumbFallback;
+                      }
+                    }}
+                    onError={e => {
+                      if (cleanThumbFallback && e.currentTarget.src !== cleanThumbFallback) {
+                        e.currentTarget.src = cleanThumbFallback;
+                      }
+                    }}
                     style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: "50%",
-                      border: "3px solid rgba(124, 58, 237, 0.28)",
-                      borderTopColor: "#7C3AED",
-                      animation: "mivoSpin 0.8s linear infinite"
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      display: "block"
                     }}
                   />
                 </div>
@@ -837,7 +848,7 @@ function Shelf({ shorts, onOpen, onViewAll }: {
         )}
       </div>
       <div className="shelfgrid">
-        {(shorts.length > 2 && shorts.length % 2 === 1 ? shorts.slice(0, shorts.length - 1) : shorts).map(v => {
+        {shorts.map(v => {
           const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(v.thumbnail_url, v.video_url);
           return (
             <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
@@ -1112,12 +1123,14 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   position: "absolute",
                   height: "136%",
                   top: "-18%",
-                  width: "106%",
-                  left: "-3%",
+                  width: "108%",
+                  left: "-4%",
                   border: 0,
                   background: "#000",
                   display: "block",
-                  pointerEvents: "none"
+                  pointerEvents: "none",
+                  transform: "translateZ(0)",
+                  willChange: "transform"
                 }}
               />
             </div>
@@ -2169,6 +2182,7 @@ export default function App() {
           ...v,
           title: cleanVideoTitle(v.title || "").trim() || "Untitled Video",
           description: v.description ? cleanVideoTitle(v.description).trim() || null : null,
+          video_url: normalizeVideoUrl(v.video_url, Boolean(v.is_short)),
           is_short: Boolean(v.is_short),
           views: Number(v.views || 0)
         }));
@@ -4011,10 +4025,10 @@ export default function App() {
           onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
         />
       );
-      if ((i + 1) % 4 === 0 && shortsF.length) {
+      if (i === 3 && shortsF.length) {
         rows.push(
-          <Shelf key={"shelf" + i}
-            shorts={rotate(shortsF, (i + 1) / 4 - 1)}
+          <Shelf key="shelf-home"
+            shorts={shortsF}
             onOpen={x => openShorts(x)}
             onViewAll={() => openShorts()}
             onMore={x => setMoreVideo(x)} />
@@ -4023,7 +4037,7 @@ export default function App() {
     });
     if (longs.length < 4 && shortsF.length) {
       rows.push(
-        <Shelf key="shelf-end" shorts={shortsF}
+        <Shelf key="shelf-home" shorts={shortsF}
           onOpen={x => openShorts(x)}
           onViewAll={() => openShorts()}
           onMore={x => setMoreVideo(x)} />
@@ -4236,21 +4250,30 @@ export default function App() {
         }
         .shelfhead-btn:hover { background:#333; color:#fff; }
         .shelfgrid {
-          display:grid;
-          grid-template-columns:repeat(2,minmax(0,1fr));
+          display:flex;
+          overflow-x:auto;
           gap:10px;
-          align-items:stretch;
+          padding-bottom:2px;
+          scroll-snap-type:x proximity;
+          -webkit-overflow-scrolling:touch;
+          scrollbar-width:none;
+        }
+        .shelfgrid::-webkit-scrollbar { display:none; }
+        .shelfcard {
+          position:relative;
+          flex:0 0 148px;
+          width:148px;
+          min-height:0;
+          aspect-ratio:9/16;
+          border-radius:12px;
+          overflow:hidden;
+          background:#18181f;
+          cursor:pointer;
+          scroll-snap-align:start;
         }
         @media(min-width:769px) {
-          .shelfgrid {
-            grid-template-columns:repeat(auto-fill,minmax(175px,1fr));
-            gap:12px;
-          }
-        }
-        .shelfcard {
-          position:relative; width:100%; min-height:0;
-          aspect-ratio:9/16; border-radius:12px;
-          overflow:hidden; background:#18181f; cursor:pointer;
+          .shelfgrid { gap:12px; }
+          .shelfcard { flex:0 0 172px; width:172px; }
         }
         .shelfcard video,
         .shelfcard img {
@@ -4298,7 +4321,7 @@ export default function App() {
           width:100%; height:100%; object-fit:cover; display:block;
         }
         .dur {
-          position:absolute; right:8px; bottom:8px;
+          position:absolute; right:10px; bottom:10px;
           background:rgba(0,0,0,.8); border-radius:6px;
           padding:2px 6px; font-size:12px; font-weight:600;
         }
@@ -4629,7 +4652,8 @@ export default function App() {
           .skel-row { padding:10px 2px 2px; }
           .shelf { padding:0; }
           .shelfgrid {
-            grid-template-columns:repeat(2, minmax(0, 1fr));
+            display:flex;
+            overflow-x:auto;
             gap:10px;
           }
           .mivo-error-box { margin:12px; }
@@ -5015,6 +5039,7 @@ export default function App() {
         }
         .ch-vsub { font-size:12px; color:#a1a1aa; margin-top:3px; }
         .ch-shorts-grid { display:grid; grid-template-columns:repeat(2, 1fr); gap:10px; padding:12px; align-items:stretch; }
+        .ch-shorts-grid .shelfcard { width:100%; flex:none; }
         @media(min-width:701px) {
           .ch-shorts-grid { grid-template-columns:repeat(auto-fill, minmax(175px, 1fr)); gap:12px; }
         }
