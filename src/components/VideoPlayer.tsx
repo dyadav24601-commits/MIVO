@@ -34,6 +34,45 @@ export const SPEED_OPTIONS: { value: SpeedOption; label: string }[] = [
   { value: 2, label: "2x" }
 ];
 
+type PlayerQuality = {
+  id: string;
+  label: string;
+  ytCode: string;
+};
+
+const PLAYER_QUALITY_OPTIONS: PlayerQuality[] = [
+  { id: "auto", label: "Auto", ytCode: "auto" },
+  { id: "1080p", label: "1080p HD", ytCode: "hd1080" },
+  { id: "720p", label: "720p HD", ytCode: "hd720" },
+  { id: "480p", label: "480p", ytCode: "large" },
+  { id: "360p", label: "360p", ytCode: "medium" },
+  { id: "240p", label: "240p", ytCode: "small" },
+  { id: "144p", label: "144p", ytCode: "tiny" }
+];
+
+const PLAYER_SPEED_OPTIONS: { value: number; label: string }[] = [
+  { value: 0.25, label: "0.25x" },
+  { value: 0.5, label: "0.5x" },
+  { value: 0.75, label: "0.75x" },
+  { value: 1, label: "Normal" },
+  { value: 1.25, label: "1.25x" },
+  { value: 1.5, label: "1.5x" },
+  { value: 1.75, label: "1.75x" },
+  { value: 2, label: "2x" }
+];
+
+const YT_QUALITY_LABEL: Record<string, string> = {
+  highres: "4K",
+  hd2160: "2160p",
+  hd1440: "1440p",
+  hd1080: "1080p",
+  hd720: "720p",
+  large: "480p",
+  medium: "360p",
+  small: "240p",
+  tiny: "144p"
+};
+
 const fmtTime = (s: number) => {
   if (!Number.isFinite(s) || s < 0) return "0:00";
   const h = Math.floor(s / 3600);
@@ -52,6 +91,8 @@ type Props = {
   description?: string | null;
   channelName?: string;
   autoPlay?: boolean;
+  autoplayNext?: boolean;
+  onToggleAutoplay?: () => void;
   minimized?: boolean;
   onMinimize?: () => void;
   onExpand?: () => void;
@@ -67,8 +108,10 @@ type SeekFeedback = {
   id: number;
 } | null;
 
+type SheetView = "main" | "quality" | "speed";
+
 const iconShadow: React.CSSProperties = {
-  filter: "drop-shadow(0 1px 4px rgba(0,0,0,0.7))"
+  filter: "drop-shadow(0 1px 4px rgba(0,0,0,0.75))"
 };
 
 const bareBtn: React.CSSProperties = {
@@ -91,7 +134,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       title,
       channelName,
       autoPlay,
+      autoplayNext,
+      onToggleAutoplay,
       minimized = false,
+      onMinimize,
       onExpand,
       onClose,
       onEnded
@@ -112,6 +158,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const ytTimeRef = useRef(0);
     const ytDurationRef = useRef(0);
     const ytTimersRef = useRef<number[]>([]);
+    const curtainTimerRef = useRef<number | null>(null);
+    const curtainActiveForPlayRef = useRef(false);
+    const lockPillTimerRef = useRef<number | null>(null);
+    const toastTimerRef = useRef<number | null>(null);
+    const sheetDragStartRef = useRef<number | null>(null);
     const onEndedRef = useRef(onEnded);
 
     useEffect(() => {
@@ -133,8 +184,55 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
     const [ytState, setYtState] = useState<number>(-1);
     const [curtainVisible, setCurtainVisible] = useState<boolean>(Boolean(youtubeId));
-    const curtainTimerRef = useRef<number | null>(null);
-    const curtainActiveForPlayRef = useRef(false);
+
+    // YouTube-style settings bottom sheet state
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [sheetView, setSheetView] = useState<SheetView>("main");
+    const [sheetDragY, setSheetDragY] = useState(0);
+    const [selectedQuality, setSelectedQuality] = useState<string>("auto");
+    const [reportedYtQuality, setReportedYtQuality] = useState<string>("");
+    const [playbackRate, setPlaybackRate] = useState<number>(1);
+    const [captionsOn, setCaptionsOn] = useState<boolean>(false);
+    const [loopVideo, setLoopVideo] = useState<boolean>(false);
+    const [locked, setLocked] = useState<boolean>(false);
+    const [showUnlockBtn, setShowUnlockBtn] = useState<boolean>(false);
+    const [internalAutoplay, setInternalAutoplay] = useState<boolean>(true);
+    const [toastText, setToastText] = useState<string>("");
+
+    const loopRef = useRef(loopVideo);
+    const settingsOpenRef = useRef(settingsOpen);
+    const lockedRef = useRef(locked);
+
+    useEffect(() => {
+      loopRef.current = loopVideo;
+      if (videoRef.current) videoRef.current.loop = loopVideo;
+    }, [loopVideo]);
+
+    useEffect(() => {
+      settingsOpenRef.current = settingsOpen;
+    }, [settingsOpen]);
+
+    useEffect(() => {
+      lockedRef.current = locked;
+    }, [locked]);
+
+    const effectiveAutoplay = autoplayNext !== undefined ? autoplayNext : internalAutoplay;
+
+    const showToast = useCallback((msg: string) => {
+      setToastText(msg);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToastText("");
+        toastTimerRef.current = null;
+      }, 1500);
+    }, []);
+
+    const clearHideTimer = useCallback(() => {
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    }, []);
 
     const clearCurtainTimer = useCallback(() => {
       if (curtainTimerRef.current !== null) {
@@ -143,22 +241,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       }
     }, []);
 
-    const startFourSecondCurtain = useCallback(() => {
+    const startCurtain = useCallback(() => {
       clearCurtainTimer();
       setCurtainVisible(true);
       curtainActiveForPlayRef.current = true;
       curtainTimerRef.current = window.setTimeout(() => {
         setCurtainVisible(false);
         curtainTimerRef.current = null;
-      }, 4000);
+      }, 1200);
     }, [clearCurtainTimer]);
-
-    const clearHideTimer = useCallback(() => {
-      if (hideTimerRef.current !== null) {
-        window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = null;
-      }
-    }, []);
 
     const isCurrentlyPlaying = useCallback(() => {
       if (youtubeId) return ytPlayingRef.current;
@@ -168,11 +259,20 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const scheduleHide = useCallback(() => {
       clearHideTimer();
       hideTimerRef.current = window.setTimeout(() => {
-        if (isCurrentlyPlaying() && !scrubbingRef.current) {
+        if (isCurrentlyPlaying() && !scrubbingRef.current && !settingsOpenRef.current) {
           setControlsVisible(false);
         }
       }, 2500);
     }, [clearHideTimer, isCurrentlyPlaying]);
+
+    const flashUnlockButton = useCallback(() => {
+      setShowUnlockBtn(true);
+      if (lockPillTimerRef.current !== null) window.clearTimeout(lockPillTimerRef.current);
+      lockPillTimerRef.current = window.setTimeout(() => {
+        setShowUnlockBtn(false);
+        lockPillTimerRef.current = null;
+      }, 2600);
+    }, []);
 
     // Reset state whenever source changes
     useEffect(() => {
@@ -188,6 +288,12 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setControlsVisible(true);
       setSeekFeedback(null);
       setYtState(-1);
+      setSettingsOpen(false);
+      setSheetView("main");
+      setSheetDragY(0);
+      setLocked(false);
+      setShowUnlockBtn(false);
+      setReportedYtQuality("");
       clearCurtainTimer();
       curtainActiveForPlayRef.current = false;
       setCurtainVisible(Boolean(youtubeId));
@@ -201,10 +307,38 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     useEffect(() => {
       const v = videoRef.current;
+      if (v) v.playbackRate = playbackRate;
+    }, [playbackRate, src]);
+
+    useEffect(() => {
+      const v = videoRef.current;
       if (v && autoPlay && !youtubeId) {
         v.play().catch(() => {});
       }
     }, [src, autoPlay, youtubeId]);
+
+    useEffect(() => {
+      if (settingsOpen) {
+        clearHideTimer();
+        setControlsVisible(true);
+      } else if (isCurrentlyPlaying() && !locked) {
+        scheduleHide();
+      }
+    }, [settingsOpen, locked, clearHideTimer, isCurrentlyPlaying, scheduleHide]);
+
+    // Close sheet on Escape
+    useEffect(() => {
+      if (!settingsOpen) return;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          setSettingsOpen(false);
+          setSheetView("main");
+          setSheetDragY(0);
+        }
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }, [settingsOpen]);
 
     // Track fullscreen state
     useEffect(() => {
@@ -246,6 +380,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             duration?: number;
             playerState?: number;
             videoLoadedFraction?: number;
+            playbackQuality?: string;
           };
         };
 
@@ -262,6 +397,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
         const info = msg.info;
         if (!info || typeof info !== "object") return;
+
+        if (typeof info.playbackQuality === "string" && info.playbackQuality) {
+          const mapped = YT_QUALITY_LABEL[info.playbackQuality];
+          if (mapped) setReportedYtQuality(mapped);
+        }
 
         if (typeof info.duration === "number" && Number.isFinite(info.duration) && info.duration > 0) {
           ytDurationRef.current = info.duration;
@@ -292,9 +432,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             ytPlayingRef.current = true;
             setPlaying(true);
             if (!curtainActiveForPlayRef.current) {
-              startFourSecondCurtain();
+              startCurtain();
             }
-            scheduleHide();
+            if (!settingsOpenRef.current) scheduleHide();
           } else if (info.playerState === 2) {
             setBuffering(false);
             ytPlayingRef.current = false;
@@ -304,6 +444,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           } else if (info.playerState === 3) {
             setBuffering(true);
           } else if (info.playerState === 0) {
+            if (loopRef.current) {
+              ytTimeRef.current = 0;
+              setCurrentTime(0);
+              sendYouTubeCommand(iframe, "seekTo", [0, true]);
+              sendYouTubeCommand(iframe, "playVideo");
+              return;
+            }
             setBuffering(false);
             ytPlayingRef.current = false;
             setPlaying(false);
@@ -321,7 +468,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         ytTimersRef.current.forEach(id => window.clearTimeout(id));
         ytTimersRef.current = [];
       };
-    }, [youtubeId, minimized, autoPlay, muted, scheduleHide, clearHideTimer, startFourSecondCurtain]);
+    }, [youtubeId, minimized, autoPlay, muted, scheduleHide, clearHideTimer, startCurtain]);
 
     // Clean up timers on unmount
     useEffect(() => {
@@ -330,6 +477,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         clearCurtainTimer();
         if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
         if (seekResetRef.current !== null) window.clearTimeout(seekResetRef.current);
+        if (lockPillTimerRef.current !== null) window.clearTimeout(lockPillTimerRef.current);
+        if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
         ytTimersRef.current.forEach(id => window.clearTimeout(id));
         ytTimersRef.current = [];
       };
@@ -348,6 +497,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const togglePlay = useCallback(
       (e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
+        if (lockedRef.current) return;
         if (youtubeId) {
           const iframe = ytIframeRef.current;
           if (!iframe) return;
@@ -383,24 +533,31 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     );
 
     const toggleMute = useCallback(
-      (e: React.MouseEvent) => {
-        e.stopPropagation();
+      (e?: React.MouseEvent) => {
+        if (e) e.stopPropagation();
         setMuted(prev => {
           const next = !prev;
           if (youtubeId) {
-            sendYouTubeCommand(ytIframeRef.current, next ? "mute" : "unMute");
+            if (next) {
+              sendYouTubeCommand(ytIframeRef.current, "mute");
+            } else {
+              sendYouTubeCommand(ytIframeRef.current, "unMute");
+              sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
+            }
           } else if (videoRef.current) {
             videoRef.current.muted = next;
           }
+          showToast(next ? "Muted" : "Unmuted");
           return next;
         });
         if (isCurrentlyPlaying()) scheduleHide();
       },
-      [youtubeId, isCurrentlyPlaying, scheduleHide]
+      [youtubeId, isCurrentlyPlaying, scheduleHide, showToast]
     );
 
     const seekBy = useCallback(
       (side: "left" | "right", showRipple = true) => {
+        if (lockedRef.current) return;
         const delta = side === "left" ? -10 : 10;
         let next = 0;
 
@@ -444,6 +601,18 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
       if (minimized) {
         onExpand?.();
+        return;
+      }
+
+      if (locked) {
+        flashUnlockButton();
+        return;
+      }
+
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        setSheetView("main");
+        setSheetDragY(0);
         return;
       }
 
@@ -530,9 +699,140 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       }
     };
 
+    const handleBack = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (isFullscreen) {
+        const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> };
+        if (doc.exitFullscreen) doc.exitFullscreen().catch(() => {});
+        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen().catch(() => {});
+      }
+      if (onMinimize) onMinimize();
+      else onClose?.();
+    };
+
+    const handleAutoplayToggle = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (onToggleAutoplay) {
+        onToggleAutoplay();
+      } else {
+        setInternalAutoplay(a => !a);
+      }
+      showToast(!effectiveAutoplay ? "Autoplay is on" : "Autoplay is off");
+      if (isCurrentlyPlaying()) scheduleHide();
+    };
+
+    const openSettingsSheet = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      setSheetView("main");
+      setSheetDragY(0);
+      setSettingsOpen(true);
+    };
+
+    const closeSettingsSheet = () => {
+      setSettingsOpen(false);
+      setSheetView("main");
+      setSheetDragY(0);
+    };
+
+    const applyQuality = (opt: PlayerQuality) => {
+      setSelectedQuality(opt.id);
+      if (youtubeId) {
+        sendYouTubeCommand(ytIframeRef.current, "setPlaybackQuality", [opt.ytCode]);
+      }
+      showToast(`Quality: ${opt.label}`);
+      closeSettingsSheet();
+    };
+
+    const applySpeed = (rate: number, label: string) => {
+      setPlaybackRate(rate);
+      if (youtubeId) {
+        sendYouTubeCommand(ytIframeRef.current, "setPlaybackRate", [rate]);
+      } else if (videoRef.current) {
+        videoRef.current.playbackRate = rate;
+      }
+      showToast(`Speed: ${label}`);
+      closeSettingsSheet();
+    };
+
+    const toggleCaptions = () => {
+      setCaptionsOn(prev => {
+        const next = !prev;
+        if (youtubeId) {
+          if (next) {
+            sendYouTubeCommand(ytIframeRef.current, "loadModule", ["captions"]);
+            sendYouTubeCommand(ytIframeRef.current, "setOption", ["captions", "track", { languageCode: "en" }]);
+          } else {
+            sendYouTubeCommand(ytIframeRef.current, "unloadModule", ["captions"]);
+            sendYouTubeCommand(ytIframeRef.current, "setOption", ["captions", "track", {}]);
+          }
+        }
+        showToast(next ? "Captions turned on" : "Captions turned off");
+        return next;
+      });
+      closeSettingsSheet();
+    };
+
+    const toggleLoop = () => {
+      setLoopVideo(prev => {
+        const next = !prev;
+        if (videoRef.current) videoRef.current.loop = next;
+        showToast(next ? "Loop video is on" : "Loop video is off");
+        return next;
+      });
+      closeSettingsSheet();
+    };
+
+    const lockScreen = () => {
+      setLocked(true);
+      setControlsVisible(false);
+      closeSettingsSheet();
+      flashUnlockButton();
+    };
+
+    const unlockScreen = (e: React.MouseEvent) => {
+      e.stopPropagation();
+      setLocked(false);
+      setShowUnlockBtn(false);
+      if (lockPillTimerRef.current !== null) {
+        window.clearTimeout(lockPillTimerRef.current);
+        lockPillTimerRef.current = null;
+      }
+      setControlsVisible(true);
+      if (isCurrentlyPlaying()) scheduleHide();
+    };
+
+    const handleSheetTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      sheetDragStartRef.current = e.touches[0].clientY;
+    };
+
+    const handleSheetTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (sheetDragStartRef.current === null) return;
+      const dy = e.touches[0].clientY - sheetDragStartRef.current;
+      if (dy > 0) setSheetDragY(dy);
+    };
+
+    const handleSheetTouchEnd = () => {
+      if (sheetDragY > 90) {
+        closeSettingsSheet();
+      } else {
+        setSheetDragY(0);
+      }
+      sheetDragStartRef.current = null;
+    };
+
+    const qualitySummary =
+      selectedQuality === "auto"
+        ? reportedYtQuality
+          ? `Auto (${reportedYtQuality})`
+          : "Auto"
+        : PLAYER_QUALITY_OPTIONS.find(q => q.id === selectedQuality)?.label || "Auto";
+
+    const speedSummary =
+      PLAYER_SPEED_OPTIONS.find(s => s.value === playbackRate)?.label || `${playbackRate}x`;
+
     const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
     const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
-    const overlayShown = controlsVisible || !playing;
+    const overlayShown = !locked && (controlsVisible || !playing);
 
     if (minimized) {
       const thumb = poster || (youtubeId ? getYouTubeThumbnailUrl(youtubeId) : undefined);
@@ -598,448 +898,900 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     }
 
     return (
-      <div
-        ref={containerRef}
-        className={`yt-player${isFullscreen ? " is-fs" : ""}`}
-        style={{
-          position: "relative",
-          width: "100%",
-          aspectRatio: isFullscreen ? undefined : "16 / 9",
-          height: isFullscreen ? "100dvh" : undefined,
-          background: "#000",
-          overflow: "hidden",
-          userSelect: "none",
-          WebkitTapHighlightColor: "transparent"
-        }}
-        onClick={handleSurfaceClick}
-      >
-        {/* Media surface: YouTube embed (scaled 1.12 to crop native chrome) or direct <video> */}
-        {youtubeId ? (
-          <iframe
-            key={youtubeId}
-            ref={ytIframeRef}
-            onLoad={handleYouTubeLoad}
-            src={getYouTubeEmbedUrl(youtubeId, {
-              autoplay: Boolean(autoPlay),
-              muted: false,
-              controls: false,
-              enableJsApi: true
-            })}
-            title={title || "Video player"}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowFullScreen
-            referrerPolicy="strict-origin-when-cross-origin"
-            style={{
-              position: "absolute",
-              top: "-60%",
-              left: "-15%",
-              width: "130%",
-              height: "220%",
-              border: 0,
-              display: "block",
-              background: "#000",
-              pointerEvents: "none",
-              zIndex: 1
-            }}
-          />
-        ) : (
-          <video
-            key={src}
-            ref={videoRef}
-            src={src}
-            poster={poster}
-            playsInline
-            muted={muted}
-            autoPlay={autoPlay}
-            preload="auto"
-            aria-label={title || "Video player"}
-            style={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              display: "block",
-              background: "#000",
-              objectFit: "contain"
-            }}
-            onLoadStart={() => setBuffering(true)}
-            onWaiting={() => setBuffering(true)}
-            onCanPlay={e => {
-              setBuffering(false);
-              const v = e.currentTarget;
-              if (autoPlay && v.paused && !userPausedRef.current) {
-                v.play().catch(() => {});
-              }
-            }}
-            onPlaying={() => {
-              setBuffering(false);
-              setPlaying(true);
-              scheduleHide();
-            }}
-            onPlay={() => {
-              setPlaying(true);
-              scheduleHide();
-            }}
-            onPause={() => {
-              setBuffering(false);
-              setPlaying(false);
-              clearHideTimer();
-              setControlsVisible(true);
-            }}
-            onError={() => setBuffering(false)}
-            onLoadedMetadata={e => {
-              setDuration(e.currentTarget.duration || 0);
-            }}
-            onTimeUpdate={e => {
-              const v = e.currentTarget;
-              if (!scrubbingRef.current) {
-                setCurrentTime(v.currentTime || 0);
-              }
-              if (v.buffered && v.buffered.length > 0) {
-                setBufferedEnd(v.buffered.end(v.buffered.length - 1));
-              }
-            }}
-            onEnded={() => {
-              setBuffering(false);
-              setPlaying(false);
-              setControlsVisible(true);
-              clearHideTimer();
-              onEnded?.();
-            }}
-          />
-        )}
-
-        {/* Buffering spinner */}
-        {buffering && (
-          <div
-            aria-label="Buffering video"
-            style={{
-              position: "absolute",
-              inset: 0,
-              display: "grid",
-              placeItems: "center",
-              pointerEvents: "none",
-              zIndex: 4
-            }}
-          >
-            <div
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: "50%",
-                border: "2.5px solid rgba(124, 58, 237, 0.25)",
-                borderTopColor: "#7C3AED",
-                animation: "mivoSpin 0.8s linear infinite"
-              }}
-            />
-          </div>
-        )}
-
-        {/* Double-tap seek ripples */}
-        {seekFeedback?.side === "left" && (
-          <div key={seekFeedback.id} className="yt-ripple left">
-            <div className="yt-ripple-inner">
-              <span className="yt-ripple-arrows">«</span>
-              <span>{seekFeedback.seconds}s</span>
-            </div>
-          </div>
-        )}
-        {seekFeedback?.side === "right" && (
-          <div key={seekFeedback.id} className="yt-ripple right">
-            <div className="yt-ripple-inner">
-              <span className="yt-ripple-arrows">»</span>
-              <span>{seekFeedback.seconds}s</span>
-            </div>
-          </div>
-        )}
-
-        {/* Dark cover when paused, buffering, or ended so native YouTube UI never shows */}
-        {youtubeId && (ytState === 2 || ytState === 3 || ytState === 0) && (
-          <div
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              inset: 0,
-              background: "rgba(0, 0, 0, 0.65)",
-              zIndex: 12,
-              pointerEvents: "none"
-            }}
-          />
-        )}
-
-        {/* Mandatory 4-second solid black loading curtain hiding YouTube initial title & watermark */}
-        {youtubeId && (
-          <div
-            aria-hidden={!curtainVisible}
-            style={{
-              position: "absolute",
-              inset: 0,
-              background: "#000",
-              zIndex: 15,
-              display: "grid",
-              placeItems: "center",
-              opacity: curtainVisible ? 1 : 0,
-              pointerEvents: "none",
-              transition: "opacity 0.35s ease"
-            }}
-          >
-            <div
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: "50%",
-                border: "3px solid rgba(124, 58, 237, 0.28)",
-                borderTopColor: "#7C3AED",
-                animation: "mivoSpin 0.8s linear infinite"
-              }}
-            />
-          </div>
-        )}
-
-        {/* Minimalist YouTube mobile overlay (fades in bg-black/40, auto-hides after 2.5s) */}
+      <>
         <div
+          ref={containerRef}
+          className={`yt-player${isFullscreen ? " is-fs" : ""}`}
           style={{
-            position: "absolute",
-            inset: 0,
-            background: youtubeId && (ytState === 2 || ytState === 3 || ytState === 0) ? "transparent" : "rgba(0, 0, 0, 0.4)",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "flex-end",
-            opacity: overlayShown && !(youtubeId && curtainVisible && playing) ? 1 : 0,
-            pointerEvents: overlayShown && !(youtubeId && curtainVisible && playing) ? "auto" : "none",
-            transition: "opacity 0.22s ease",
-            zIndex: 18
+            position: "relative",
+            width: "100%",
+            aspectRatio: isFullscreen ? undefined : "16 / 9",
+            height: isFullscreen ? "100dvh" : undefined,
+            background: "#000",
+            overflow: "hidden",
+            userSelect: "none",
+            WebkitTapHighlightColor: "transparent"
           }}
+          onClick={handleSurfaceClick}
         >
-          {/* Minimal 3-icon Center Controls (no bulky circle backgrounds) */}
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 36,
-              pointerEvents: "none"
-            }}
-          >
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation();
-                seekBy("left", false);
-              }}
-              aria-label="Rewind 10 seconds"
-              style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto" }}
-            >
-              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                <path d="M3 3v5h5" />
-                <text x="12" y="15.2" textAnchor="middle" fill="currentColor" stroke="none" fontSize="7.5" fontWeight="700" fontFamily="system-ui, sans-serif">
-                  10
-                </text>
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              onClick={togglePlay}
-              aria-label={playing ? "Pause" : "Play"}
-              style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto", padding: 8 }}
-            >
-              {playing ? (
-                <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
-                  <rect x="6" y="4" width="4" height="16" rx="1.2" />
-                  <rect x="14" y="4" width="4" height="16" rx="1.2" />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
-                  <path d="M7 4.5v15l12.5-7.5z" />
-                </svg>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation();
-                seekBy("right", false);
-              }}
-              aria-label="Forward 10 seconds"
-              style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto" }}
-            >
-              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
-                <path d="M21 3v5h-5" />
-                <text x="12" y="15.2" textAnchor="middle" fill="currentColor" stroke="none" fontSize="7.5" fontWeight="700" fontFamily="system-ui, sans-serif">
-                  10
-                </text>
-              </svg>
-            </button>
-          </div>
-
-          {/* Slim Bottom Control Bar */}
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              position: "relative",
-              zIndex: 2,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "0 10px 8px"
-            }}
-          >
-            <span
-              style={{
-                fontSize: 12,
-                fontWeight: 500,
-                color: "#fff",
-                fontVariantNumeric: "tabular-nums",
-                textShadow: "0 1px 3px rgba(0,0,0,0.75)"
-              }}
-            >
-              {fmtTime(currentTime)}
-              <span style={{ color: "rgba(255,255,255,0.68)", fontWeight: 400 }}>
-                {" / "}
-                {fmtTime(duration)}
-              </span>
-            </span>
-
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={muted ? "Unmute" : "Mute"}
-                style={{ ...bareBtn, ...iconShadow, padding: 4 }}
-              >
-                {muted ? (
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                    <path d="M23 9l-6 6M17 9l6 6" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
-                  </svg>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                style={{ ...bareBtn, ...iconShadow, padding: 4 }}
-              >
-                {isFullscreen ? (
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Thin sleek 2px purple progress seekbar flush along the very bottom border */}
-        <div
-          onClick={e => e.stopPropagation()}
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 2,
-            background: "rgba(255,255,255,0.28)",
-            zIndex: 20,
-            pointerEvents: "none"
-          }}
-        >
-          <div
-            style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: `${bufferedPct}%`,
-              background: "rgba(255,255,255,0.45)"
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: `${playedPct}%`,
-              background: "#7C3AED"
-            }}
-          />
-          {overlayShown && (
-            <div
+          {/* Media surface: YouTube embed (cropped to hide native chrome) or direct <video> */}
+          {youtubeId ? (
+            <iframe
+              key={youtubeId}
+              ref={ytIframeRef}
+              onLoad={handleYouTubeLoad}
+              src={getYouTubeEmbedUrl(youtubeId, {
+                autoplay: Boolean(autoPlay),
+                muted: false,
+                controls: false,
+                enableJsApi: true
+              })}
+              title={title || "Video player"}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
               style={{
                 position: "absolute",
-                left: `${playedPct}%`,
-                top: "50%",
-                transform: "translate(-50%, -50%)",
-                width: 9,
-                height: 9,
-                borderRadius: "50%",
-                background: "#a78bfa",
-                boxShadow: "0 0 4px rgba(0,0,0,0.6)"
+                top: "-60%",
+                left: "-15%",
+                width: "130%",
+                height: "220%",
+                border: 0,
+                display: "block",
+                background: "#000",
+                pointerEvents: "none",
+                zIndex: 1
+              }}
+            />
+          ) : (
+            <video
+              key={src}
+              ref={videoRef}
+              src={src}
+              poster={poster}
+              playsInline
+              muted={muted}
+              autoPlay={autoPlay}
+              loop={loopVideo}
+              preload="auto"
+              aria-label={title || "Video player"}
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                display: "block",
+                background: "#000",
+                objectFit: "contain"
+              }}
+              onLoadStart={() => setBuffering(true)}
+              onWaiting={() => setBuffering(true)}
+              onCanPlay={e => {
+                setBuffering(false);
+                const v = e.currentTarget;
+                if (autoPlay && v.paused && !userPausedRef.current) {
+                  v.play().catch(() => {});
+                }
+              }}
+              onPlaying={() => {
+                setBuffering(false);
+                setPlaying(true);
+                if (!settingsOpenRef.current) scheduleHide();
+              }}
+              onPlay={() => {
+                setPlaying(true);
+                if (!settingsOpenRef.current) scheduleHide();
+              }}
+              onPause={() => {
+                setBuffering(false);
+                setPlaying(false);
+                clearHideTimer();
+                setControlsVisible(true);
+              }}
+              onError={() => setBuffering(false)}
+              onLoadedMetadata={e => {
+                e.currentTarget.playbackRate = playbackRate;
+                e.currentTarget.loop = loopVideo;
+                setDuration(e.currentTarget.duration || 0);
+              }}
+              onTimeUpdate={e => {
+                const v = e.currentTarget;
+                if (!scrubbingRef.current) {
+                  setCurrentTime(v.currentTime || 0);
+                }
+                if (v.buffered && v.buffered.length > 0) {
+                  setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+                }
+              }}
+              onEnded={() => {
+                if (loopRef.current) return;
+                setBuffering(false);
+                setPlaying(false);
+                setControlsVisible(true);
+                clearHideTimer();
+                onEnded?.();
               }}
             />
           )}
-        </div>
 
-        {/* Invisible tall range input along bottom edge for effortless tap/drag scrubbing */}
-        {duration > 0 && (
-          <input
-            type="range"
-            min={0}
-            max={duration}
-            step={0.1}
-            value={Math.min(currentTime, duration)}
-            aria-label="Seek video"
+          {/* Buffering spinner (for direct video) */}
+          {buffering && !youtubeId && (
+            <div
+              aria-label="Buffering video"
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "grid",
+                placeItems: "center",
+                pointerEvents: "none",
+                zIndex: 4
+              }}
+            >
+              <div
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: "50%",
+                  border: "2.5px solid rgba(124, 58, 237, 0.25)",
+                  borderTopColor: "#7C3AED",
+                  animation: "mivoSpin 0.8s linear infinite"
+                }}
+              />
+            </div>
+          )}
+
+          {/* Double-tap seek ripples */}
+          {!locked && seekFeedback?.side === "left" && (
+            <div key={seekFeedback.id} className="yt-ripple left">
+              <div className="yt-ripple-inner">
+                <span className="yt-ripple-arrows">«</span>
+                <span>{seekFeedback.seconds}s</span>
+              </div>
+            </div>
+          )}
+          {!locked && seekFeedback?.side === "right" && (
+            <div key={seekFeedback.id} className="yt-ripple right">
+              <div className="yt-ripple-inner">
+                <span className="yt-ripple-arrows">»</span>
+                <span>{seekFeedback.seconds}s</span>
+              </div>
+            </div>
+          )}
+
+          {/* Dark cover when paused, buffering, or ended so native YouTube UI never shows */}
+          {youtubeId && (ytState === 2 || ytState === 3 || ytState === 0) && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                inset: 0,
+                background: "rgba(0, 0, 0, 0.65)",
+                zIndex: 12,
+                pointerEvents: "none"
+              }}
+            />
+          )}
+
+          {/* 1.2-second solid black loading curtain hiding YouTube initial flash */}
+          {youtubeId && (
+            <div
+              aria-hidden={!curtainVisible}
+              style={{
+                position: "absolute",
+                inset: 0,
+                background: "#000",
+                zIndex: 15,
+                display: "grid",
+                placeItems: "center",
+                opacity: curtainVisible ? 1 : 0,
+                pointerEvents: "none",
+                transition: "opacity 0.3s ease"
+              }}
+            >
+              <div
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: "50%",
+                  border: "3px solid rgba(124, 58, 237, 0.28)",
+                  borderTopColor: "#7C3AED",
+                  animation: "mivoSpin 0.8s linear infinite"
+                }}
+              />
+            </div>
+          )}
+
+          {/* Brief status toast (speed / quality / captions / loop / mute) */}
+          {toastText && (
+            <div
+              style={{
+                position: "absolute",
+                top: 48,
+                left: "50%",
+                transform: "translateX(-50%)",
+                background: "rgba(24, 24, 27, 0.9)",
+                color: "#fff",
+                fontSize: 12,
+                fontWeight: 600,
+                padding: "5px 12px",
+                borderRadius: 999,
+                border: "1px solid rgba(255,255,255,0.16)",
+                zIndex: 32,
+                pointerEvents: "none",
+                whiteSpace: "nowrap"
+              }}
+            >
+              {toastText}
+            </div>
+          )}
+
+          {/* Screen Lock Unlock Button */}
+          {locked && showUnlockBtn && (
+            <button
+              type="button"
+              onClick={unlockScreen}
+              style={{
+                position: "absolute",
+                left: "50%",
+                bottom: 18,
+                transform: "translateX(-50%)",
+                zIndex: 32,
+                background: "rgba(24, 24, 27, 0.92)",
+                border: "1px solid rgba(255,255,255,0.28)",
+                color: "#fff",
+                borderRadius: 999,
+                padding: "8px 18px",
+                fontSize: 13,
+                fontWeight: 600,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+                cursor: "pointer"
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 7.6-1.7" />
+              </svg>
+              Unlock
+            </button>
+          )}
+
+          {/* Authentic YouTube Mobile Overlay */}
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              background:
+                youtubeId && (ytState === 2 || ytState === 3 || ytState === 0)
+                  ? "transparent"
+                  : "rgba(0, 0, 0, 0.4)",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "space-between",
+              opacity: overlayShown && !(youtubeId && curtainVisible && playing) ? 1 : 0,
+              pointerEvents: overlayShown && !(youtubeId && curtainVisible && playing) ? "auto" : "none",
+              transition: "opacity 0.22s ease",
+              zIndex: 18
+            }}
+          >
+            {/* Top Bar: Back arrow (left), Autoplay toggle + 3-dots menu (top-right z-30) */}
+            <div
+              onClick={e => e.stopPropagation()}
+              style={{
+                position: "relative",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "10px 12px 0",
+                zIndex: 30
+              }}
+            >
+              <button
+                type="button"
+                onClick={handleBack}
+                aria-label="Back"
+                style={{ ...bareBtn, ...iconShadow, padding: 4 }}
+              >
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M19 12H5" />
+                  <path d="M12 19l-7-7 7-7" />
+                </svg>
+              </button>
+
+              <div
+                style={{
+                  position: "absolute",
+                  top: 12,
+                  right: 12,
+                  zIndex: 30,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12
+                }}
+              >
+                {/* YouTube-style Autoplay pill toggle */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={effectiveAutoplay}
+                  aria-label="Toggle autoplay"
+                  onClick={handleAutoplayToggle}
+                  style={{
+                    background: "transparent",
+                    border: 0,
+                    padding: 2,
+                    display: "flex",
+                    alignItems: "center",
+                    cursor: "pointer",
+                    ...iconShadow
+                  }}
+                >
+                  <span
+                    style={{
+                      position: "relative",
+                      width: 34,
+                      height: 18,
+                      borderRadius: 999,
+                      background: effectiveAutoplay ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.22)",
+                      display: "block",
+                      transition: "background 0.2s ease"
+                    }}
+                  >
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: -1,
+                        left: effectiveAutoplay ? 15 : -1,
+                        width: 20,
+                        height: 20,
+                        borderRadius: "50%",
+                        background: effectiveAutoplay ? "#fff" : "#9ca3af",
+                        display: "grid",
+                        placeItems: "center",
+                        transition: "left 0.2s ease, background 0.2s ease",
+                        boxShadow: "0 1px 3px rgba(0,0,0,0.5)"
+                      }}
+                    >
+                      {effectiveAutoplay ? (
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="#181818">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="#181818">
+                          <rect x="6" y="5" width="4" height="14" rx="1" />
+                          <rect x="14" y="5" width="4" height="14" rx="1" />
+                        </svg>
+                      )}
+                    </span>
+                  </span>
+                </button>
+
+                {/* Vertical 3-dots Settings Button */}
+                <button
+                  type="button"
+                  onClick={openSettingsSheet}
+                  aria-label="Player settings"
+                  title="More options"
+                  style={{
+                    ...bareBtn,
+                    ...iconShadow,
+                    padding: 4,
+                    width: 30,
+                    height: 30
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                    <circle cx="12" cy="5" r="1.9" />
+                    <circle cx="12" cy="12" r="1.9" />
+                    <circle cx="12" cy="19" r="1.9" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {/* Minimal 3-icon Center Controls (no bulky circle backgrounds) */}
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 36,
+                pointerEvents: "none"
+              }}
+            >
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  seekBy("left", false);
+                }}
+                aria-label="Rewind 10 seconds"
+                style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto" }}
+              >
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                  <path d="M3 3v5h5" />
+                  <text x="12" y="15.2" textAnchor="middle" fill="currentColor" stroke="none" fontSize="7.5" fontWeight="700" fontFamily="system-ui, sans-serif">
+                    10
+                  </text>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={playing ? "Pause" : "Play"}
+                style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto", padding: 8 }}
+              >
+                {playing ? (
+                  <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
+                    <rect x="6" y="4" width="4" height="16" rx="1.2" />
+                    <rect x="14" y="4" width="4" height="16" rx="1.2" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
+                    <path d="M7 4.5v15l12.5-7.5z" />
+                  </svg>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  seekBy("right", false);
+                }}
+                aria-label="Forward 10 seconds"
+                style={{ ...bareBtn, ...iconShadow, pointerEvents: "auto" }}
+              >
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+                  <path d="M21 3v5h-5" />
+                  <text x="12" y="15.2" textAnchor="middle" fill="currentColor" stroke="none" fontSize="7.5" fontWeight="700" fontFamily="system-ui, sans-serif">
+                    10
+                  </text>
+                </svg>
+              </button>
+            </div>
+
+            {/* Slim Bottom Control Bar */}
+            <div
+              onClick={e => e.stopPropagation()}
+              style={{
+                position: "relative",
+                zIndex: 2,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "0 10px 8px"
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 500,
+                  color: "#fff",
+                  fontVariantNumeric: "tabular-nums",
+                  textShadow: "0 1px 3px rgba(0,0,0,0.75)"
+                }}
+              >
+                {fmtTime(currentTime)}
+                <span style={{ color: "rgba(255,255,255,0.68)", fontWeight: 400 }}>
+                  {" / "}
+                  {fmtTime(duration)}
+                </span>
+              </span>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={muted ? "Unmute" : "Mute"}
+                  style={{ ...bareBtn, ...iconShadow, padding: 4 }}
+                >
+                  {muted ? (
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                      <path d="M23 9l-6 6M17 9l6 6" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+                    </svg>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                  style={{ ...bareBtn, ...iconShadow, padding: 4 }}
+                >
+                  {isFullscreen ? (
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                    </svg>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Thin sleek 2px purple progress seekbar flush along the very bottom border */}
+          <div
             onClick={e => e.stopPropagation()}
-            onPointerDown={() => {
-              scrubbingRef.current = true;
-              clearHideTimer();
-              setControlsVisible(true);
-            }}
-            onPointerUp={() => {
-              scrubbingRef.current = false;
-              if (isCurrentlyPlaying()) scheduleHide();
-            }}
-            onPointerCancel={() => {
-              scrubbingRef.current = false;
-              if (isCurrentlyPlaying()) scheduleHide();
-            }}
-            onChange={handleSeekChange}
             style={{
               position: "absolute",
               left: 0,
               right: 0,
               bottom: 0,
-              width: "100%",
-              height: 18,
-              margin: 0,
-              opacity: 0,
-              cursor: "pointer",
-              zIndex: 21,
-              pointerEvents: overlayShown ? "auto" : "none"
+              height: 2,
+              background: "rgba(255,255,255,0.28)",
+              zIndex: 20,
+              pointerEvents: "none"
             }}
-          />
+          >
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: `${bufferedPct}%`,
+                background: "rgba(255,255,255,0.45)"
+              }}
+            />
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: `${playedPct}%`,
+                background: "#7C3AED"
+              }}
+            />
+            {overlayShown && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: `${playedPct}%`,
+                  top: "50%",
+                  transform: "translate(-50%, -50%)",
+                  width: 9,
+                  height: 9,
+                  borderRadius: "50%",
+                  background: "#a78bfa",
+                  boxShadow: "0 0 4px rgba(0,0,0,0.6)"
+                }}
+              />
+            )}
+          </div>
+
+          {/* Invisible tall range input along bottom edge for effortless tap/drag scrubbing */}
+          {duration > 0 && (
+            <input
+              type="range"
+              min={0}
+              max={duration}
+              step={0.1}
+              value={Math.min(currentTime, duration)}
+              aria-label="Seek video"
+              onClick={e => e.stopPropagation()}
+              onPointerDown={() => {
+                scrubbingRef.current = true;
+                clearHideTimer();
+                setControlsVisible(true);
+              }}
+              onPointerUp={() => {
+                scrubbingRef.current = false;
+                if (isCurrentlyPlaying()) scheduleHide();
+              }}
+              onPointerCancel={() => {
+                scrubbingRef.current = false;
+                if (isCurrentlyPlaying()) scheduleHide();
+              }}
+              onChange={handleSeekChange}
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: 0,
+                width: "100%",
+                height: 18,
+                margin: 0,
+                opacity: 0,
+                cursor: "pointer",
+                zIndex: 21,
+                pointerEvents: overlayShown ? "auto" : "none"
+              }}
+            />
+          )}
+        </div>
+
+        {/* YouTube-style Dark Bottom Sheet Menu (#181818, rounded top corners, draggable handle) */}
+        {settingsOpen && (
+          <div
+            onClick={closeSettingsSheet}
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(0, 0, 0, 0.58)",
+              zIndex: 80,
+              display: "flex",
+              alignItems: "flex-end",
+              justifyContent: "center"
+            }}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              onTouchStart={handleSheetTouchStart}
+              onTouchMove={handleSheetTouchMove}
+              onTouchEnd={handleSheetTouchEnd}
+              style={{
+                width: "100%",
+                maxWidth: 520,
+                maxHeight: "76vh",
+                overflowY: "auto",
+                background: "#181818",
+                borderRadius: "18px 18px 0 0",
+                padding: "8px 0 calc(16px + env(safe-area-inset-bottom, 0px))",
+                color: "#fff",
+                boxShadow: "0 -8px 32px rgba(0,0,0,0.65)",
+                transform: `translateY(${sheetDragY}px)`,
+                transition: sheetDragStartRef.current === null ? "transform 0.2s ease" : "none"
+              }}
+            >
+              {/* Draggable Handle Bar */}
+              <div
+                style={{
+                  width: 40,
+                  height: 4,
+                  borderRadius: 999,
+                  background: "rgba(255,255,255,0.32)",
+                  margin: "4px auto 12px"
+                }}
+              />
+
+              {sheetView === "main" && (
+                <div>
+                  {/* 1. Quality */}
+                  <button
+                    type="button"
+                    onClick={() => setSheetView("quality")}
+                    style={sheetRowStyle}
+                  >
+                    <span style={sheetIconStyle}>
+                      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                      </svg>
+                    </span>
+                    <span style={sheetLabelStyle}>Quality</span>
+                    <span style={sheetValueStyle}>{qualitySummary} ›</span>
+                  </button>
+
+                  {/* 2. Playback speed */}
+                  <button
+                    type="button"
+                    onClick={() => setSheetView("speed")}
+                    style={sheetRowStyle}
+                  >
+                    <span style={sheetIconStyle}>
+                      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 7v5l3 2" />
+                      </svg>
+                    </span>
+                    <span style={sheetLabelStyle}>Playback speed</span>
+                    <span style={sheetValueStyle}>{speedSummary} ›</span>
+                  </button>
+
+                  {/* 3. Captions / Subtitles */}
+                  <button
+                    type="button"
+                    onClick={toggleCaptions}
+                    style={sheetRowStyle}
+                  >
+                    <span style={{ ...sheetIconStyle, fontSize: 12, fontWeight: 800, border: "1.5px solid #fff", borderRadius: 4, width: 22, height: 17 }}>
+                      CC
+                    </span>
+                    <span style={sheetLabelStyle}>Captions / Subtitles</span>
+                    <span style={{ ...sheetValueStyle, color: captionsOn ? "#a78bfa" : "#a1a1aa" }}>
+                      {captionsOn ? "On" : "Off"}
+                    </span>
+                  </button>
+
+                  {/* 4. Loop video */}
+                  <button
+                    type="button"
+                    onClick={toggleLoop}
+                    style={sheetRowStyle}
+                  >
+                    <span style={sheetIconStyle}>
+                      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="17 1 21 5 17 9" />
+                        <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                        <polyline points="7 23 3 19 7 15" />
+                        <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                      </svg>
+                    </span>
+                    <span style={sheetLabelStyle}>Loop video</span>
+                    <span style={{ ...sheetValueStyle, color: loopVideo ? "#a78bfa" : "#a1a1aa" }}>
+                      {loopVideo ? "On" : "Off"}
+                    </span>
+                  </button>
+
+                  {/* 5. Lock screen */}
+                  <button
+                    type="button"
+                    onClick={lockScreen}
+                    style={sheetRowStyle}
+                  >
+                    <span style={sheetIconStyle}>
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="4" y="11" width="16" height="10" rx="2" />
+                        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                      </svg>
+                    </span>
+                    <span style={sheetLabelStyle}>Lock screen</span>
+                    <span style={sheetValueStyle}>Tap to lock</span>
+                  </button>
+
+                  {/* 6. Audio / Mute */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleMute();
+                      closeSettingsSheet();
+                    }}
+                    style={sheetRowStyle}
+                  >
+                    <span style={sheetIconStyle}>
+                      {muted ? (
+                        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                          <path d="M23 9l-6 6M17 9l6 6" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+                        </svg>
+                      )}
+                    </span>
+                    <span style={sheetLabelStyle}>Audio</span>
+                    <span style={{ ...sheetValueStyle, color: muted ? "#f87171" : "#a78bfa" }}>
+                      {muted ? "Muted" : "On"}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {sheetView === "quality" && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setSheetView("main")}
+                    style={sheetHeaderStyle}
+                  >
+                    ‹ Quality
+                  </button>
+                  {PLAYER_QUALITY_OPTIONS.map(opt => {
+                    const active = selectedQuality === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => applyQuality(opt)}
+                        style={sheetRowStyle}
+                      >
+                        <span style={{ ...sheetIconStyle, color: "#a78bfa", fontWeight: 700 }}>
+                          {active ? "✓" : ""}
+                        </span>
+                        <span style={{ ...sheetLabelStyle, color: active ? "#fff" : "#e4e4e7", fontWeight: active ? 700 : 400 }}>
+                          {opt.id === "auto" && reportedYtQuality ? `Auto (${reportedYtQuality})` : opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {sheetView === "speed" && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setSheetView("main")}
+                    style={sheetHeaderStyle}
+                  >
+                    ‹ Playback speed
+                  </button>
+                  {PLAYER_SPEED_OPTIONS.map(opt => {
+                    const active = playbackRate === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => applySpeed(opt.value, opt.label)}
+                        style={sheetRowStyle}
+                      >
+                        <span style={{ ...sheetIconStyle, color: "#a78bfa", fontWeight: 700 }}>
+                          {active ? "✓" : ""}
+                        </span>
+                        <span style={{ ...sheetLabelStyle, color: active ? "#fff" : "#e4e4e7", fontWeight: active ? 700 : 400 }}>
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
         )}
-      </div>
+      </>
     );
   }
 );
+
+const sheetRowStyle: React.CSSProperties = {
+  width: "100%",
+  background: "transparent",
+  border: 0,
+  color: "#fff",
+  display: "flex",
+  alignItems: "center",
+  gap: 14,
+  padding: "13px 20px",
+  textAlign: "left",
+  fontSize: 15,
+  cursor: "pointer"
+};
+
+const sheetIconStyle: React.CSSProperties = {
+  width: 24,
+  height: 24,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  flexShrink: 0,
+  color: "#e4e4e7"
+};
+
+const sheetLabelStyle: React.CSSProperties = {
+  flex: 1,
+  fontSize: 15,
+  color: "#f4f4f5"
+};
+
+const sheetValueStyle: React.CSSProperties = {
+  fontSize: 13,
+  color: "#a1a1aa",
+  flexShrink: 0
+};
+
+const sheetHeaderStyle: React.CSSProperties = {
+  width: "100%",
+  background: "transparent",
+  border: 0,
+  borderBottom: "1px solid rgba(255,255,255,0.08)",
+  color: "#fff",
+  padding: "6px 20px 14px",
+  marginBottom: 4,
+  fontSize: 16,
+  fontWeight: 600,
+  textAlign: "left",
+  cursor: "pointer"
+};
 
 VideoPlayer.displayName = "VideoPlayer";
 

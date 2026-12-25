@@ -514,7 +514,7 @@ function FeedCard({
             curtainTimerRef.current = window.setTimeout(() => {
               setCurtainVisible(false);
               curtainTimerRef.current = null;
-            }, 4000);
+            }, 1200);
           }
         } else if (st === 0) {
           curtainStartedRef.current = false;
@@ -594,6 +594,12 @@ function FeedCard({
               src={resolvedThumb}
               alt={video.title}
               loading="lazy"
+              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+              onLoad={e => {
+                if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
+                  e.currentTarget.src = cleanThumbFallback;
+                }
+              }}
               onError={e => {
                 if (cleanThumbFallback && e.currentTarget.src !== cleanThumbFallback) {
                   e.currentTarget.src = cleanThumbFallback;
@@ -734,8 +740,8 @@ function FeedCard({
             }}
             style={{
               position: "absolute",
-              right: 8,
-              bottom: 8,
+              top: 10,
+              right: 10,
               zIndex: 20,
               width: 34,
               height: 34,
@@ -4213,7 +4219,7 @@ export default function App() {
         .feed {
           display:grid;
           grid-template-columns:repeat(auto-fill,minmax(300px,1fr));
-          gap:24px 16px; padding:16px 16px 24px;
+          gap:24px 16px; padding:20px 16px 24px;
         }
         .shelf { grid-column:1/-1; margin:4px 0 8px; padding:0; }
         .shelfhead {
@@ -4617,7 +4623,7 @@ export default function App() {
           .shortbox { max-width:100%; }
           .main { padding:0 0 calc(80px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
-          .feed { grid-template-columns:1fr; padding:14px 12px 24px; gap:18px; }
+          .feed { grid-template-columns:1fr; padding:20px 12px 24px; gap:18px; }
           .feedrow { padding:10px 2px 2px; }
           .feedthumb, .skel-thumb { border-radius:12px; }
           .skel-row { padding:10px 2px 2px; }
@@ -6731,6 +6737,8 @@ export default function App() {
                 description={playing.description}
                 channelName={channelNameOf(playing)}
                 autoPlay
+                autoplayNext={autoplayNext}
+                onToggleAutoplay={() => setAutoplayNext(a => !a)}
                 minimized={miniPlayer}
                 onMinimize={() => setMiniPlayer(true)}
                 onExpand={() => {

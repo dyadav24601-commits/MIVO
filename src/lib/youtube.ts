@@ -55,7 +55,7 @@ export function isYouTubeShortsUrl(rawUrl: string | null | undefined): boolean {
 }
 
 export function getCleanYouTubeThumbnailUrl(videoId: string): string {
-  return `https://img.youtube.com/vi/${encodeURIComponent(videoId)}/2.jpg`;
+  return `https://img.youtube.com/vi/${encodeURIComponent(videoId)}/maxresdefault.jpg`;
 }
 
 export function getYouTubeFallbackThumbnailUrl(videoId: string): string {
@@ -81,17 +81,21 @@ export function resolveCleanThumbnail(
   thumbnailUrl: string | null | undefined,
   videoUrl: string | null | undefined
 ): { src: string | null; fallback: string | null } {
-  if (isCustomUploadedThumbnail(thumbnailUrl)) {
-    return { src: thumbnailUrl!.trim(), fallback: null };
-  }
   const ytId = extractYouTubeVideoId(videoUrl);
+  const trimmed = (thumbnailUrl || "").trim();
+  if (trimmed) {
+    return {
+      src: trimmed,
+      fallback: ytId && !isCustomUploadedThumbnail(trimmed) ? getYouTubeFallbackThumbnailUrl(ytId) : null
+    };
+  }
   if (ytId) {
     return {
       src: getCleanYouTubeThumbnailUrl(ytId),
       fallback: getYouTubeFallbackThumbnailUrl(ytId)
     };
   }
-  return { src: thumbnailUrl?.trim() || null, fallback: null };
+  return { src: null, fallback: null };
 }
 
 export function getYouTubeWatchUrl(videoId: string, isShort = false): string {
