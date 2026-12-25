@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { ChannelVideo } from "./ChannelProfile";
 import { extractYouTubeVideoId, getYouTubeThumbnailUrl } from "../lib/youtube";
+import { MicIcon } from "./VoiceSearchModal";
 
 type Props = {
   userId: string;
@@ -35,6 +36,7 @@ type Props = {
   canInstallApp?: boolean;
   onInstallApp?: () => void;
   iosInstallHint?: boolean;
+  onOpenVoiceSearch?: () => void;
 };
 
 function cleanInitial(name: string): string {
@@ -135,7 +137,8 @@ export default function YouProfileTab({
   onOpenMonetization,
   canInstallApp = false,
   onInstallApp,
-  iosInstallHint = false
+  iosInstallHint = false,
+  onOpenVoiceSearch
 }: Props) {
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [showLikedShortsList, setShowLikedShortsList] = useState(false);
@@ -281,6 +284,18 @@ export default function YouProfileTab({
               <path d="M21 21l-4.35-4.35" />
             </svg>
           </button>
+
+          {onOpenVoiceSearch && (
+            <button
+              type="button"
+              className="topicon"
+              aria-label="Voice search"
+              title="Voice search"
+              onClick={onOpenVoiceSearch}
+            >
+              <MicIcon size={20} />
+            </button>
+          )}
 
           <button
             type="button"
