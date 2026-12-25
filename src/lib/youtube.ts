@@ -77,6 +77,8 @@ export function getYouTubeEmbedUrl(
   const params = new URLSearchParams({
     rel: "0",
     modestbranding: "1",
+    showinfo: "0",
+    iv_load_policy: "3",
     playsinline: "1"
   });
   if (opts?.autoplay) params.set("autoplay", "1");
