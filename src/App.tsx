@@ -844,11 +844,12 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   );
 }
 
-function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
+function ShortsViewer({ list, start, onClose, onActive, muted, ui, actions }: {
   list: Video[];
   start: number;
   onClose: () => void;
   onActive: (v: Video) => void;
+  muted: boolean;
   ui: ShortUI;
   actions: ShortActions;
 }) {
@@ -857,7 +858,6 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
   const safeStart = Math.max(0, Math.min(start, Math.max(0, list.length - 1)));
   const [idx, setIdx] = useState(safeStart);
   const idxRef = useRef(safeStart);
-  const [muted, setMuted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuTab, setMenuTab] = useState<"main" | "quality" | "desc" | "feedback">("main");
   const [quality, setQuality] = useState<QualityOption>("Auto");
@@ -966,18 +966,6 @@ function ShortsViewer({ list, start, onClose, onActive, ui, actions }: {
 
   return (
     <div className="shortsview">
-      {!clearScreen && (
-        <div className="shorttop">
-          <button onClick={onClose} aria-label="Close shorts"><Ic d={P.back} size={24} /></button>
-          <div className="shorttop-right">
-            {quality !== "Auto" && <span className="yt-mini-badge">{quality}</span>}
-            <button onClick={() => setMuted(m => !m)} aria-label={muted ? "Unmute" : "Mute"}>
-              {muted ? "🔇" : "🔊"}
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="shortscroll" ref={sc} onScroll={onScroll}>
         {list.map((v, i) => (
           <ShortItem
@@ -1320,6 +1308,7 @@ export default function App() {
   const [reportMsg, setReportMsg] = useState("");
 
   const [shortsOpen, setShortsOpen] = useState(false);
+  const [shortsMuted, setShortsMuted] = useState(false);
   const [shortsList, setShortsList] = useState<Video[]>([]);
   const [shortsStart, setShortsStart] = useState(0);
   const [curShort, setCurShort] = useState<Video | null>(null);
@@ -3801,12 +3790,16 @@ export default function App() {
         }
         .mivo-header.shorts-active {
           position:fixed; top:0; left:0; right:0; z-index:30;
+          height:auto;
+          padding:calc(12px + env(safe-area-inset-top, 0px)) 16px 8px;
+          display:flex; align-items:center; justify-content:space-between;
           background:transparent !important;
           border-bottom:0 !important;
           pointer-events:none;
         }
         .mivo-header.shorts-active button,
-        .mivo-header.shorts-active .mivo-logo {
+        .mivo-header.shorts-active .mivo-logo,
+        .mivo-header.shorts-active .shorts-header-title {
           pointer-events:auto;
           filter:drop-shadow(0 1px 3px rgba(0,0,0,0.85));
         }
@@ -4394,75 +4387,162 @@ export default function App() {
 
       {!(playing && !miniPlayer) && !showYouTab && !showSettings && (
       <header className={"mivo-header" + (shortsOpen ? " shorts-active" : "")}>
-        <div className="mivo-header-left">
-          <button
-            type="button"
-            className="topicon mivo-menu-btn"
-            aria-label="Toggle sidebar"
-            onClick={() => {
-              if (window.innerWidth <= 768) {
-                setMobileDrawerOpen(o => !o);
-              } else {
-                setSideCollapsed(c => !c);
-              }
-            }}
-          >
-            <Ic d={P.menu} size={22} />
-          </button>
-          <strong className="mivo-logo" onClick={() => go("Home")}>
-            MIVO
-          </strong>
-        </div>
+        {shortsOpen ? (
+          <>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+              <button
+                type="button"
+                className="topicon"
+                aria-label="Close shorts"
+                onClick={closeShorts}
+                style={{ width: 34, height: 34, padding: 0 }}
+              >
+                <Ic d={P.back} size={22} />
+              </button>
+              <strong
+                className="shorts-header-title"
+                style={{ fontSize: 18, fontWeight: 700, color: "#fff", letterSpacing: "0.2px", whiteSpace: "nowrap" }}
+              >
+                Shorts
+              </strong>
+            </div>
 
-        <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-          <button
-            type="button"
-            aria-label="Monetization & Rules"
-            title="Monetization & Rules"
-            onClick={() => {
-              setShowMonetization(true);
-              setShowSearch(false);
-              setShowNotifs(false);
-            }}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              height: 32,
-              padding: "0 10px",
-              borderRadius: 999,
-              background: "rgba(139, 92, 246, 0.16)",
-              border: "1px solid rgba(167, 139, 250, 0.45)",
-              color: "#e9d5ff",
-              fontSize: 12,
-              fontWeight: 700,
-              cursor: "pointer",
-              whiteSpace: "nowrap"
-            }}
-          >
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
-            </svg>
-            <span>Earn</span>
-          </button>
-          <button
-            type="button"
-            className="topicon"
-            aria-label="Search"
-            onClick={() => { setShowSearch(s => !s); setShowNotifs(false); }}
-          >
-            <Ic d={P.search} size={22} />
-          </button>
-          <button
-            type="button"
-            className="topicon"
-            aria-label="Notifications"
-            onClick={() => { setShowNotifs(n => !n); setShowSearch(false); }}
-          >
-            <Ic d={P.bell} size={22} />
-          </button>
-        </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flex: "none" }}>
+              <button
+                type="button"
+                aria-label="Monetization & Rules"
+                title="Monetization & Rules"
+                onClick={() => {
+                  setShowMonetization(true);
+                  setShowSearch(false);
+                  setShowNotifs(false);
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  height: 30,
+                  padding: "0 10px",
+                  borderRadius: 999,
+                  background: "rgba(139, 92, 246, 0.28)",
+                  border: "1px solid rgba(196, 181, 253, 0.55)",
+                  color: "#fff",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
+                </svg>
+                <span>Earn</span>
+              </button>
+              <button
+                type="button"
+                className="topicon"
+                aria-label="Search"
+                onClick={() => { setShowSearch(s => !s); setShowNotifs(false); }}
+                style={{ width: 34, height: 34, padding: 0 }}
+              >
+                <Ic d={P.search} size={21} />
+              </button>
+              <button
+                type="button"
+                className="topicon"
+                aria-label={shortsMuted ? "Unmute" : "Mute"}
+                title={shortsMuted ? "Unmute" : "Mute"}
+                onClick={() => setShortsMuted(m => !m)}
+                style={{ width: 34, height: 34, padding: 0 }}
+              >
+                {shortsMuted ? (
+                  <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                    <path d="M23 9l-6 6M17 9l6 6" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+                  </svg>
+                )}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mivo-header-left">
+              <button
+                type="button"
+                className="topicon mivo-menu-btn"
+                aria-label="Toggle sidebar"
+                onClick={() => {
+                  if (window.innerWidth <= 768) {
+                    setMobileDrawerOpen(o => !o);
+                  } else {
+                    setSideCollapsed(c => !c);
+                  }
+                }}
+              >
+                <Ic d={P.menu} size={22} />
+              </button>
+              <strong className="mivo-logo" onClick={() => go("Home")}>
+                MIVO
+              </strong>
+            </div>
+
+            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <button
+                type="button"
+                aria-label="Monetization & Rules"
+                title="Monetization & Rules"
+                onClick={() => {
+                  setShowMonetization(true);
+                  setShowSearch(false);
+                  setShowNotifs(false);
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  height: 32,
+                  padding: "0 10px",
+                  borderRadius: 999,
+                  background: "rgba(139, 92, 246, 0.16)",
+                  border: "1px solid rgba(167, 139, 250, 0.45)",
+                  color: "#e9d5ff",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
+                </svg>
+                <span>Earn</span>
+              </button>
+              <button
+                type="button"
+                className="topicon"
+                aria-label="Search"
+                onClick={() => { setShowSearch(s => !s); setShowNotifs(false); }}
+              >
+                <Ic d={P.search} size={22} />
+              </button>
+              <button
+                type="button"
+                className="topicon"
+                aria-label="Notifications"
+                onClick={() => { setShowNotifs(n => !n); setShowSearch(false); }}
+              >
+                <Ic d={P.bell} size={22} />
+              </button>
+            </div>
+          </>
+        )}
       </header>
       )}
 
@@ -6251,6 +6331,7 @@ export default function App() {
           start={shortsStart}
           onClose={closeShorts}
           onActive={onShortActive}
+          muted={shortsMuted}
           ui={shortUI}
           actions={shortActions}
         />
