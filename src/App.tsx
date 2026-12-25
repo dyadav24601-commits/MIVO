@@ -696,26 +696,38 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
       <div className="shortbox">
         {ytId ? (
           active ? (
-            <iframe
-              key={ytId}
-              src={getYouTubeEmbedUrl(ytId, {
-                autoplay: true,
-                muted,
-                loop: true,
-                controls: true
-              })}
-              title={video.title || "YouTube Short"}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
+            <div
               style={{
                 width: "100%",
                 height: "100%",
-                border: 0,
+                overflow: "hidden",
                 background: "#000",
-                display: "block"
+                position: "relative"
               }}
-            />
+            >
+              <iframe
+                key={ytId}
+                src={getYouTubeEmbedUrl(ytId, {
+                  autoplay: true,
+                  muted,
+                  loop: true,
+                  controls: false
+                })}
+                title={video.title || "YouTube Short"}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  border: 0,
+                  background: "#000",
+                  display: "block",
+                  transform: "scale(1.08)",
+                  transformOrigin: "center center"
+                }}
+              />
+            </div>
           ) : (
             <img
               src={ytThumb || undefined}
@@ -836,7 +848,9 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               <div className="shorttitle">{video.title}</div>
             </div>
 
-            <div className="shortbar" style={{ width: pct + "%" }} />
+            <div className="shortbar-track">
+              <div className="shortbar" style={{ width: pct + "%" }} />
+            </div>
           </>
         )}
       </div>
@@ -3565,7 +3579,9 @@ export default function App() {
           pointer-events:auto;
           background:none; border:0; color:#fff;
           display:flex; flex-direction:column;
-          align-items:center; gap:2px; font-size:11px;
+          align-items:center; gap:2px;
+          font-size:11px; line-height:1.1;
+          white-space:nowrap; min-width:48px; padding:0;
           text-shadow:0 1px 3px rgba(0,0,0,.95);
         }
         .shortinfo .shorttitle {
@@ -3580,9 +3596,13 @@ export default function App() {
           white-space:nowrap; flex-shrink:0;
           pointer-events:auto;
         }
+        .shortbar-track {
+          position:absolute; left:0; right:0; bottom:0;
+          height:2px; background:rgba(255,255,255,0.22);
+          z-index:6; pointer-events:none;
+        }
         .shortbar {
-          position:absolute; left:0; bottom:0; height:3px;
-          background:#fff; z-index:4;
+          height:100%; background:#ff0033;
         }
         .sheet {
           position:fixed; left:0; right:0; bottom:0;
@@ -3791,23 +3811,26 @@ export default function App() {
         .mivo-header.shorts-active {
           position:fixed; top:0; left:0; right:0; z-index:30;
           height:auto;
-          padding:calc(12px + env(safe-area-inset-top, 0px)) 16px 8px;
+          padding:calc(12px + env(safe-area-inset-top, 0px)) 16px 14px;
           display:flex; align-items:center; justify-content:space-between;
-          background:transparent !important;
+          background:linear-gradient(to bottom, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.18) 65%, transparent 100%) !important;
           border-bottom:0 !important;
           pointer-events:none;
+          color:#fff;
         }
         .mivo-header.shorts-active button,
         .mivo-header.shorts-active .mivo-logo,
         .mivo-header.shorts-active .shorts-header-title {
           pointer-events:auto;
-          filter:drop-shadow(0 1px 3px rgba(0,0,0,0.85));
+          opacity:1;
+          visibility:visible;
+          color:#fff;
+          filter:drop-shadow(0 2px 4px rgba(0,0,0,0.85));
         }
         .subbtn.is-sub {
           background:rgba(255,255,255,0.18); color:#fff;
           border:1px solid rgba(255,255,255,0.25);
         }
-        .shortbar { background:#a78bfa; }
         .shortsview {
           height:calc(100dvh - var(--nav, 0px));
         }
@@ -4389,7 +4412,7 @@ export default function App() {
       <header className={"mivo-header" + (shortsOpen ? " shorts-active" : "")}>
         {shortsOpen ? (
           <>
-            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
               <button
                 type="button"
                 className="topicon"
