@@ -3493,9 +3493,9 @@ export default function App() {
           grid-template-columns:repeat(5, minmax(0, 1fr));
           align-items:center;
           box-sizing:border-box;
-          height:calc(56px + env(safe-area-inset-bottom, 0px));
-          min-height:56px;
-          padding:2px 2px env(safe-area-inset-bottom, 0px);
+          height:calc(64px + env(safe-area-inset-bottom, 0px));
+          min-height:64px;
+          padding:6px 2px calc(8px + env(safe-area-inset-bottom, 0px));
           position:fixed; bottom:0; left:0; right:0;
           background:#0f0f0f; border-top:1px solid #272727;
           z-index:30;
@@ -3503,12 +3503,12 @@ export default function App() {
         .bottomnav button {
           background:none; border:0; color:#d4d4d8;
           display:flex; flex-direction:column; align-items:center;
-          justify-content:center; gap:2px;
-          height:52px; min-width:0; padding:2px;
+          justify-content:center; gap:3px;
+          height:50px; min-width:0; padding:2px;
         }
         .bottomnav button.on { color:#a78bfa; }
         .bottomnav .bn-label {
-          font-size:10px; line-height:1.1; white-space:nowrap;
+          font-size:10px; line-height:1.15; white-space:nowrap;
           overflow:hidden; text-overflow:ellipsis; max-width:100%;
         }
         .plusbtn {
@@ -3703,9 +3703,9 @@ export default function App() {
             border-bottom:1px solid #262634;
           }
           .hidem { display:none; }
-          .shortsview { --nav:calc(56px + env(safe-area-inset-bottom, 0px)); }
+          .shortsview { --nav:calc(64px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
-          .main { padding:0 0 calc(76px + env(safe-area-inset-bottom, 0px)); }
+          .main { padding:0 0 calc(80px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
           .feed { grid-template-columns:1fr; padding:0; gap:18px; }
           .feedrow { padding:10px 12px 2px; }
@@ -3838,7 +3838,7 @@ export default function App() {
           height:calc(100dvh - var(--nav, 0px));
         }
         @media(max-width:768px) {
-          .shortsview { --nav:calc(56px + env(safe-area-inset-bottom, 0px)); }
+          .shortsview { --nav:calc(64px + env(safe-area-inset-bottom, 0px)); }
         }
 
         /* Custom YouTube-style Video Player (strict 16:9, zero cropping) */
@@ -6346,7 +6346,6 @@ export default function App() {
             />
           )}
 
-          {showFeed && <SiteFooter onOpenPage={openInfoPage} />}
         </main>
       </div>
 
