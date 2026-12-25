@@ -3653,12 +3653,27 @@ export default function App() {
     <div
       className={playing ? "is-watching" : ""}
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
+        paddingTop: "env(safe-area-inset-top, 0px)",
         background: "#0F0F13",
         color: "white",
         fontFamily: "Roboto,Arial,sans-serif"
       }}
     >
+      {/* Crisp opaque safe-area status bar cover so system icons stay readable and content never slides under */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: "fixed",
+          top: 0,
+          left: 0,
+          right: 0,
+          height: "env(safe-area-inset-top, 0px)",
+          background: "#0F0F13",
+          zIndex: 60,
+          pointerEvents: "none"
+        }}
+      />
       {splashMounted && (
         <div
           aria-hidden={!splashVisible}
@@ -3714,12 +3729,14 @@ export default function App() {
         }
         button { cursor: pointer; font-family: inherit; }
         .mivo-header {
-          position:sticky; top:0; left:0; right:0; z-index:25;
+          position:sticky;
+          top:env(safe-area-inset-top, 0px);
+          left:0; right:0; z-index:25;
           width:100%; max-width:100vw;
-          height:calc(56px + env(safe-area-inset-top, 0px));
+          height:56px;
           min-height:56px;
           background:#0F0F13;
-          padding:env(safe-area-inset-top, 0px) 12px 0;
+          padding:0 12px;
           border-bottom:1px solid #272727;
           display:flex; align-items:center;
           justify-content:space-between; gap:10px;
@@ -4777,16 +4794,15 @@ export default function App() {
         /* Autoplay Next toggle inside Up next header */
         .watch-player-wrap {
           position:sticky;
-          top:0;
+          top:env(safe-area-inset-top, 0px);
           z-index:50;
           background-color:#000;
           width:100%;
-          padding-top:env(safe-area-inset-top, 0px);
+          padding-top:0;
         }
         @media(min-width:769px) {
           .watch-player-wrap {
-            top:56px;
-            padding-top:0;
+            top:calc(56px + env(safe-area-inset-top, 0px));
           }
         }
         .upnext-header-row {
