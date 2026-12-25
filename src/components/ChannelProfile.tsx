@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { supabase, getChannelSubCount } from "../lib/supabase";
+import { extractYouTubeVideoId, getYouTubeThumbnailUrl } from "../lib/youtube";
 import type { CommunityPost } from "./CommunityPostModal";
 import SubscriptionBellButton from "./SubscriptionBellButton";
 
@@ -828,33 +829,37 @@ export default function ChannelProfile({
               No Shorts uploaded yet.
             </p>
           ) : (
-            shortVideos.map(v => (
-              <div
-                key={v.id}
-                className="shelfcard"
-                onClick={() => onOpenShort(v, shortVideos)}
-              >
-                {v.thumbnail_url ? (
-                  <img
-                    src={v.thumbnail_url}
-                    alt={v.title}
-                    loading="lazy"
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
-                ) : (
-                  <video
-                    src={`${v.video_url}#t=0.5`}
-                    preload="metadata"
-                    muted
-                    playsInline
-                  />
-                )}
-                <div className="shelftitle">
-                  <div className="shelf-name">{v.title}</div>
-                  <div className="shelf-views">{fmt(v.views || 0)} views</div>
+            shortVideos.map(v => {
+              const ytId = extractYouTubeVideoId(v.video_url);
+              const thumb = v.thumbnail_url || (ytId ? getYouTubeThumbnailUrl(ytId) : null);
+              return (
+                <div
+                  key={v.id}
+                  className="shelfcard"
+                  onClick={() => onOpenShort(v, shortVideos)}
+                >
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt={v.title}
+                      loading="lazy"
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                  ) : (
+                    <video
+                      src={`${v.video_url}#t=0.5`}
+                      preload="metadata"
+                      muted
+                      playsInline
+                    />
+                  )}
+                  <div className="shelftitle">
+                    <div className="shelf-name">{v.title}</div>
+                    <div className="shelf-views">{fmt(v.views || 0)} views</div>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

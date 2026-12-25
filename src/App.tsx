@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { supabase, supabaseConfigError, getChannelSubCount } from "./lib/supabase";
+import { supabase, supabaseConfigError, formatSupabaseError, getChannelSubCount } from "./lib/supabase";
 import {
   generateChapters,
   generateHashtags,
@@ -587,7 +587,7 @@ function Shelf({ shorts, onOpen, onViewAll }: {
         )}
       </div>
       <div className="shelfgrid">
-        {shorts.map(v => {
+        {(shorts.length > 2 && shorts.length % 2 === 1 ? shorts.slice(0, shorts.length - 1) : shorts).map(v => {
           const ytId = extractYouTubeVideoId(v.video_url);
           const thumb = v.thumbnail_url || (ytId ? getYouTubeThumbnailUrl(ytId) : null);
           return (
@@ -1714,8 +1714,9 @@ export default function App() {
   const [aiOpen, setAiOpen] = useState(false);
   const playerRef = useRef<HTMLVideoElement>(null);
 
-  const loadVideos = async () => {
+  const loadVideos = async (attempt = 0) => {
     if (!supabase) {
+      setLoadError(supabaseConfigError || "Supabase connection configure नहीं है।");
       setLoading(false);
       return;
     }
@@ -1729,7 +1730,11 @@ export default function App() {
         .order("created_at", { ascending: false });
 
       if (error) {
-        setLoadError("Videos लोड नहीं हो पाए: " + error.message);
+        if (attempt < 2 && /failed to fetch|network|timeout|502|503|504/i.test(error.message || "")) {
+          await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
+          return loadVideos(attempt + 1);
+        }
+        setLoadError("Videos लोड नहीं हो पाए: " + formatSupabaseError(error));
       } else if (data) {
         const list = (data as Video[]).map(v => ({
           ...v,
@@ -1748,12 +1753,25 @@ export default function App() {
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Network error.";
-      setLoadError("Videos लोड नहीं हो पाए: " + msg);
+      if (attempt < 2) {
+        await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
+        return loadVideos(attempt + 1);
+      }
+      setLoadError("Videos लोड नहीं हो पाए: " + formatSupabaseError(err));
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (videos.length === 0 || loadError) {
+        loadVideos();
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [videos.length, loadError]);
 
   useEffect(() => {
     if (!supabase) {
@@ -3646,8 +3664,9 @@ export default function App() {
         button { cursor: pointer; font-family: inherit; }
         .mivo-header {
           position:sticky; top:0; z-index:25;
-          height:56px; background:#0f0f0f;
-          padding:0 12px;
+          height:calc(56px + env(safe-area-inset-top, 0px));
+          background:#0f0f0f;
+          padding:env(safe-area-inset-top, 0px) 12px 0;
           border-bottom:1px solid #272727;
           display:flex; align-items:center;
           justify-content:space-between; gap:10px;
@@ -3661,7 +3680,9 @@ export default function App() {
         }
         .mivo-menu-btn { display:flex; }
         .mivo-searchbar {
-          position:sticky; top:56px; z-index:24;
+          position:sticky;
+          top:calc(56px + env(safe-area-inset-top, 0px));
+          z-index:24;
           background:#0f0f0f; padding:8px 12px;
           border-bottom:1px solid #272727;
           display:flex; align-items:center; gap:8px;
@@ -3673,8 +3694,8 @@ export default function App() {
           max-width:100%;
         }
         .side {
-          position:sticky; top:56px;
-          height:calc(100vh - 56px);
+          position:sticky; top:calc(56px + env(safe-area-inset-top, 0px));
+          height:calc(100vh - 56px - env(safe-area-inset-top, 0px));
           overflow-y:auto;
           width:220px; flex:none; padding:10px 8px;
           background:#0f0f0f;
@@ -3715,10 +3736,16 @@ export default function App() {
         }
         .topicon:hover { background:#272727; }
         .tabs {
-          position:sticky; top:56px; z-index:12;
+          position:sticky;
+          top:calc(56px + env(safe-area-inset-top, 0px));
+          z-index:20;
           background:#0f0f0f; display:flex; gap:8px;
           overflow-x:auto; padding:10px 12px;
+          margin:0;
           scrollbar-width:none; border-bottom:1px solid #222;
+        }
+        .tabs.tabs-below-search {
+          top:calc(112px + env(safe-area-inset-top, 0px));
         }
         .tabs::-webkit-scrollbar { display:none; }
         .tabs button {
@@ -3735,9 +3762,9 @@ export default function App() {
         .feed {
           display:grid;
           grid-template-columns:repeat(auto-fill,minmax(300px,1fr));
-          gap:24px 16px; padding:16px;
+          gap:24px 16px; padding:16px 16px 24px;
         }
-        .shelf { grid-column:1/-1; margin:4px 0 8px; }
+        .shelf { grid-column:1/-1; margin:4px 0 8px; padding:0; }
         .shelfhead {
           display:flex; align-items:center; justify-content:space-between;
           padding:4px 2px 12px;
@@ -3753,27 +3780,38 @@ export default function App() {
         .shelfhead-btn:hover { background:#333; color:#fff; }
         .shelfgrid {
           display:grid;
-          grid-template-columns:repeat(auto-fill,minmax(175px,1fr));
-          gap:12px;
+          grid-template-columns:repeat(2,minmax(0,1fr));
+          gap:10px;
+          align-items:stretch;
+        }
+        @media(min-width:769px) {
+          .shelfgrid {
+            grid-template-columns:repeat(auto-fill,minmax(175px,1fr));
+            gap:12px;
+          }
         }
         .shelfcard {
-          position:relative; width:100%;
+          position:relative; width:100%; min-height:0;
           aspect-ratio:9/16; border-radius:12px;
-          overflow:hidden; background:#202020; cursor:pointer;
+          overflow:hidden; background:#18181f; cursor:pointer;
         }
         .shelfcard video,
         .shelfcard img {
+          position:absolute; inset:0;
           width:100%; height:100%; object-fit:cover; display:block;
         }
         .shelftitle {
           position:absolute; left:0; right:0; bottom:0;
-          padding:36px 10px 10px;
-          background:linear-gradient(transparent,rgba(0,0,0,.86));
+          padding:40px 10px 10px;
+          background:linear-gradient(transparent,rgba(0,0,0,.9));
+          pointer-events:none;
         }
         .shelftitle-text {
           font-size:13px; font-weight:600; line-height:1.3;
+          max-height:2.6em;
           display:-webkit-box; -webkit-line-clamp:2;
           -webkit-box-orient:vertical; overflow:hidden;
+          text-overflow:ellipsis; word-break:break-word;
         }
         .shelftitle-views {
           font-size:11px; color:#d4d4d8; margin-top:3px;
@@ -4128,15 +4166,18 @@ export default function App() {
           .shortbox { max-width:100%; }
           .main { padding:0 0 calc(80px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
-          .feed { grid-template-columns:1fr; padding:0; gap:18px; }
-          .feedrow { padding:10px 12px 2px; }
-          .feedthumb, .skel-thumb { border-radius:0; }
-          .skel-row { padding:10px 12px 2px; }
-          .shelf { padding:0 12px; }
+          .feed { grid-template-columns:1fr; padding:14px 12px 24px; gap:18px; }
+          .feedrow { padding:10px 2px 2px; }
+          .feedthumb, .skel-thumb { border-radius:12px; }
+          .skel-row { padding:10px 2px 2px; }
+          .shelf { padding:0; }
           .shelfgrid {
             grid-template-columns:repeat(2, minmax(0, 1fr));
             gap:10px;
           }
+          .mivo-error-box { margin:12px; }
+          .mivo-filter-bar { padding:10px 12px 0; }
+          .mivo-toast { margin:12px; }
           .mivo-player video { max-height:56vh; }
         }
         .avatar-btn {
@@ -4516,12 +4557,12 @@ export default function App() {
           display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
         }
         .ch-vsub { font-size:12px; color:#a1a1aa; margin-top:3px; }
-        .ch-shorts-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; padding:14px 12px; }
+        .ch-shorts-grid { display:grid; grid-template-columns:repeat(2, 1fr); gap:10px; padding:12px; align-items:stretch; }
         @media(min-width:701px) {
           .ch-shorts-grid { grid-template-columns:repeat(auto-fill, minmax(175px, 1fr)); gap:12px; }
         }
         .ch-empty { color:#9ca3af; font-size:14px; padding:24px 16px; }
-        .shelf-name { font-size:13px; font-weight:600; line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+        .shelf-name { font-size:13px; font-weight:600; line-height:1.3; max-height:2.6em; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; text-overflow:ellipsis; word-break:break-word; }
         .shelf-views { font-size:11px; color:#d4d4d8; margin-top:3px; }
         .sheet {
           position:fixed; left:0; right:0; bottom:0;
@@ -5084,7 +5125,7 @@ export default function App() {
         <main className="main">
 
           {showFeed && (
-            <div className="tabs">
+            <div className={`tabs${showSearch ? " tabs-below-search" : ""}`}>
               <button onClick={openUpload} aria-label="Upload"
                 style={{ color: "#fff", fontSize: 18 }} className="pluspill">＋</button>
               {topTabs.map(t => (
@@ -6891,7 +6932,7 @@ export default function App() {
                   <button
                     type="button"
                     style={{ ...button, margin: 0, padding: "8px 16px" }}
-                    onClick={loadVideos}
+                    onClick={() => loadVideos()}
                   >
                     Retry
                   </button>
