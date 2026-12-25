@@ -24,6 +24,10 @@ import MonetizationDashboard from "./components/MonetizationDashboard";
 import AccountSwitcherSheet from "./components/AccountSwitcherSheet";
 import SettingsPage from "./components/SettingsPage";
 import YouProfileTab from "./components/YouProfileTab";
+import VoiceSearchModal, {
+  MicIcon,
+  isVoiceSearchSupported
+} from "./components/VoiceSearchModal";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -1410,6 +1414,31 @@ export default function App() {
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const pwa = usePwaInstall();
+  const [showVoiceSearch, setShowVoiceSearch] = useState(false);
+  const openVoiceSearch = () => {
+    if (!isVoiceSearchSupported()) {
+      setMessage("Voice search is not supported in this browser. Please try Chrome or Edge.");
+      return;
+    }
+    setShowNotifs(false);
+    setShowVoiceSearch(true);
+  };
+  const handleVoiceSearchResult = (query: string) => {
+    const clean = query.trim();
+    if (!clean) return;
+    setSearch(clean);
+    setShowSearch(true);
+    setPlaying(null);
+    setShortsOpen(false);
+    setShowUpload(false);
+    setShowAuth(false);
+    setShowYouTab(false);
+    setShowSettings(false);
+    setSelectedChannel(null);
+    setInfoPage(null);
+    setActive("Home");
+    window.scrollTo(0, 0);
+  };
   const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem("mivo_install_dismissed") === "1";
@@ -4676,6 +4705,15 @@ export default function App() {
           <button
             type="button"
             className="topicon"
+            aria-label="Voice search"
+            title="Voice search"
+            onClick={openVoiceSearch}
+          >
+            <MicIcon size={20} />
+          </button>
+          <button
+            type="button"
+            className="topicon"
             aria-label="Notifications"
             onClick={() => { setShowNotifs(n => !n); setShowSearch(false); }}
           >
@@ -4707,6 +4745,26 @@ export default function App() {
               padding: "9px 14px", background: "#1c1c1c"
             }}
           />
+          <button
+            type="button"
+            aria-label="Voice search"
+            title="Voice search (Hindi / English)"
+            onClick={openVoiceSearch}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: "50%",
+              background: "rgba(124, 58, 237, 0.2)",
+              border: "1px solid rgba(124, 58, 237, 0.5)",
+              color: "#e9d5ff",
+              display: "grid",
+              placeItems: "center",
+              flex: "none",
+              cursor: "pointer"
+            }}
+          >
+            <MicIcon size={18} />
+          </button>
           <button
             type="button"
             className="topicon"
@@ -7132,6 +7190,7 @@ export default function App() {
             canInstallApp={pwa.canInstall}
             onInstallApp={pwa.promptInstall}
             iosInstallHint={pwa.iosHintOpen}
+            onOpenVoiceSearch={openVoiceSearch}
             onOpenAccounts={() => setShowAccountSwitcher(true)}
             onOpenNotifications={() => {
               setShowNotifs(n => !n);
@@ -7467,6 +7526,14 @@ export default function App() {
             setMessage("Profile saved!");
           }}
           onClose={() => setEditProfileOpen(false)}
+        />
+      )}
+
+      {showVoiceSearch && (
+        <VoiceSearchModal
+          onResult={handleVoiceSearchResult}
+          onUnsupported={msg => setMessage(msg)}
+          onClose={() => setShowVoiceSearch(false)}
         />
       )}
     </div>
