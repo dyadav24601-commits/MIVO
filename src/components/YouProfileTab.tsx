@@ -29,6 +29,8 @@ type Props = {
   onOpenVideo: (v: ChannelVideo) => void;
   onOpenShort: (v: ChannelVideo, list: ChannelVideo[]) => void;
   onTurnOffIncognito: () => void;
+  subscriberCount?: number;
+  onOpenMonetization?: () => void;
 };
 
 function cleanInitial(name: string): string {
@@ -62,7 +64,9 @@ export default function YouProfileTab({
   onOpenPlaylists,
   onOpenVideo,
   onOpenShort,
-  onTurnOffIncognito
+  onTurnOffIncognito,
+  subscriberCount = 0,
+  onOpenMonetization
 }: Props) {
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [showLikedList, setShowLikedList] = useState(false);
@@ -286,10 +290,66 @@ export default function YouProfileTab({
             {displayName}
           </h1>
           <div style={{ fontSize: 13.5, color: "#a1a1aa", marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {handle} · {userEmail}
+            {handle} · {fmt(subscriberCount)} {subscriberCount === 1 ? "subscriber" : "subscribers"}
+          </div>
+          <div style={{ fontSize: 12, color: "#71717a", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {userEmail}
           </div>
         </div>
       </div>
+
+      {/* MIVO Studio • Earn Entry Point */}
+      {onOpenMonetization && (
+        <div style={{ padding: "0 16px 14px" }}>
+          <button
+            type="button"
+            onClick={onOpenMonetization}
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              background: "linear-gradient(135deg, #1b172a 0%, #151520 100%)",
+              border: "1px solid rgba(124, 58, 237, 0.45)",
+              borderRadius: 14,
+              padding: "12px 14px",
+              color: "#fff",
+              cursor: "pointer",
+              textAlign: "left"
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+              <span
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: "#7C3AED",
+                  color: "#fff",
+                  display: "grid",
+                  placeItems: "center",
+                  flex: "none"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
+                </svg>
+              </span>
+              <span style={{ minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 14.5, fontWeight: 700, color: "#fff" }}>
+                  MIVO Studio • Earn
+                </span>
+                <span style={{ display: "block", fontSize: 12, color: "#c4b5fd", marginTop: 1 }}>
+                  Track milestones &amp; Creator Partner Program
+                </span>
+              </span>
+            </div>
+            <span style={{ color: "#c4b5fd", fontSize: 20, lineHeight: 1, flex: "none" }}>›</span>
+          </button>
+        </div>
+      )}
 
       {/* Two Pill Buttons side-by-side */}
       <div style={{ display: "flex", gap: 10, padding: "0 16px 18px" }}>
