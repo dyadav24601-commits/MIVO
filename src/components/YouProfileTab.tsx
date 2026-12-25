@@ -204,7 +204,7 @@ export default function YouProfileTab({
     <section
       style={{
         minHeight: "calc(100dvh - 64px)",
-        paddingBottom: "calc(88px + env(safe-area-inset-bottom, 0px))",
+        paddingBottom: "calc(110px + env(safe-area-inset-bottom, 0px))",
         background: "#FFFFFF",
         color: "#0F0F0F"
       }}
@@ -928,6 +928,7 @@ export default function YouProfileTab({
           </div>
         )}
       </div>
+      <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
     </section>
   );
 }

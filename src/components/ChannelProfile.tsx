@@ -1270,6 +1270,7 @@ export default function ChannelProfile({
           )}
         </div>
       )}
+      <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
     </section>
   );
 }

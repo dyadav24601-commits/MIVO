@@ -5055,11 +5055,13 @@ export default function App() {
           color:#0f0f0f !important;
         }
         .main {
-          padding:0 0 112px !important;
+          min-height:100dvh !important;
+          padding:0 0 110px !important;
         }
         @media(max-width:768px) {
           .main {
-            padding:0 0 calc(112px + env(safe-area-inset-bottom, 0px)) !important;
+            min-height:100dvh !important;
+            padding:0 0 calc(110px + env(safe-area-inset-bottom, 0px)) !important;
           }
         }
         .mivo-header {
@@ -6952,6 +6954,7 @@ export default function App() {
                       />
                     ))}
                   </div>
+                  <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
                 </div>
               )}
               </div>
@@ -7301,6 +7304,7 @@ export default function App() {
                     ))
                   : rows}
               </div>
+              <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
 
               {videos.length === 0 && !loading && loadError && (
                 <button
