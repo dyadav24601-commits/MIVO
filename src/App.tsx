@@ -723,7 +723,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               style={{
                 width: "100%",
                 height: "100%",
-                objectFit: "cover",
+                objectFit: "contain",
+                background: "#000",
                 display: "block"
               }}
             />
@@ -741,7 +742,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
             }}
           />
         )}
-        {!clearScreen && !ytId && <div className="short-scrim" />}
+        {!clearScreen && <div className="short-scrim" />}
 
         {clearScreen && (
           <button
@@ -841,12 +842,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   />
                 )}
               </div>
-              <div className="shorttitle">
-                {video.title}{" "}
-                <span style={{ color: "#d8b4fe" }}>
-                  {video.category ? `#${video.category.toLowerCase()} ` : ""}#shorts
-                </span>
-              </div>
+              <div className="shorttitle">{video.title}</div>
             </div>
 
             <div className="shortbar" style={{ width: pct + "%" }} />
@@ -3546,15 +3542,21 @@ export default function App() {
           scroll-snap-align:start;
           scroll-snap-stop:always;
           display:flex; justify-content:center; align-items:center;
-          background:#000;
+          background:#000; padding:0; overflow:hidden;
         }
         .shortbox {
-          position:relative; height:100%; width:100%;
-          max-width:440px; background:#000; overflow:hidden;
+          position:relative;
+          aspect-ratio:9/16;
+          height:100%; max-height:100%;
+          width:auto; max-width:100%;
+          margin:0 auto;
+          background:#000; overflow:hidden;
         }
-        .shortbox video {
+        .shortbox video,
+        .shortbox iframe,
+        .shortbox > img {
           width:100%; height:100%; object-fit:contain;
-          display:block; background:#000;
+          display:block; border:0; background:#000;
         }
         .shorttop {
           position:absolute; top:0; left:0; right:0; z-index:5;
@@ -3573,30 +3575,24 @@ export default function App() {
           transform:translate(-50%,-50%); font-size:56px;
           color:rgba(255,255,255,.85); pointer-events:none;
         }
-        .rail {
-          position:absolute; right:8px; bottom:96px;
-          display:flex; flex-direction:column;
-          align-items:center; gap:18px; z-index:3;
-        }
         .rail button {
+          pointer-events:auto;
           background:none; border:0; color:#fff;
           display:flex; flex-direction:column;
-          align-items:center; gap:4px; font-size:12px;
-          text-shadow:0 1px 3px rgba(0,0,0,.8);
-        }
-        .shortinfo {
-          position:absolute; left:12px; right:84px; bottom:22px;
-          z-index:3; text-shadow:0 1px 3px rgba(0,0,0,.8);
+          align-items:center; gap:3px; font-size:11.5px;
+          text-shadow:0 1px 3px rgba(0,0,0,.9);
         }
         .shortinfo .shorttitle {
-          margin-top:10px; font-size:14px; line-height:1.35;
+          margin-top:8px; font-size:13.5px; font-weight:500;
+          line-height:1.35; color:#fff;
           display:-webkit-box; -webkit-line-clamp:2;
           -webkit-box-orient:vertical; overflow:hidden;
         }
         .subbtn {
           background:#fff; color:#000; border:0;
-          border-radius:18px; padding:8px 14px;
-          font-weight:600; font-size:13px;
+          border-radius:18px; padding:7px 13px;
+          font-weight:600; font-size:12.5px;
+          pointer-events:auto;
         }
         .shortbar {
           position:absolute; left:0; bottom:0; height:3px;
@@ -3749,9 +3745,14 @@ export default function App() {
         .pilldiv { width:1px; background:#454552; margin:8px 0; flex:none; }
 
         .short-scrim {
-          position:absolute; left:0; right:0; bottom:0; height:42%;
-          background:linear-gradient(transparent, rgba(0,0,0,0.78));
-          pointer-events:none; z-index:1;
+          position:absolute; left:0; right:0; bottom:0; height:40%;
+          background:linear-gradient(
+            to top,
+            rgba(0,0,0,0.88) 0%,
+            rgba(0,0,0,0.45) 45%,
+            transparent 100%
+          );
+          pointer-events:none; z-index:2;
         }
         .shorttop-right { display:flex; align-items:center; gap:8px; }
         .short-pulse {
@@ -3769,31 +3770,33 @@ export default function App() {
           100% { transform:translate(-50%,-50%) scale(1.22); opacity:0; }
         }
         .rail {
-          position:absolute; right:10px; bottom:24px;
+          position:absolute; right:12px; bottom:16px;
           display:flex; flex-direction:column;
-          align-items:center; gap:14px; z-index:3;
+          align-items:center; gap:12px; z-index:4;
+          pointer-events:none;
         }
         .rail-ico {
-          width:44px; height:44px; border-radius:50%;
-          background:rgba(0,0,0,0.42);
+          width:42px; height:42px; border-radius:50%;
+          background:rgba(0,0,0,0.48);
           display:flex; align-items:center; justify-content:center;
           backdrop-filter:blur(4px);
         }
         .rail-ico.active { background:rgba(139,92,246,0.35); color:#a78bfa; }
         .shortinfo {
-          position:absolute; left:14px; right:76px; bottom:22px;
-          z-index:3; text-shadow:0 1px 4px rgba(0,0,0,.9);
+          position:absolute; left:12px; right:76px; bottom:16px;
+          z-index:4; pointer-events:none;
+          text-shadow:0 1px 4px rgba(0,0,0,.95);
         }
         .short-ch-row { display:flex; align-items:center; gap:10px; flex-wrap:nowrap; }
         .short-ch-btn {
           display:inline-flex; align-items:center; gap:8px;
           background:none; border:0; color:#fff; padding:0;
-          min-width:0; cursor:pointer;
+          min-width:0; cursor:pointer; pointer-events:auto;
         }
         .short-ch-name {
-          font-size:14.5px; font-weight:700;
+          font-size:14px; font-weight:700;
           white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-          max-width:150px;
+          max-width:140px;
         }
         .subbtn.is-sub {
           background:rgba(255,255,255,0.18); color:#fff;
@@ -3803,18 +3806,22 @@ export default function App() {
         .shortsview {
           height:calc(100dvh - var(--nav, 0px));
         }
-        @media(max-width:700px) {
-          .shortsview { --nav:calc(56px + env(safe-area-inset-bottom, 0px)); }
+        @media(max-width:768px) {
+          .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
         }
 
-        /* Custom YouTube-style Video Player */
+        /* Custom YouTube-style Video Player (strict 16:9, zero cropping) */
         .yt-player {
           position:relative; width:100%; aspect-ratio:16/9;
           background:#000; overflow:hidden; user-select:none;
           -webkit-tap-highlight-color:transparent;
         }
         .yt-player.is-fs { aspect-ratio:auto; width:100vw; height:100dvh; }
-        .yt-player video { width:100%; height:100%; display:block; background:#000; }
+        .yt-player video,
+        .yt-player iframe {
+          width:100%; height:100%; display:block;
+          border:0; background:#000; object-fit:contain;
+        }
         .yt-controls {
           position:absolute; inset:0;
           display:flex; flex-direction:column; justify-content:space-between;
