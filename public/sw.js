@@ -1,8 +1,8 @@
-const CACHE_NAME = "mivo-static-v9";
+const CACHE_NAME = "mivo-static-v10";
 const CORE_ASSETS = [
   "/",
   "/index.html",
-  "/manifest.json?v=2",
+  "/manifest.json?v=3",
   "/icon-192.png?v=2",
   "/icon-512.png?v=2",
   "/apple-touch-icon.png?v=2",
@@ -35,33 +35,20 @@ self.addEventListener("fetch", event => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Only handle same-origin static GET requests; never intercept API routes, Supabase, or video streams
+  // Only handle same-origin GET requests; never intercept API routes, Supabase, or video streams
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
 
-  if (req.mode === "navigate") {
-    event.respondWith(
-      fetch(req)
-        .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put("/", copy)).catch(() => {});
-          return res;
-        })
-        .catch(() => caches.match("/") || caches.match("/index.html"))
-    );
-    return;
-  }
-
+  // Network-first so web browsers and Android WebView always get the latest UI immediately
   event.respondWith(
-    caches.match(req).then(cached => {
-      if (cached) return cached;
-      return fetch(req).then(res => {
+    fetch(req)
+      .then(res => {
         if (res && res.status === 200 && res.type === "basic") {
           const copy = res.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
         }
         return res;
-      });
-    })
+      })
+      .catch(() => caches.match(req).then(cached => cached || (req.mode === "navigate" ? caches.match("/") || caches.match("/index.html") : undefined)))
   );
 });

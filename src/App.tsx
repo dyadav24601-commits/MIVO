@@ -399,7 +399,7 @@ function FeedCard({
 
   return (
     <article className="feedcard">
-      <div ref={boxRef} className="feedthumb" style={{ background: "#16161C" }} onClick={() => onOpen(video)}>
+      <div ref={boxRef} className="feedthumb" style={{ background: "#f2f2f2", borderRadius: 12 }} onClick={() => onOpen(video)}>
         {resolvedThumb ? (
           <>
             <img
@@ -3655,12 +3655,12 @@ export default function App() {
       style={{
         minHeight: "100dvh",
         paddingTop: "env(safe-area-inset-top, 0px)",
-        background: "#0F0F13",
-        color: "white",
+        background: "#ffffff",
+        color: "#0f0f0f",
         fontFamily: "Roboto,Arial,sans-serif"
       }}
     >
-      {/* Crisp opaque safe-area status bar cover so system icons stay readable and content never slides under */}
+      {/* Crisp opaque white safe-area status bar cover so dark system icons stay crisp and nothing slides under */}
       <div
         aria-hidden="true"
         style={{
@@ -3669,7 +3669,7 @@ export default function App() {
           left: 0,
           right: 0,
           height: "env(safe-area-inset-top, 0px)",
-          background: "#0F0F13",
+          background: "#ffffff",
           zIndex: 60,
           pointerEvents: "none"
         }}
@@ -3680,7 +3680,7 @@ export default function App() {
           style={{
             position: "fixed",
             inset: 0,
-            background: "#0F0F13",
+            background: "#ffffff",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -3715,7 +3715,8 @@ export default function App() {
           touch-action: auto;
           margin: 0;
           padding: 0;
-          background: #0F0F13;
+          background: #ffffff;
+          color: #0f0f0f;
         }
         #root {
           width: 100%;
@@ -3725,7 +3726,8 @@ export default function App() {
           overflow-y: visible;
           margin: 0;
           padding: 0;
-          background: #0F0F13;
+          background: #ffffff;
+          color: #0f0f0f;
         }
         button { cursor: pointer; font-family: inherit; }
         .mivo-header {
@@ -3803,7 +3805,7 @@ export default function App() {
           flex:1; min-width:0; width:100%; max-width:100%;
           height:auto; min-height:100dvh;
           overflow-x:clip; overflow-y:visible;
-          padding:0 0 84px;
+          padding:0 0 96px;
         }
         .pad { padding:16px; }
         .topicon {
@@ -4263,7 +4265,7 @@ export default function App() {
           .hidem { display:none; }
           .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
-          .main { height:auto; min-height:100dvh; overflow-x:clip; overflow-y:visible; padding:0 0 calc(84px + env(safe-area-inset-bottom, 0px)); }
+          .main { height:auto; min-height:100dvh; overflow-x:clip; overflow-y:visible; padding:0 0 calc(96px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
           .feed { grid-template-columns:minmax(0, 1fr); width:100%; max-width:100%; padding:20px 12px 24px; gap:18px; }
           .feedrow { padding:10px 2px 2px; }
@@ -4987,7 +4989,158 @@ export default function App() {
           font-size:11.5px; color:#9ca3af; line-height:1.5;
           padding:6px 2px 0;
         }
-        .an-note code { color:#c4b5fd; }
+        .an-note code { color:#6d28d9; }
+
+        /* ===== Official YouTube Mobile Light Theme Overwrite ===== */
+        body, #root, .layout, .main, .feed, .pad {
+          background:#ffffff !important;
+          color:#0f0f0f !important;
+        }
+        .mivo-header {
+          background:#ffffff !important;
+          color:#0f0f0f !important;
+          border-bottom:1px solid #e5e5e5 !important;
+        }
+        .mivo-logo { color:#7C3AED !important; }
+        .topicon { color:#0f0f0f !important; }
+        .topicon:hover { background:#f2f2f2 !important; }
+        .mivo-searchbar {
+          background:#ffffff !important;
+          border-bottom:1px solid #e5e5e5 !important;
+        }
+        .side {
+          background:#ffffff !important;
+          border-right:1px solid #e5e5e5 !important;
+        }
+        .side button { color:#0f0f0f !important; }
+        .side button:hover { background:#f2f2f2 !important; color:#0f0f0f !important; }
+        .side button.selected { background:#f2f2f2 !important; color:#7C3AED !important; }
+        .side-backdrop { background:rgba(0,0,0,0.4) !important; }
+        .tabs {
+          background:#ffffff !important;
+          border-bottom:1px solid #e5e5e5 !important;
+        }
+        .tabs button {
+          background:#f2f2f2 !important;
+          color:#0f0f0f !important;
+          border:1px solid #e5e5e5 !important;
+        }
+        .tabs button.on {
+          background:#0f0f0f !important;
+          color:#ffffff !important;
+          border-color:#0f0f0f !important;
+        }
+        .tabs button.pluspill {
+          background:#7C3AED !important;
+          color:#ffffff !important;
+          border-color:#7C3AED !important;
+        }
+        .feedthumb, .skel-box, .ch-vthumb {
+          background:#f2f2f2 !important;
+        }
+        .feedtitle, .ch-name, .ch-topbar-name, .upnext-header {
+          color:#0f0f0f !important;
+        }
+        .feedmeta, .ch-meta, .ch-email, .ch-vsub, .watch-meta-line, .mivo-filter-bar {
+          color:#606060 !important;
+        }
+        .ch-link:hover, .watch-meta-ch:hover { color:#0f0f0f !important; }
+        .shelfhead-title { color:#0f0f0f !important; }
+        .shelfhead-btn, .mivo-clear-btn {
+          background:#f2f2f2 !important;
+          color:#0f0f0f !important;
+          border:1px solid #e5e5e5 !important;
+        }
+        .shelfhead-btn:hover { background:#e5e5e5 !important; }
+        .card-more { color:#606060 !important; }
+        .card-more:hover { background:#f2f2f2 !important; color:#0f0f0f !important; }
+        .dur {
+          background:rgba(0,0,0,0.82) !important;
+          color:#ffffff !important;
+        }
+        .watch-meta-ch { color:#0f0f0f !important; }
+        .watch-more-btn { color:#0f0f0f !important; }
+        .watch-desc-box {
+          background:#f2f2f2 !important;
+          border:1px solid #e5e5e5 !important;
+          color:#0f0f0f !important;
+        }
+        .watch-desc-stats { color:#606060 !important; }
+        .watch-sub-pill {
+          background:#0f0f0f !important;
+          color:#ffffff !important;
+        }
+        .watch-sub-pill.is-sub {
+          background:#f2f2f2 !important;
+          color:#0f0f0f !important;
+          border:1px solid #e5e5e5 !important;
+        }
+        .pillbtn, .pillgroup {
+          background:#f2f2f2 !important;
+          color:#0f0f0f !important;
+          border:0 !important;
+        }
+        .pillgroup .pillbtn { background:transparent !important; color:#0f0f0f !important; }
+        .pillbtn.active { background:#ede9fe !important; color:#6d28d9 !important; }
+        .pillbtn.danger { background:#fee2e2 !important; color:#b91c1c !important; }
+        .pilldiv { background:#d4d4d8 !important; }
+        .comments-preview {
+          background:#f2f2f2 !important;
+          border:1px solid #e5e5e5 !important;
+          color:#0f0f0f !important;
+        }
+        .comments-preview:hover { background:#e5e5e5 !important; }
+        .comments-preview-body { color:#0f0f0f !important; }
+        .comments-preview-count { color:#606060 !important; }
+        .ch-page { background:#ffffff !important; color:#0f0f0f !important; }
+        .ch-avatar-wrap { background:#ffffff !important; }
+        .ch-tabs { border-bottom:1px solid #e5e5e5 !important; }
+        .ch-tabs button { color:#606060 !important; }
+        .ch-tabs button.on { color:#0f0f0f !important; border-bottom-color:#0f0f0f !important; }
+        .ch-vtitle { color:#0f0f0f !important; }
+        .ch-sub-btn { background:#0f0f0f !important; color:#ffffff !important; }
+        .ch-sub-btn.is-sub { background:#f2f2f2 !important; color:#0f0f0f !important; border:1px solid #e5e5e5 !important; }
+        .bottomnav {
+          background:#ffffff !important;
+          border-top:1px solid #e5e5e5 !important;
+          z-index:50 !important;
+        }
+        .bottomnav button { color:#606060 !important; }
+        .bottomnav button.on { color:#0f0f0f !important; }
+        .plusbtn {
+          background:#f2f2f2 !important;
+          border:1.5px solid #e5e5e5 !important;
+          color:#0f0f0f !important;
+        }
+        .mivo-toast {
+          background:#0f0f0f !important;
+          border:1px solid #0f0f0f !important;
+          color:#ffffff !important;
+        }
+        .watch-player-wrap {
+          position:sticky !important;
+          top:env(safe-area-inset-top, 0px) !important;
+          z-index:50 !important;
+          background:#000000 !important;
+        }
+        @media(min-width:769px) {
+          .watch-player-wrap {
+            top:calc(56px + env(safe-area-inset-top, 0px)) !important;
+          }
+        }
+        .yt-player, .yt-player video, .yt-player iframe, .shortsview, .shortitem, .shortbox {
+          background:#000000 !important;
+        }
+        .yt-sheet {
+          background:#ffffff !important;
+          color:#0f0f0f !important;
+          border-top:1px solid #e5e5e5 !important;
+        }
+        .sheet-handle { background:#d4d4d8 !important; }
+        .yt-sheet-header { border-bottom:1px solid #e5e5e5 !important; }
+        .yt-sheet-back, .yt-sheet-row { color:#0f0f0f !important; }
+        .yt-sheet-row:hover { background:#f2f2f2 !important; }
+        .yt-sheet-ico { color:#606060 !important; }
       `}</style>
 
       {!(playing && !miniPlayer) && !showYouTab && !showSettings && !shortsOpen && (
@@ -5061,7 +5214,7 @@ export default function App() {
             placeholder="Search videos, categories, channels..."
             style={{
               ...input, margin: 0, flex: 1, borderRadius: 20,
-              padding: "9px 14px", background: "#1c1c1c"
+              padding: "9px 14px", background: "#f2f2f2", color: "#0f0f0f", border: "1px solid #e5e5e5"
             }}
           />
           <button
@@ -5073,9 +5226,9 @@ export default function App() {
               width: 36,
               height: 36,
               borderRadius: "50%",
-              background: "rgba(124, 58, 237, 0.2)",
-              border: "1px solid rgba(124, 58, 237, 0.5)",
-              color: "#e9d5ff",
+              background: "#f2f2f2",
+              border: "1px solid #e5e5e5",
+              color: "#0f0f0f",
               display: "grid",
               placeItems: "center",
               flex: "none",
@@ -5102,8 +5255,9 @@ export default function App() {
         <div style={{
           position: "fixed", top: 60, right: 10, zIndex: 50,
           width: 280, maxWidth: "calc(100vw - 20px)",
-          background: "#171722", border: "1px solid #39394b",
-          borderRadius: 12, padding: 14
+          background: "#ffffff", border: "1px solid #e5e5e5",
+          borderRadius: 12, padding: 14, color: "#0f0f0f",
+          boxShadow: "0 8px 24px rgba(0,0,0,0.12)"
         }}>
           <div style={{
             display: "flex", justifyContent: "space-between",
@@ -5111,10 +5265,10 @@ export default function App() {
           }}>
             <strong>Notifications</strong>
             <button style={{
-              background: "none", border: 0, color: "#fff", fontSize: 18
+              background: "none", border: 0, color: "#0f0f0f", fontSize: 18
             }} onClick={() => setShowNotifs(false)}>✕</button>
           </div>
-          <p style={{ color: "#aaa", fontSize: 13, margin: 0 }}>
+          <p style={{ color: "#606060", fontSize: 13, margin: 0 }}>
             अभी कोई नई सूचना नहीं है।
           </p>
         </div>
@@ -6422,7 +6576,7 @@ export default function App() {
               </div>
 
               {!miniPlayer && (
-              <div style={{ position: "relative", zIndex: 1 }}>
+              <div style={{ position: "relative", zIndex: 1, background: "#ffffff", color: "#0f0f0f", paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" }}>
               <div className="pad">
                 <h2 style={{ margin: "0 0 6px", fontSize: 18, lineHeight: 1.3 }}>
                   {playing.title}
@@ -6536,7 +6690,7 @@ export default function App() {
                         {cleanVideoTitle(playing.description)}
                       </p>
                     ) : (
-                      <p style={{ margin: "0 0 10px", color: "#9ca3af" }}>
+                      <p style={{ margin: "0 0 10px", color: "#606060" }}>
                         No description added.
                       </p>
                     )}
@@ -6614,7 +6768,7 @@ export default function App() {
                       <button
                         type="button"
                         className="pillbtn"
-                        style={{ background: "#231b3a", border: "1px solid #6d28d9", color: "#d8b4fe" }}
+                        style={{ background: "#f2f2f2", border: "1px solid #e5e5e5", color: "#0f0f0f" }}
                         onClick={() => setAnalyticsVideo(playing)}
                       >
                         📊 Analytics
@@ -6660,7 +6814,7 @@ export default function App() {
                       <span className="comments-preview-count">{comments.length}</span>
                       {actionsLoading && <span className="mivo-spinner" aria-label="Loading comments" />}
                     </span>
-                    <span style={{ color: "#9ca3af", fontSize: 13 }}>Tap to open ›</span>
+                    <span style={{ color: "#606060", fontSize: 13 }}>Tap to open ›</span>
                   </div>
                   <div className="comments-preview-body">
                     {comments.length > 0 ? (
@@ -6671,7 +6825,7 @@ export default function App() {
                     ) : (
                       <>
                         <Avatar id={userId || "guest"} size={24} />
-                        <span className="comments-preview-text" style={{ color: "#9ca3af" }}>
+                        <span className="comments-preview-text" style={{ color: "#606060" }}>
                           Add a comment...
                         </span>
                       </>

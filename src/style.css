@@ -14,8 +14,8 @@ html, body {
   touch-action: auto;
   margin: 0;
   padding: 0;
-  background: #0F0F13;
-  color: #fff;
+  background: #ffffff;
+  color: #0f0f0f;
   font-family: Arial, sans-serif;
 }
 
@@ -27,7 +27,8 @@ html, body {
   overflow-y: visible;
   margin: 0;
   padding: 0;
-  background: #0F0F13;
+  background: #ffffff;
+  color: #0f0f0f;
 }
 
 button {
@@ -38,7 +39,8 @@ button {
 
 .app {
   min-height: 100vh;
-  background: #0f0f13;
+  background: #ffffff;
+  color: #0f0f0f;
 }
 
 .topbar {
