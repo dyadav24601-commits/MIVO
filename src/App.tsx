@@ -27,6 +27,7 @@ import VoiceSearchModal, {
   MicIcon,
   isVoiceSearchSupported
 } from "./components/VoiceSearchModal";
+import { MivoThumbFallback, SmartCardThumb } from "./components/VideoThumbFallback";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -387,66 +388,13 @@ function FeedCard({
     return () => io.disconnect();
   }, [video.id]);
 
-  const renderFallback = () => (
-    <div
-      style={{
-        width: "100%",
-        height: "100%",
-        background: "linear-gradient(135deg, #6D28D9 0%, #4F46E5 55%, #312E81 100%)",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "16px 20px",
-        textAlign: "center",
-        gap: 10,
-        position: "relative",
-        overflow: "hidden"
-      }}
-    >
-      <div
-        aria-hidden="true"
-        style={{
-          width: 44,
-          height: 44,
-          borderRadius: 14,
-          background: "rgba(255,255,255,0.18)",
-          border: "1px solid rgba(255,255,255,0.3)",
-          display: "grid",
-          placeItems: "center",
-          backdropFilter: "blur(6px)"
-        }}
-      >
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="#ffffff" aria-hidden="true">
-          <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" />
-        </svg>
-      </div>
-      <div
-        style={{
-          color: "#ffffff",
-          fontSize: 13.5,
-          fontWeight: 700,
-          lineHeight: 1.3,
-          display: "-webkit-box",
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: "vertical",
-          overflow: "hidden",
-          maxWidth: "90%",
-          textShadow: "0 1px 4px rgba(0,0,0,0.28)"
-        }}
-      >
-        {video.title}
-      </div>
-    </div>
-  );
-
   return (
     <article className="feedcard">
       <div
         ref={boxRef}
         className="feedthumb"
         style={{
-          background: "linear-gradient(135deg, #EDE9FE 0%, #DDD6FE 100%)",
+          background: "linear-gradient(135deg, #6D28D9 0%, #4F46E5 55%, #312E81 100%)",
           borderRadius: 12,
           overflow: "hidden"
         }}
@@ -463,6 +411,8 @@ function FeedCard({
               onLoad={e => {
                 if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
                   e.currentTarget.src = cleanThumbFallback;
+                } else if (e.currentTarget.naturalWidth === 120 && !cleanThumbFallback) {
+                  setImgFailed(true);
                 }
               }}
               onError={e => {
@@ -499,7 +449,7 @@ function FeedCard({
             onError={() => setImgFailed(true)}
           />
         ) : (
-          renderFallback()
+          <MivoThumbFallback title={video.title} />
         )}
         {!ytId && dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
       </div>
@@ -570,27 +520,14 @@ function Shelf({ shorts, onOpen, onViewAll }: {
         )}
       </div>
       <div className="shelfgrid">
-        {shorts.map(v => {
-          const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(v.thumbnail_url, v.video_url);
-          return (
+        {shorts.map(v => (
             <div key={v.id} className="shelfcard" onClick={() => onOpen(v)}>
-              {thumb ? (
-                <img
-                  src={thumb}
-                  alt={v.title}
-                  loading="lazy"
-                  onError={e => {
-                    if (thumbFallback && e.currentTarget.src !== thumbFallback) {
-                      e.currentTarget.src = thumbFallback;
-                    }
-                  }}
-                />
-              ) : (
-                <video
-                  src={`${v.video_url}#t=0.5`}
-                  preload="metadata" muted playsInline
-                />
-              )}
+              <SmartCardThumb
+                videoId={v.id}
+                videoUrl={v.video_url}
+                thumbnailUrl={v.thumbnail_url}
+                title={v.title}
+              />
               <div className="shelftitle">
                 <div className="shelftitle-text">{v.title}</div>
                 <div className="shelftitle-views">
@@ -598,8 +535,7 @@ function Shelf({ shorts, onOpen, onViewAll }: {
                 </div>
               </div>
             </div>
-          );
-        })}
+        ))}
       </div>
     </section>
   );

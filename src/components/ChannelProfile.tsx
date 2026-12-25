@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase, getChannelSubCount } from "../lib/supabase";
-import { resolveCleanThumbnail } from "../lib/youtube";
+import { SmartCardThumb } from "./VideoThumbFallback";
 import type { CommunityPost } from "./CommunityPostModal";
 import SubscriptionBellButton from "./SubscriptionBellButton";
 
@@ -78,23 +78,14 @@ function ChannelVideoCard({
   const [dur, setDur] = useState(0);
   return (
     <article className="ch-vcard">
-      <div className="ch-vthumb" onClick={onOpen}>
-        {video.thumbnail_url ? (
-          <img
-            src={video.thumbnail_url}
-            alt={video.title}
-            loading="lazy"
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-          />
-        ) : (
-          <video
-            src={`${video.video_url}#t=0.5`}
-            preload="metadata"
-            muted
-            playsInline
-            onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
-          />
-        )}
+      <div className="ch-vthumb" onClick={onOpen} style={{ overflow: "hidden" }}>
+        <SmartCardThumb
+          videoId={video.id}
+          videoUrl={video.video_url}
+          thumbnailUrl={video.thumbnail_url}
+          title={video.title}
+          onDuration={d => setDur(d)}
+        />
         {dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
       </div>
       <div className="ch-vmeta">
@@ -829,41 +820,24 @@ export default function ChannelProfile({
               No Shorts uploaded yet.
             </p>
           ) : (
-            shortVideos.map(v => {
-              const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(v.thumbnail_url, v.video_url);
-              return (
+            shortVideos.map(v => (
                 <div
                   key={v.id}
                   className="shelfcard"
                   onClick={() => onOpenShort(v, shortVideos)}
                 >
-                  {thumb ? (
-                    <img
-                      src={thumb}
-                      alt={v.title}
-                      loading="lazy"
-                      onError={e => {
-                        if (thumbFallback && e.currentTarget.src !== thumbFallback) {
-                          e.currentTarget.src = thumbFallback;
-                        }
-                      }}
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                    />
-                  ) : (
-                    <video
-                      src={`${v.video_url}#t=0.5`}
-                      preload="metadata"
-                      muted
-                      playsInline
-                    />
-                  )}
+                  <SmartCardThumb
+                    videoId={v.id}
+                    videoUrl={v.video_url}
+                    thumbnailUrl={v.thumbnail_url}
+                    title={v.title}
+                  />
                   <div className="shelftitle">
                     <div className="shelf-name">{v.title}</div>
                     <div className="shelf-views">{fmt(v.views || 0)} views</div>
                   </div>
                 </div>
-              );
-            })
+            ))
           )}
         </div>
       )}

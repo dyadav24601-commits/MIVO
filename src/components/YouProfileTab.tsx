@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { ChannelVideo } from "./ChannelProfile";
-import { extractYouTubeVideoId, resolveCleanThumbnail } from "../lib/youtube";
+import { resolveCleanThumbnail } from "../lib/youtube";
 import { MicIcon } from "./VoiceSearchModal";
+import { SmartCardThumb } from "./VideoThumbFallback";
 
 type Props = {
   userId: string;
@@ -52,44 +53,22 @@ function resolveThumb(v: ChannelVideo | undefined): string | null {
 function VideoThumb({
   video,
   alt,
-  aspectRatio = "16 / 9"
+  aspectRatio = "16 / 9",
+  compact = false
 }: {
   video: ChannelVideo;
   alt: string;
   aspectRatio?: string;
+  compact?: boolean;
 }) {
-  const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(
-    video.thumbnail_url,
-    video.video_url
-  );
-  const isYt = Boolean(extractYouTubeVideoId(video.video_url));
-  if (thumb) {
-    return (
-      <img
-        src={thumb}
-        alt={alt}
-        loading="lazy"
-        onError={e => {
-          if (thumbFallback && e.currentTarget.src !== thumbFallback) {
-            e.currentTarget.src = thumbFallback;
-          }
-        }}
-        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
-      />
-    );
-  }
-  if (isYt) {
-    return (
-      <div style={{ width: "100%", height: "100%", background: "#F3E8FF", aspectRatio }} />
-    );
-  }
   return (
-    <video
-      src={`${video.video_url}#t=0.5`}
-      preload="metadata"
-      muted
-      playsInline
-      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
+    <SmartCardThumb
+      videoId={video.id}
+      videoUrl={video.video_url}
+      thumbnailUrl={video.thumbnail_url}
+      title={alt || video.title}
+      aspectRatio={aspectRatio}
+      compact={compact}
     />
   );
 }
@@ -756,7 +735,7 @@ export default function YouProfileTab({
                   style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
                 >
                   <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#F3E8FF", flex: "none" }}>
-                    <VideoThumb video={v} alt={v.title} />
+                    <VideoThumb video={v} alt={v.title} compact />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -831,7 +810,7 @@ export default function YouProfileTab({
                   style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
                 >
                   <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#F3E8FF", flex: "none" }}>
-                    <VideoThumb video={v} alt={v.title} />
+                    <VideoThumb video={v} alt={v.title} compact />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
