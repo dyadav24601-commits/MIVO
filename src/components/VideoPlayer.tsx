@@ -177,6 +177,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     const [playing, setPlaying] = useState(false);
     const [muted, setMuted] = useState(false);
+    const [autoplayBlocked, setAutoplayBlocked] = useState(false);
     const [buffering, setBuffering] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
@@ -205,6 +206,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const settingsOpenRef = useRef(settingsOpen);
     const lockedRef = useRef(locked);
     const mutedRef = useRef(muted);
+    const userMutedRef = useRef(false);
     const curtainVisibleRef = useRef(curtainVisible);
 
     useEffect(() => {
@@ -258,14 +260,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       curtainVisibleRef.current = true;
       setCurtainVisible(true);
       curtainActiveForPlayRef.current = true;
-      // Keep strictly muted while thumbnail cover hides the initializing player
-      sendYouTubeCommand(ytIframeRef.current, "mute");
+      if (userMutedRef.current || mutedRef.current) {
+        sendYouTubeCommand(ytIframeRef.current, "mute");
+      } else {
+        sendYouTubeCommand(ytIframeRef.current, "unMute");
+        sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
+      }
       curtainTimerRef.current = window.setTimeout(() => {
         curtainVisibleRef.current = false;
         setCurtainVisible(false);
         curtainTimerRef.current = null;
-        // Unmute at the exact millisecond the thumbnail fades out and live video appears
-        if (!mutedRef.current && ytIframeRef.current) {
+        if (!userMutedRef.current && !mutedRef.current && ytIframeRef.current) {
           sendYouTubeCommand(ytIframeRef.current, "unMute");
           sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
         }
@@ -298,9 +303,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     // Reset state whenever source changes
     useEffect(() => {
       userPausedRef.current = false;
+      userMutedRef.current = false;
+      mutedRef.current = false;
       ytPlayingRef.current = false;
       ytTimeRef.current = 0;
       ytDurationRef.current = 0;
+      setMuted(false);
+      setAutoplayBlocked(false);
       setBuffering(false);
       setPlaying(false);
       setCurrentTime(0);
@@ -324,7 +333,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     useEffect(() => {
       const v = videoRef.current;
-      if (v) v.muted = muted;
+      if (v) {
+        v.muted = muted;
+        if (!muted) v.volume = 1.0;
+      }
     }, [muted, src]);
 
     useEffect(() => {
@@ -335,9 +347,25 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     useEffect(() => {
       const v = videoRef.current;
       if (v && autoPlay && !youtubeId) {
-        v.play().catch(() => {});
+        if (!userMutedRef.current) {
+          v.muted = false;
+          v.volume = 1.0;
+        }
+        v.play()
+          .then(() => setAutoplayBlocked(false))
+          .catch(() => setAutoplayBlocked(true));
       }
     }, [src, autoPlay, youtubeId]);
+
+    useEffect(() => {
+      if (!youtubeId || !autoPlay) return;
+      const t = window.setTimeout(() => {
+        if (!ytPlayingRef.current && !userPausedRef.current) {
+          setAutoplayBlocked(true);
+        }
+      }, 1800);
+      return () => window.clearTimeout(t);
+    }, [youtubeId, autoPlay, src]);
 
     useEffect(() => {
       if (settingsOpen) {
@@ -408,8 +436,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
         if (msg.event === "onReady") {
           subscribeYouTubeIframe(iframe);
-          // Strictly muted while thumbnail cover is displayed
-          if (curtainVisibleRef.current || mutedRef.current) {
+          if (userMutedRef.current || mutedRef.current) {
             sendYouTubeCommand(iframe, "mute");
           } else {
             sendYouTubeCommand(iframe, "unMute");
@@ -453,13 +480,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (typeof info.playerState === "number") {
           setYtState(info.playerState);
           if (info.playerState === 1) {
+            setAutoplayBlocked(false);
             setBuffering(false);
             ytPlayingRef.current = true;
             setPlaying(true);
             if (!curtainActiveForPlayRef.current) {
               startCurtain();
-            } else if (curtainVisibleRef.current) {
+            } else if (userMutedRef.current || mutedRef.current) {
               sendYouTubeCommand(iframe, "mute");
+            } else {
+              sendYouTubeCommand(iframe, "unMute");
+              sendYouTubeCommand(iframe, "setVolume", [100]);
             }
             if (!settingsOpenRef.current) scheduleHide();
           } else if (info.playerState === 2) {
@@ -535,7 +566,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             clearHideTimer();
             setControlsVisible(true);
           } else {
+            if (!userMutedRef.current) {
+              mutedRef.current = false;
+              setMuted(false);
+              sendYouTubeCommand(iframe, "unMute");
+              sendYouTubeCommand(iframe, "setVolume", [100]);
+            }
             sendYouTubeCommand(iframe, "playVideo");
+            setAutoplayBlocked(false);
             ytPlayingRef.current = true;
             setPlaying(true);
             setControlsVisible(true);
@@ -547,7 +585,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (!v) return;
         if (v.paused) {
           userPausedRef.current = false;
-          v.play().catch(() => {});
+          if (!userMutedRef.current) {
+            v.muted = false;
+            v.volume = 1.0;
+            mutedRef.current = false;
+            setMuted(false);
+          }
+          v.play()
+            .then(() => setAutoplayBlocked(false))
+            .catch(() => setAutoplayBlocked(true));
           scheduleHide();
         } else {
           userPausedRef.current = true;
@@ -559,15 +605,43 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       [youtubeId, scheduleHide, clearHideTimer]
     );
 
+    const handleTapToUnmutePlay = useCallback(
+      (e: React.MouseEvent) => {
+        e.stopPropagation();
+        userMutedRef.current = false;
+        userPausedRef.current = false;
+        mutedRef.current = false;
+        setMuted(false);
+        setAutoplayBlocked(false);
+        if (youtubeId) {
+          sendYouTubeCommand(ytIframeRef.current, "unMute");
+          sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
+          sendYouTubeCommand(ytIframeRef.current, "playVideo");
+          ytPlayingRef.current = true;
+          setPlaying(true);
+          scheduleHide();
+          return;
+        }
+        const v = videoRef.current;
+        if (v) {
+          v.muted = false;
+          v.volume = 1.0;
+          v.play().catch(() => {});
+          scheduleHide();
+        }
+      },
+      [youtubeId, scheduleHide]
+    );
+
     const toggleMute = useCallback(
       (e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
         setMuted(prev => {
           const next = !prev;
+          userMutedRef.current = next;
           mutedRef.current = next;
           if (youtubeId) {
-            // Keep strictly muted until the thumbnail curtain fades out
-            if (next || curtainVisibleRef.current) {
+            if (next) {
               sendYouTubeCommand(ytIframeRef.current, "mute");
             } else {
               sendYouTubeCommand(ytIframeRef.current, "unMute");
@@ -575,6 +649,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             }
           } else if (videoRef.current) {
             videoRef.current.muted = next;
+            if (!next) videoRef.current.volume = 1.0;
           }
           showToast(next ? "Muted" : "Unmuted");
           return next;
@@ -881,7 +956,6 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               src={src}
               poster={poster}
               playsInline
-              muted={muted}
               autoPlay={autoPlay}
               className="yt-mini-video"
             />
@@ -952,7 +1026,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               onLoad={handleYouTubeLoad}
               src={getYouTubeEmbedUrl(youtubeId, {
                 autoplay: Boolean(autoPlay),
-                muted: true,
+                muted: false,
                 controls: false,
                 enableJsApi: true
               })}
@@ -982,7 +1056,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               src={src}
               poster={resolvedPoster || poster}
               playsInline
-              muted={muted}
+              controls
               autoPlay={autoPlay}
               loop={loopVideo}
               preload="metadata"
@@ -1001,16 +1075,34 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               onCanPlay={e => {
                 setBuffering(false);
                 const v = e.currentTarget;
+                if (!userMutedRef.current) {
+                  v.muted = false;
+                  v.volume = 1.0;
+                }
                 if (autoPlay && v.paused && !userPausedRef.current) {
-                  v.play().catch(() => {});
+                  v.play()
+                    .then(() => setAutoplayBlocked(false))
+                    .catch(() => setAutoplayBlocked(true));
                 }
               }}
-              onPlaying={() => {
+              onPlaying={e => {
+                if (!userMutedRef.current) {
+                  e.currentTarget.muted = false;
+                  e.currentTarget.volume = 1.0;
+                }
+                setAutoplayBlocked(false);
                 setBuffering(false);
                 setPlaying(true);
                 if (!settingsOpenRef.current) scheduleHide();
               }}
-              onPlay={() => {
+              onPlay={e => {
+                if (!userMutedRef.current) {
+                  e.currentTarget.muted = false;
+                  e.currentTarget.volume = 1.0;
+                  mutedRef.current = false;
+                  setMuted(false);
+                }
+                setAutoplayBlocked(false);
                 setPlaying(true);
                 if (!settingsOpenRef.current) scheduleHide();
               }}
@@ -1022,9 +1114,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               }}
               onError={() => setBuffering(false)}
               onLoadedMetadata={e => {
-                e.currentTarget.playbackRate = playbackRate;
-                e.currentTarget.loop = loopVideo;
-                setDuration(e.currentTarget.duration || 0);
+                const v = e.currentTarget;
+                if (!userMutedRef.current) {
+                  v.muted = false;
+                  v.volume = 1.0;
+                }
+                v.playbackRate = playbackRate;
+                v.loop = loopVideo;
+                setDuration(v.duration || 0);
               }}
               onTimeUpdate={e => {
                 const v = e.currentTarget;
@@ -1164,6 +1261,48 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               }}
             >
               {toastText}
+            </div>
+          )}
+
+          {/* Center "Tap to Unmute / Play" overlay when autoplay with sound is blocked */}
+          {autoplayBlocked && !playing && !locked && (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                zIndex: 35,
+                background: "rgba(15, 10, 30, 0.35)",
+                pointerEvents: "auto"
+              }}
+              onClick={handleTapToUnmutePlay}
+            >
+              <button
+                type="button"
+                onClick={handleTapToUnmutePlay}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 9,
+                  background: "linear-gradient(135deg, #7C3AED 0%, #4F46E5 100%)",
+                  color: "#ffffff",
+                  border: "1px solid rgba(255,255,255,0.32)",
+                  borderRadius: 999,
+                  padding: "11px 20px",
+                  fontSize: 13.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  boxShadow: "0 8px 24px rgba(109, 40, 217, 0.48)"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+                <span>Tap to Unmute / Play</span>
+              </button>
             </div>
           )}
 
