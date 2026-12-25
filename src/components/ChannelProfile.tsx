@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase, getChannelSubCount } from "../lib/supabase";
 import { resolveCleanThumbnail } from "../lib/youtube";
 import type { CommunityPost } from "./CommunityPostModal";

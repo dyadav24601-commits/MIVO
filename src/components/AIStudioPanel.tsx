@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { fmtStamp, type AIPack } from "../lib/aiAssist";
 import { supabase } from "../lib/supabase";
 

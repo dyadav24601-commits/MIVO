@@ -298,15 +298,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     watchSeconds = w;
   }
 
-  const baseUrl = supabaseUrl.replace(/\/+$/, "");
-  // Supabase's new sb_secret_* keys are NOT JWTs and must be sent on the `apikey` header only.
-  // Legacy JWT service_role keys (eyJ...) still accept Authorization: Bearer.
-  const isLegacyJwt = serviceKey.startsWith("eyJ");
-  const headers: Record<string, string> = {
-    apikey: serviceKey,
-    "Content-Type": "application/json",
-    ...(isLegacyJwt ? { Authorization: `Bearer ${serviceKey}` } : {})
-  };
+  const headers: Record<string, string> = serviceHeaders;
 
   try {
     // Verify the video actually exists (prevents bogus random UUID pollution)

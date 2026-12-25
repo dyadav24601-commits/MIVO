@@ -12,7 +12,6 @@ import {
 } from "./lib/aiAssist";
 import YTVideoPlayer, {
   QUALITY_OPTIONS,
-  SPEED_OPTIONS,
   type QualityOption,
   type SpeedOption
 } from "./components/VideoPlayer";
@@ -223,26 +222,10 @@ const formatAuthError = (msg: string) => {
     : "Login में समस्या आई। कृपया कुछ देर बाद दोबारा कोशिश करें।";
 };
 
-const downloadUrlOf = (url: string) => {
-  try {
-    const parsed = new URL(url);
-    parsed.searchParams.set("download", "");
-    return parsed.toString();
-  } catch {
-    return url;
-  }
-};
-
 const colorOf = (id: string) =>
   ["#8b5cf6", "#ef4444", "#10b981", "#f59e0b", "#3b82f6", "#ec4899"][
     hash(id) % 6
   ];
-
-const rotate = <T,>(arr: T[], k: number) => {
-  if (!arr.length) return arr;
-  const n = (k * 6) % arr.length;
-  return arr.slice(n).concat(arr.slice(0, n));
-};
 
 const Ic = ({ d, size = 24, fill = "none" }:
   { d: string; size?: number; fill?: string }) => (
@@ -1650,7 +1633,6 @@ export default function App() {
   const [moreVideo, setMoreVideo] = useState<Video | null>(null);
   const [analyticsVideo, setAnalyticsVideo] = useState<Video | null>(null);
   const [watchMoreOpen, setWatchMoreOpen] = useState(false);
-  const [watchMenuOpen, setWatchMenuOpen] = useState(false);
   const [miniPlayer, setMiniPlayer] = useState(false);
   const [autoplayNext, setAutoplayNext] = useState<boolean>(() => {
     try {
@@ -2854,7 +2836,6 @@ export default function App() {
     setSelectedChannel(null);
     setMoreVideo(null);
     setWatchMoreOpen(false);
-    setWatchMenuOpen(false);
     resetActions();
     setMessage("");
     window.scrollTo(0, 0);
@@ -3805,7 +3786,7 @@ export default function App() {
           flex:1; min-width:0; width:100%; max-width:100%;
           height:auto; min-height:100dvh;
           overflow-x:clip; overflow-y:visible;
-          padding:0 0 96px;
+          padding:0 0 110px;
         }
         .pad { padding:16px; }
         .topicon {
@@ -4265,7 +4246,7 @@ export default function App() {
           .hidem { display:none; }
           .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
-          .main { height:auto; min-height:100dvh; overflow-x:clip; overflow-y:visible; padding:0 0 calc(96px + env(safe-area-inset-bottom, 0px)); }
+          .main { height:auto; min-height:100dvh; overflow-x:clip; overflow-y:visible; padding:0 0 calc(110px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
           .feed { grid-template-columns:minmax(0, 1fr); width:100%; max-width:100%; padding:20px 12px 24px; gap:18px; }
           .feedrow { padding:10px 2px 2px; }
@@ -6576,7 +6557,7 @@ export default function App() {
               </div>
 
               {!miniPlayer && (
-              <div style={{ position: "relative", zIndex: 1, background: "#ffffff", color: "#0f0f0f", paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" }}>
+              <div style={{ position: "relative", zIndex: 1, background: "#ffffff", color: "#0f0f0f", paddingBottom: "calc(110px + env(safe-area-inset-bottom, 0px))" }}>
               <div className="pad">
                 <h2 style={{ margin: "0 0 6px", fontSize: 18, lineHeight: 1.3 }}>
                   {playing.title}
