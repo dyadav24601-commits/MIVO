@@ -5466,12 +5466,24 @@ export default function App() {
           border:1px solid #6D28D9 !important;
           color:#ffffff !important;
         }
-        /* ===== Native Mobile App Feel & Disable Pull-to-Refresh ===== */
-        html, body, #root {
-          overscroll-behavior-y:none !important;
+        /* ===== Smooth Home Scrolling & Watch/Shorts Pull-to-Refresh Guard ===== */
+        html, body {
+          overflow-x:hidden;
+          overflow-y:auto;
+          -webkit-overflow-scrolling:touch;
+          overscroll-behavior-y:auto !important;
+          touch-action:auto;
+        }
+        #root {
+          overflow-y:visible;
+          overscroll-behavior-y:auto !important;
+        }
+        .layout, .main, .feed {
+          overflow-y:visible;
+          -webkit-overflow-scrolling:touch;
         }
         .is-watching, .watch-player-wrap, .yt-player, .shortsview, .shortitem, .shortbox, .yt-sheet {
-          overscroll-behavior:contain !important;
+          overscroll-behavior-y:contain !important;
         }
         button, nav, .tabs, .tabs button, .bottomnav, .bottomnav button,
         .side button, .topicon, .pillbtn, .watch-sub-pill, .ch-sub-btn,

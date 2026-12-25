@@ -187,6 +187,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
     const [ytState, setYtState] = useState<number>(-1);
     const [curtainVisible, setCurtainVisible] = useState<boolean>(Boolean(youtubeId));
+    const [isStarted, setIsStarted] = useState<boolean>(false);
 
     // YouTube-style settings bottom sheet state
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -257,24 +258,16 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     const startCurtain = useCallback(() => {
       clearCurtainTimer();
-      curtainVisibleRef.current = true;
-      setCurtainVisible(true);
       curtainActiveForPlayRef.current = true;
+      curtainVisibleRef.current = false;
+      setCurtainVisible(false);
+      setIsStarted(true);
       if (userMutedRef.current || mutedRef.current) {
         sendYouTubeCommand(ytIframeRef.current, "mute");
       } else {
         sendYouTubeCommand(ytIframeRef.current, "unMute");
         sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
       }
-      curtainTimerRef.current = window.setTimeout(() => {
-        curtainVisibleRef.current = false;
-        setCurtainVisible(false);
-        curtainTimerRef.current = null;
-        if (!userMutedRef.current && !mutedRef.current && ytIframeRef.current) {
-          sendYouTubeCommand(ytIframeRef.current, "unMute");
-          sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
-        }
-      }, 2500);
     }, [clearCurtainTimer]);
 
     const isCurrentlyPlaying = useCallback(() => {
@@ -326,8 +319,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setReportedYtQuality("");
       clearCurtainTimer();
       curtainActiveForPlayRef.current = false;
-      curtainVisibleRef.current = Boolean(youtubeId);
-      setCurtainVisible(Boolean(youtubeId));
+      curtainVisibleRef.current = Boolean(youtubeId && !autoPlay);
+      setCurtainVisible(Boolean(youtubeId && !autoPlay));
+      setIsStarted(Boolean(autoPlay));
       clearHideTimer();
     }, [src, youtubeId, autoPlay, clearHideTimer, clearCurtainTimer]);
 
@@ -566,6 +560,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             clearHideTimer();
             setControlsVisible(true);
           } else {
+            setIsStarted(true);
+            curtainVisibleRef.current = false;
+            setCurtainVisible(false);
             if (!userMutedRef.current) {
               mutedRef.current = false;
               setMuted(false);
@@ -585,6 +582,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (!v) return;
         if (v.paused) {
           userPausedRef.current = false;
+          setIsStarted(true);
+          curtainVisibleRef.current = false;
+          setCurtainVisible(false);
           if (!userMutedRef.current) {
             v.muted = false;
             v.volume = 1.0;
@@ -613,6 +613,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         mutedRef.current = false;
         setMuted(false);
         setAutoplayBlocked(false);
+        setIsStarted(true);
+        curtainVisibleRef.current = false;
+        setCurtainVisible(false);
         if (youtubeId) {
           sendYouTubeCommand(ytIframeRef.current, "unMute");
           sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
@@ -1059,7 +1062,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               controls
               autoPlay={autoPlay}
               loop={loopVideo}
-              preload="metadata"
+              preload="auto"
               aria-label={title || "Video player"}
               style={{
                 position: "absolute",
@@ -1091,6 +1094,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   e.currentTarget.muted = false;
                   e.currentTarget.volume = 1.0;
                 }
+                setIsStarted(true);
                 setAutoplayBlocked(false);
                 setBuffering(false);
                 setPlaying(true);
@@ -1103,6 +1107,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   mutedRef.current = false;
                   setMuted(false);
                 }
+                setIsStarted(true);
                 setAutoplayBlocked(false);
                 setPlaying(true);
                 if (!settingsOpenRef.current) scheduleHide();
@@ -1233,18 +1238,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             />
           )}
 
-          {/* Instant thumbnail-to-video crossfade (fades out 2.8s after PLAYING, hides initial title/logo with zero black wait) */}
-          {youtubeId && (
+          {/* Overlay thumbnail before playback starts (unmounts instantaneously on tap/play) */}
+          {youtubeId && !isStarted && curtainVisible && (
             <div
-              aria-hidden={!curtainVisible}
               style={{
                 position: "absolute",
                 inset: 0,
                 background: "#000",
                 zIndex: 15,
-                opacity: curtainVisible ? 1 : 0,
-                pointerEvents: "none",
-                transition: "opacity 0.25s ease"
+                pointerEvents: "none"
               }}
             >
               {resolvedPoster && (
