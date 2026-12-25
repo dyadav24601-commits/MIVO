@@ -78,17 +78,31 @@ const fetchWithRetry: typeof fetch = async (input, init) => {
 };
 
 export function formatSupabaseError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err || "");
+  const errObj = err && typeof err === "object"
+    ? (err as { message?: unknown; details?: unknown; error_description?: unknown })
+    : null;
+  const msg =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : typeof errObj?.message === "string" && errObj.message.trim()
+          ? errObj.message
+          : typeof errObj?.error_description === "string" && errObj.error_description.trim()
+            ? errObj.error_description
+            : typeof errObj?.details === "string" && errObj.details.trim()
+              ? errObj.details
+              : "";
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    return "आप offline हैं। Internet connection check करें और Retry दबाएँ।";
+    return "No connection";
   }
   if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
-    return "Server से connect नहीं हो पाया (network/CORS)। Internet या VPN check करके Retry दबाएँ।";
+    return "No connection";
   }
   if (/abort|timed out/i.test(msg)) {
-    return "Request timeout हो गया। कृपया Retry दबाएँ।";
+    return "No connection";
   }
-  return msg || "Network error.";
+  return msg || "No connection";
 }
 
 let client: SupabaseClient | null = null;

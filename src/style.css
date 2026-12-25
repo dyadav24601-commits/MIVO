@@ -9,13 +9,16 @@ html, body, #root {
   width: 100%;
   max-width: 100vw;
   overflow-x: hidden !important;
+  overscroll-behavior-y: none;
+  touch-action: pan-y;
+  background: #0F0F13;
   margin: 0;
   padding: 0;
   box-sizing: border-box;
 }
 
 body {
-  background: #0f0f13;
+  background: #0F0F13;
   color: #fff;
   font-family: Arial, sans-serif;
 }

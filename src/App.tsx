@@ -648,10 +648,10 @@ function FeedCard({
                   tabIndex={-1}
                   style={{
                     position: "absolute",
-                    top: "-27%",
+                    top: "-29%",
                     left: 0,
                     width: "100%",
-                    height: "154%",
+                    height: "158%",
                     border: 0,
                     display: "block",
                     background: "#000",
@@ -1757,12 +1757,51 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
   );
 }
 
+const VIDEOS_CACHE_KEY = "mivo_videos_cache_v1";
+
+const loadCachedVideos = (): Video[] => {
+  try {
+    const raw = localStorage.getItem(VIDEOS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Video[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveCachedVideos = (list: Video[]) => {
+  try {
+    localStorage.setItem(VIDEOS_CACHE_KEY, JSON.stringify(list.slice(0, 60)));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
 /* ---------- App ---------- */
 export default function App() {
+  const initialCachedRef = useRef<Video[] | null>(null);
+  if (initialCachedRef.current === null) {
+    initialCachedRef.current = loadCachedVideos();
+  }
   const [active, setActive] = useState("Home");
-  const [videos, setVideos] = useState<Video[]>([]);
+  const [videos, setVideos] = useState<Video[]>(initialCachedRef.current);
   const [playing, setPlaying] = useState<Video | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialCachedRef.current.length === 0);
+  const [splashMounted, setSplashMounted] = useState(true);
+  const [splashVisible, setSplashVisible] = useState(true);
+  const retryTimerRef = useRef<number | null>(null);
+  const videosCountRef = useRef(initialCachedRef.current.length);
+  videosCountRef.current = videos.length;
+
+  useEffect(() => {
+    const fadeTimer = window.setTimeout(() => setSplashVisible(false), 180);
+    const hideTimer = window.setTimeout(() => setSplashMounted(false), 400);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, []);
 
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState("");
@@ -2173,15 +2212,37 @@ export default function App() {
     []
   );
 
-  const loadVideos = async (attempt = 0) => {
+  const scheduleSilentRetry = React.useCallback(() => {
+    if (retryTimerRef.current !== null) return;
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null;
+      loadVideos(true);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadVideos = async (silent = false) => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     if (!supabase) {
-      setLoadError(supabaseConfigError || "Supabase connection configure नहीं है।");
+      setLoadError(formatSupabaseError(supabaseConfigError || "No connection"));
       setLoading(false);
       return;
     }
 
-    setLoading(true);
-    setLoadError("");
+    if (!silent && videosCountRef.current === 0) {
+      setLoading(true);
+    }
     try {
       const { data, error } = await supabase
         .from("videos")
@@ -2189,12 +2250,14 @@ export default function App() {
         .order("created_at", { ascending: false });
 
       if (error) {
-        if (attempt < 2 && /failed to fetch|network|timeout|502|503|504/i.test(error.message || "")) {
-          await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
-          return loadVideos(attempt + 1);
+        const msg = formatSupabaseError(error);
+        console.warn("Silent video fetch retry:", msg);
+        if (videosCountRef.current === 0) {
+          setLoadError(msg);
         }
-        setLoadError("Videos लोड नहीं हो पाए: " + formatSupabaseError(error));
+        scheduleSilentRetry();
       } else if (data) {
+        setLoadError("");
         const list = (data as Video[]).map(v => ({
           ...v,
           title: cleanVideoTitle(v.title || "").trim() || "Untitled Video",
@@ -2204,6 +2267,7 @@ export default function App() {
           views: Number(v.views || 0)
         }));
         setVideos(list);
+        saveCachedVideos(list);
 
         if (!deepLinked.current) {
           deepLinked.current = true;
@@ -2213,11 +2277,12 @@ export default function App() {
         }
       }
     } catch (err) {
-      if (attempt < 2) {
-        await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
-        return loadVideos(attempt + 1);
+      const msg = formatSupabaseError(err);
+      console.warn("Silent video fetch error:", msg);
+      if (videosCountRef.current === 0) {
+        setLoadError(msg);
       }
-      setLoadError("Videos लोड नहीं हो पाए: " + formatSupabaseError(err));
+      scheduleSilentRetry();
     } finally {
       setLoading(false);
     }
@@ -2225,13 +2290,11 @@ export default function App() {
 
   useEffect(() => {
     const onOnline = () => {
-      if (videos.length === 0 || loadError) {
-        loadVideos();
-      }
+      loadVideos(videosCountRef.current > 0);
     };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
-  }, [videos.length, loadError]);
+  }, []);
 
 
   useEffect(() => {
@@ -4142,17 +4205,50 @@ export default function App() {
       className={playing ? "is-watching" : ""}
       style={{
         minHeight: "100vh",
-        background: "#0f0f0f",
+        background: "#0F0F13",
         color: "white",
         fontFamily: "Roboto,Arial,sans-serif"
       }}
     >
+      {splashMounted && (
+        <div
+          aria-hidden={!splashVisible}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "#0F0F13",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            opacity: splashVisible ? 1 : 0,
+            transition: "opacity 0.2s ease",
+            pointerEvents: splashVisible ? "auto" : "none"
+          }}
+        >
+          <img
+            src="/icon-192.png?v=2"
+            width={88}
+            height={88}
+            alt="MIVO"
+            style={{
+              width: 88,
+              height: 88,
+              borderRadius: 22,
+              display: "block"
+            }}
+          />
+        </div>
+      )}
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }
         html, body, #root {
           width: 100%;
           max-width: 100vw;
           overflow-x: hidden !important;
+          overscroll-behavior-y: none;
+          touch-action: pan-y;
+          background: #0F0F13;
           margin: 0;
           padding: 0;
           box-sizing: border-box;
@@ -4162,7 +4258,8 @@ export default function App() {
           position:sticky; top:0; left:0; right:0; z-index:25;
           width:100%; max-width:100vw;
           height:calc(56px + env(safe-area-inset-top, 0px));
-          background:#0f0f0f;
+          min-height:56px;
+          background:#0F0F13;
           padding:env(safe-area-inset-top, 0px) 12px 0;
           border-bottom:1px solid #272727;
           display:flex; align-items:center;
@@ -4240,10 +4337,11 @@ export default function App() {
         .tabs {
           position:sticky; left:0; right:0;
           width:100%; max-width:100vw;
+          height:48px; min-height:48px; max-height:48px;
           top:calc(56px + env(safe-area-inset-top, 0px));
           z-index:20;
-          background:#0f0f0f; display:flex; gap:8px;
-          overflow-x:auto; padding:10px 12px;
+          background:#0F0F13; display:flex; align-items:center; gap:8px;
+          overflow-x:auto; padding:0 12px;
           margin:0;
           scrollbar-width:none; border-bottom:1px solid #222;
         }
@@ -4474,11 +4572,11 @@ export default function App() {
           align-items:center;
           box-sizing:border-box;
           width:100%; max-width:100vw;
-          height:calc(64px + env(safe-area-inset-bottom, 0px));
-          min-height:64px;
-          padding:6px 2px calc(8px + env(safe-area-inset-bottom, 0px));
+          height:calc(60px + env(safe-area-inset-bottom, 0px));
+          min-height:60px;
+          padding:4px 2px calc(6px + env(safe-area-inset-bottom, 0px));
           position:fixed; bottom:0; left:0; right:0;
-          background:#0f0f0f; border-top:1px solid #272727;
+          background:#0F0F13; border-top:1px solid #272727;
           z-index:30;
           overflow:hidden;
         }
@@ -4596,8 +4694,7 @@ export default function App() {
         }
         .skel-card { min-width:0; }
         .skel-box {
-          background:#1d1d24; border-radius:12px;
-          animation:mivoPulse 1.4s ease-in-out infinite;
+          background:#16161C; border-radius:12px;
         }
         .skel-thumb { aspect-ratio:16/9; width:100%; }
         .skel-row { display:flex; gap:10px; padding:10px 4px 2px; align-items:center; }
@@ -4685,7 +4782,7 @@ export default function App() {
             border-bottom:1px solid #262634;
           }
           .hidem { display:none; }
-          .shortsview { --nav:calc(64px + env(safe-area-inset-bottom, 0px)); }
+          .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
           .shortbox { max-width:100%; }
           .main { padding:0 0 calc(80px + env(safe-area-inset-bottom, 0px)); }
           .pad { padding:12px; }
@@ -4824,7 +4921,7 @@ export default function App() {
           height:calc(100dvh - var(--nav, 0px));
         }
         @media(max-width:768px) {
-          .shortsview { --nav:calc(64px + env(safe-area-inset-bottom, 0px)); }
+          .shortsview { --nav:calc(60px + env(safe-area-inset-bottom, 0px)); }
         }
 
         /* Custom YouTube-style Video Player (strict 16:9, zero cropping) */
@@ -7194,7 +7291,7 @@ export default function App() {
                         </div>
 
                         {playlistBusy ? (
-                          <p style={{ color: "#aaa", fontSize: 13 }}>Loading videos...</p>
+                          <div style={{ height: 64, borderRadius: 10, background: "#16161C" }} aria-hidden="true" />
                         ) : plVideos.length === 0 ? (
                           <p style={{ color: "#aaa", fontSize: 13 }}>इस playlist में अभी कोई वीडियो नहीं है।</p>
                         ) : (
@@ -7451,37 +7548,16 @@ export default function App() {
                 </p>
               )}
 
-              {loadError && (
-                <div className="mivo-error-box" role="alert">
-                  <strong style={{ color: "#f87171" }}>⚠️ Videos लोड करने में समस्या आई</strong>
-                  <span style={{ fontSize: 13 }}>{loadError}</span>
-                  <button
-                    type="button"
-                    style={{ ...button, margin: 0, padding: "8px 16px" }}
-                    onClick={() => loadVideos()}
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-
-              {loading && (
-                <div className="mivo-loading-row">
-                  <span className="mivo-spinner" aria-hidden="true" />
-                  <span>Loading videos...</span>
-                </div>
-              )}
-
               <div className="feed">
-                {loading
+                {videos.length === 0 && (loading || loadError)
                   ? [0, 1, 2, 3].map(n => (
                       <div key={"skel-" + n} className="skel-card" aria-hidden="true">
                         <div className="skel-box skel-thumb" />
                         <div className="skel-row">
                           <div className="skel-box skel-avatar" />
                           <div className="skel-lines">
-                            <div className="skel-box skel-line" style={{ width: "80%" }} />
-                            <div className="skel-box skel-line" style={{ width: "52%" }} />
+                            <div className="skel-box skel-line" style={{ width: "78%" }} />
+                            <div className="skel-box skel-line" style={{ width: "48%" }} />
                           </div>
                         </div>
                       </div>
@@ -7489,28 +7565,44 @@ export default function App() {
                   : rows}
               </div>
 
-              {!loading && !loadError && filteredVideos.length === 0 &&
-                active !== "Live" && active !== "Series" && (
+              {videos.length === 0 && !loading && loadError && (
+                <button
+                  type="button"
+                  onClick={() => loadVideos()}
+                  style={{
+                    position: "fixed",
+                    left: "50%",
+                    bottom: "calc(72px + env(safe-area-inset-bottom, 0px))",
+                    transform: "translateX(-50%)",
+                    zIndex: 35,
+                    background: "rgba(22, 22, 28, 0.94)",
+                    border: "1px solid rgba(255, 255, 255, 0.14)",
+                    color: "#d4d4d8",
+                    borderRadius: 999,
+                    padding: "7px 14px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    whiteSpace: "nowrap",
+                    boxShadow: "0 4px 16px rgba(0, 0, 0, 0.45)"
+                  }}
+                >
+                  No connection • Retry
+                </button>
+              )}
+
+              {!loading && !loadError && videos.length > 0 && filteredVideos.length === 0 &&
+                active !== "Live" && active !== "Series" && (searchQuery || category !== "All") && (
                 <div className="pad" style={{ color: "#aaa", textAlign: "center" }}>
-                  <p style={{ margin: "0 0 10px" }}>
-                    {searchQuery || category !== "All"
-                      ? "इस search/category के लिए कोई वीडियो नहीं मिला।"
-                      : active === "Your Channel"
-                        ? "आपने अभी कोई वीडियो अपलोड नहीं किया है।"
-                        : "अभी कोई वीडियो नहीं है।"}
-                  </p>
-                  {(searchQuery || category !== "All") && (
-                    <button
-                      type="button"
-                      className="mivo-clear-btn"
-                      onClick={() => {
-                        setSearch("");
-                        setCategory("All");
-                      }}
-                    >
-                      Show all videos
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="mivo-clear-btn"
+                    onClick={() => {
+                      setSearch("");
+                      setCategory("All");
+                    }}
+                  >
+                    Show all videos
+                  </button>
                 </div>
               )}
             </>
