@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { ChannelVideo } from "./ChannelProfile";
+import { extractYouTubeVideoId, getYouTubeThumbnailUrl } from "../lib/youtube";
 
 type Props = {
   userId: string;
@@ -38,9 +39,71 @@ function cleanInitial(name: string): string {
   return s ? s.charAt(0).toUpperCase() : "U";
 }
 
+function resolveThumb(v: ChannelVideo | undefined): string | null {
+  if (!v) return null;
+  if (v.thumbnail_url) return v.thumbnail_url;
+  const ytId = extractYouTubeVideoId(v.video_url);
+  return ytId ? getYouTubeThumbnailUrl(ytId) : null;
+}
+
+function VideoThumb({
+  video,
+  alt,
+  aspectRatio = "16 / 9"
+}: {
+  video: ChannelVideo;
+  alt: string;
+  aspectRatio?: string;
+}) {
+  const thumb = resolveThumb(video);
+  const isYt = Boolean(extractYouTubeVideoId(video.video_url));
+  if (thumb) {
+    return (
+      <img
+        src={thumb}
+        alt={alt}
+        loading="lazy"
+        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
+      />
+    );
+  }
+  if (isYt) {
+    return (
+      <div style={{ width: "100%", height: "100%", background: "#1c1c28", aspectRatio }} />
+    );
+  }
+  return (
+    <video
+      src={`${video.video_url}#t=0.5`}
+      preload="metadata"
+      muted
+      playsInline
+      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
+    />
+  );
+}
+
+const glassPillStyle: React.CSSProperties = {
+  flex: "none",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 6,
+  whiteSpace: "nowrap",
+  background: "rgba(24, 21, 38, 0.82)",
+  backdropFilter: "blur(8px)",
+  WebkitBackdropFilter: "blur(8px)",
+  color: "#f4f4f5",
+  border: "1px solid rgba(124, 58, 237, 0.42)",
+  borderRadius: 999,
+  padding: "9px 14px",
+  fontSize: 12.5,
+  fontWeight: 600,
+  cursor: "pointer"
+};
+
 export default function YouProfileTab({
   userId,
-  userEmail,
   displayName,
   handle,
   avatarUrl,
@@ -69,8 +132,8 @@ export default function YouProfileTab({
   onOpenMonetization
 }: Props) {
   const [likedIds, setLikedIds] = useState<string[]>([]);
-  const [showLikedList, setShowLikedList] = useState(false);
-  const [likedMenuOpen, setLikedMenuOpen] = useState(false);
+  const [showLikedShortsList, setShowLikedShortsList] = useState(false);
+  const [showUploadsList, setShowUploadsList] = useState(false);
 
   useEffect(() => {
     const sb = supabase;
@@ -98,9 +161,13 @@ export default function YouProfileTab({
     .map(id => videos.find(v => v.id === id))
     .filter((v): v is ChannelVideo => Boolean(v));
 
+  const likedShorts = likedVideos.filter(v => v.is_short);
+
   const watchLaterVideos = watchLaterIds
     .map(id => videos.find(v => v.id === id))
     .filter((v): v is ChannelVideo => Boolean(v));
+
+  const myUploads = videos.filter(v => v.user_id === userId);
 
   const openItem = (v: ChannelVideo) => {
     if (v.is_short) {
@@ -110,11 +177,23 @@ export default function YouProfileTab({
     }
   };
 
-  const firstLikedThumb = likedVideos[0]?.thumbnail_url || null;
-  const firstWatchLaterThumb = watchLaterVideos[0]?.thumbnail_url || null;
+  const firstLikedShortThumb = resolveThumb(likedShorts[0]);
+  const firstWatchLaterThumb = resolveThumb(watchLaterVideos[0]);
+  const firstUploadThumb = resolveThumb(myUploads[0]);
+
+  const safeSubs = Math.max(0, Math.floor(subscriberCount || 0));
+  const levelLabel = safeSubs >= 100 ? "Level 2 • Partner Ready" : `Level 1 • ${fmt(safeSubs)}/100 Subs`;
+  const displayHandle = handle.startsWith("@") ? handle : `@${handle}`;
 
   return (
-    <section style={{ minHeight: "calc(100dvh - 64px)", paddingBottom: 88, background: "#0f0f0f", color: "#fff" }}>
+    <section
+      style={{
+        minHeight: "calc(100dvh - 64px)",
+        paddingBottom: "calc(88px + env(safe-area-inset-bottom, 0px))",
+        background: "#0c0c12",
+        color: "#fff"
+      }}
+    >
       {/* Dedicated Top Header Bar */}
       <header
         style={{
@@ -124,34 +203,30 @@ export default function YouProfileTab({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "10px 14px",
-          background: "rgba(15,15,15,0.95)",
-          backdropFilter: "blur(8px)",
-          borderBottom: "1px solid #1f1f2b"
+          padding: "calc(10px + env(safe-area-inset-top, 0px)) 14px 10px",
+          background: "rgba(12, 12, 18, 0.94)",
+          backdropFilter: "blur(10px)",
+          borderBottom: "1px solid #1e1e2c"
         }}
       >
-        <button
-          type="button"
-          onClick={onOpenAccounts}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            background: "none",
-            border: 0,
-            color: "#fff",
-            fontSize: 18,
-            fontWeight: 700,
-            cursor: "pointer",
-            padding: "4px 2px"
-          }}
-          aria-label="Switch accounts"
-        >
-          <span>Accounts</span>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <strong style={{ fontSize: 19, fontWeight: 800, color: "#fff", letterSpacing: "-0.02em" }}>
+            Profile
+          </strong>
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              color: "#ddd6fe",
+              background: "rgba(124, 58, 237, 0.2)",
+              border: "1px solid rgba(124, 58, 237, 0.45)",
+              borderRadius: 999,
+              padding: "2px 7px"
+            }}
+          >
+            MIVO
+          </span>
+        </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <button
@@ -161,7 +236,7 @@ export default function YouProfileTab({
             onClick={onOpenNotifications}
             style={{ position: "relative" }}
           >
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
               <path d="M13.73 21a2 2 0 0 1-3.46 0" />
             </svg>
@@ -174,14 +249,14 @@ export default function YouProfileTab({
                   minWidth: 16,
                   height: 16,
                   borderRadius: 999,
-                  background: "#ef4444",
+                  background: "#7C3AED",
                   color: "#fff",
                   fontSize: 10,
                   fontWeight: 800,
                   display: "grid",
                   placeItems: "center",
                   padding: "0 4px",
-                  border: "1.5px solid #0f0f0f"
+                  border: "1.5px solid #0c0c12"
                 }}
               >
                 {unreadNotifs > 9 ? "9+" : unreadNotifs}
@@ -195,7 +270,7 @@ export default function YouProfileTab({
             aria-label="Search"
             onClick={onOpenSearch}
           >
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="11" cy="11" r="7" />
               <path d="M21 21l-4.35-4.35" />
             </svg>
@@ -207,7 +282,7 @@ export default function YouProfileTab({
             aria-label="Settings"
             onClick={onOpenSettings}
           >
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
@@ -230,12 +305,12 @@ export default function YouProfileTab({
             color: "#e9d5ff"
           }}
         >
-          <span>🕶️ Incognito is on — history paused</span>
+          <span>Incognito is on — history paused</span>
           <button
             type="button"
             onClick={onTurnOffIncognito}
             style={{
-              background: "#8b5cf6",
+              background: "#7C3AED",
               color: "#fff",
               border: 0,
               borderRadius: 14,
@@ -250,147 +325,201 @@ export default function YouProfileTab({
         </div>
       )}
 
-      {/* User Info Section */}
-      <div style={{ padding: "18px 16px 14px", display: "flex", alignItems: "center", gap: 16 }}>
-        {avatarUrl ? (
-          <img
-            src={avatarUrl}
-            alt={displayName}
-            style={{
-              width: 72,
-              height: 72,
-              borderRadius: "50%",
-              objectFit: "cover",
-              border: "2px solid #8b5cf6",
-              flex: "none"
-            }}
-          />
-        ) : (
-          <div
-            style={{
-              width: 72,
-              height: 72,
-              borderRadius: "50%",
-              background: color,
-              color: "#fff",
-              display: "grid",
-              placeItems: "center",
-              fontSize: 30,
-              fontWeight: 800,
-              border: "2px solid #8b5cf6",
-              flex: "none"
-            }}
-          >
-            {cleanInitial(displayName)}
-          </div>
-        )}
+      {/* 1. Privacy-Safe Profile Header (no plain-text email!) */}
+      <div style={{ padding: "20px 16px 14px", display: "flex", alignItems: "center", gap: 16 }}>
+        <div
+          style={{
+            width: 76,
+            height: 76,
+            borderRadius: "50%",
+            padding: 3,
+            background: "linear-gradient(135deg, #7C3AED 0%, #6366F1 60%, #A855F7 100%)",
+            boxShadow: "0 0 20px rgba(124, 58, 237, 0.45)",
+            flex: "none"
+          }}
+        >
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={displayName}
+              style={{
+                width: "100%",
+                height: "100%",
+                borderRadius: "50%",
+                objectFit: "cover",
+                display: "block",
+                border: "2px solid #0c0c12",
+                boxSizing: "border-box"
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                width: "100%",
+                height: "100%",
+                borderRadius: "50%",
+                background: color,
+                color: "#fff",
+                display: "grid",
+                placeItems: "center",
+                fontSize: 28,
+                fontWeight: 800,
+                border: "2px solid #0c0c12",
+                boxSizing: "border-box"
+              }}
+            >
+              {cleanInitial(displayName)}
+            </div>
+          )}
+        </div>
 
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 22,
+              fontWeight: 800,
+              color: "#fff",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              letterSpacing: "-0.02em"
+            }}
+          >
             {displayName}
           </h1>
-          <div style={{ fontSize: 13.5, color: "#a1a1aa", marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {handle} · {fmt(subscriberCount)} {subscriberCount === 1 ? "subscriber" : "subscribers"}
+          <div
+            style={{
+              fontSize: 13.5,
+              color: "#c4b5fd",
+              fontWeight: 500,
+              marginTop: 2,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis"
+            }}
+          >
+            {displayHandle}
           </div>
-          <div style={{ fontSize: 12, color: "#71717a", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {userEmail}
+          <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 3 }}>
+            {fmt(safeSubs)} {safeSubs === 1 ? "Subscriber" : "Subscribers"} · {myUploads.length} {myUploads.length === 1 ? "Upload" : "Uploads"}
           </div>
         </div>
       </div>
 
-      {/* MIVO Studio • Earn Entry Point */}
+      {/* 2. Distinct MIVO Glass Action Pills */}
+      <div
+        style={{
+          display: "flex",
+          gap: 8,
+          padding: "2px 16px 16px",
+          overflowX: "auto",
+          scrollbarWidth: "none"
+        }}
+      >
+        <button type="button" onClick={onOpenAccounts} style={glassPillStyle}>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+          </svg>
+          Switch Account
+        </button>
+
+        <button type="button" onClick={onViewChannel} style={glassPillStyle}>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 20a8 8 0 0 1 16 0" />
+          </svg>
+          Public Channel
+        </button>
+
+        <button type="button" onClick={onOpenAccountRecovery} style={glassPillStyle}>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 2l7 4v6c0 5-3.5 9.5-7 10-3.5-.5-7-5-7-10V6l7-4z" />
+          </svg>
+          Account &amp; Security
+        </button>
+      </div>
+
+      {/* 3. Original "MIVO Creator Hub" Card with Purple-to-Indigo Gradient Border */}
       {onOpenMonetization && (
-        <div style={{ padding: "0 16px 14px" }}>
-          <button
-            type="button"
-            onClick={onOpenMonetization}
+        <div style={{ padding: "0 16px 18px" }}>
+          <div
             style={{
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              background: "linear-gradient(135deg, #1b172a 0%, #151520 100%)",
-              border: "1px solid rgba(124, 58, 237, 0.45)",
-              borderRadius: 14,
-              padding: "12px 14px",
-              color: "#fff",
-              cursor: "pointer",
-              textAlign: "left"
+              padding: 1.5,
+              borderRadius: 16,
+              background: "linear-gradient(135deg, #7C3AED 0%, #6366F1 55%, #3B82F6 100%)",
+              boxShadow: "0 8px 24px rgba(124, 58, 237, 0.22)"
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-              <span
-                style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 10,
-                  background: "#7C3AED",
-                  color: "#fff",
-                  display: "grid",
-                  placeItems: "center",
-                  flex: "none"
-                }}
-              >
-                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
-                </svg>
-              </span>
-              <span style={{ minWidth: 0 }}>
-                <span style={{ display: "block", fontSize: 14.5, fontWeight: 700, color: "#fff" }}>
-                  MIVO Studio • Earn
+            <button
+              type="button"
+              onClick={onOpenMonetization}
+              style={{
+                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                background: "linear-gradient(135deg, #171326 0%, #11111b 100%)",
+                border: 0,
+                borderRadius: 14.5,
+                padding: "14px",
+                color: "#fff",
+                cursor: "pointer",
+                textAlign: "left"
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                <span
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: "linear-gradient(135deg, #7C3AED 0%, #6366F1 100%)",
+                    color: "#fff",
+                    display: "grid",
+                    placeItems: "center",
+                    flex: "none"
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M9 8h6M9 11h6M13 8a3 3 0 0 1 0 6H9l5 4" />
+                  </svg>
                 </span>
-                <span style={{ display: "block", fontSize: 12, color: "#c4b5fd", marginTop: 1 }}>
-                  Track milestones &amp; Creator Partner Program
-                </span>
-              </span>
-            </div>
-            <span style={{ color: "#c4b5fd", fontSize: 20, lineHeight: 1, flex: "none" }}>›</span>
-          </button>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 15, fontWeight: 800, color: "#fff" }}>
+                      MIVO Studio • Earn
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        color: "#e9d5ff",
+                        background: "rgba(124, 58, 237, 0.25)",
+                        border: "1px solid rgba(167, 139, 250, 0.45)",
+                        borderRadius: 999,
+                        padding: "2px 8px",
+                        whiteSpace: "nowrap"
+                      }}
+                    >
+                      {levelLabel}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 3 }}>
+                    MIVO Creator Hub · Track partner milestones
+                  </div>
+                </div>
+              </div>
+              <span style={{ color: "#c4b5fd", fontSize: 22, lineHeight: 1, flex: "none" }}>›</span>
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Two Pill Buttons side-by-side */}
-      <div style={{ display: "flex", gap: 10, padding: "0 16px 18px" }}>
-        <button
-          type="button"
-          onClick={onViewChannel}
-          style={{
-            flex: 1,
-            background: "#272736",
-            color: "#fff",
-            border: "1px solid #39394b",
-            borderRadius: 999,
-            padding: "10px 14px",
-            fontSize: 13.5,
-            fontWeight: 700,
-            cursor: "pointer"
-          }}
-        >
-          View channel
-        </button>
-        <button
-          type="button"
-          onClick={onOpenAccountRecovery}
-          style={{
-            flex: 1,
-            background: "#272736",
-            color: "#fff",
-            border: "1px solid #39394b",
-            borderRadius: 999,
-            padding: "10px 14px",
-            fontSize: 13.5,
-            fontWeight: 700,
-            cursor: "pointer"
-          }}
-        >
-          Account &amp; Recovery
-        </button>
-      </div>
-
-      {/* History Section */}
-      <div style={{ padding: "4px 0 18px" }}>
+      {/* Watch History Carousel */}
+      <div style={{ padding: "2px 0 16px" }}>
         <button
           type="button"
           onClick={onOpenHistory}
@@ -402,14 +531,14 @@ export default function YouProfileTab({
             background: "none",
             border: 0,
             color: "#fff",
-            padding: "8px 16px 10px",
-            fontSize: 18,
+            padding: "6px 16px 10px",
+            fontSize: 17,
             fontWeight: 700,
             cursor: "pointer"
           }}
         >
-          <span>History</span>
-          <span style={{ color: "#a1a1aa", fontSize: 18 }}>›</span>
+          <span>Watch History</span>
+          <span style={{ color: "#c4b5fd", fontSize: 13, fontWeight: 600 }}>See all ›</span>
         </button>
 
         {historyVideos.length === 0 ? (
@@ -430,11 +559,7 @@ export default function YouProfileTab({
               <article
                 key={v.id}
                 onClick={() => openItem(v)}
-                style={{
-                  width: 156,
-                  flex: "none",
-                  cursor: "pointer"
-                }}
+                style={{ width: 152, flex: "none", cursor: "pointer" }}
               >
                 <div
                   style={{
@@ -443,25 +568,11 @@ export default function YouProfileTab({
                     aspectRatio: "16 / 9",
                     borderRadius: 10,
                     overflow: "hidden",
-                    background: "#1c1c28"
+                    background: "#1a1a26",
+                    border: "1px solid #262638"
                   }}
                 >
-                  {v.thumbnail_url ? (
-                    <img
-                      src={v.thumbnail_url}
-                      alt={v.title}
-                      loading="lazy"
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                    />
-                  ) : (
-                    <video
-                      src={`${v.video_url}#t=0.5`}
-                      preload="metadata"
-                      muted
-                      playsInline
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                    />
-                  )}
+                  <VideoThumb video={v} alt={v.title} />
                   <span
                     style={{
                       position: "absolute",
@@ -469,7 +580,7 @@ export default function YouProfileTab({
                       bottom: 6,
                       background: "rgba(0,0,0,0.8)",
                       color: "#fff",
-                      fontSize: 10.5,
+                      fontSize: 10,
                       fontWeight: 700,
                       padding: "2px 6px",
                       borderRadius: 4
@@ -480,7 +591,7 @@ export default function YouProfileTab({
                 </div>
                 <div
                   style={{
-                    fontSize: 13,
+                    fontSize: 12.5,
                     fontWeight: 600,
                     color: "#fff",
                     marginTop: 6,
@@ -493,7 +604,7 @@ export default function YouProfileTab({
                 >
                   {v.title}
                 </div>
-                <div style={{ fontSize: 11.5, color: "#9ca3af", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                   {channelNameOf(v)}
                 </div>
               </article>
@@ -503,134 +614,128 @@ export default function YouProfileTab({
       </div>
 
       {/* Divider */}
-      <div style={{ height: 1, background: "#1f1f2b", margin: "2px 16px 14px" }} />
+      <div style={{ height: 1, background: "#1e1e2c", margin: "2px 16px 14px" }} />
 
-      {/* Library Section */}
+      {/* 4. My Vault Section (Saved Videos, Liked Shorts, My Uploads) */}
       <div style={{ padding: "0 16px" }}>
-        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Library</div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.01em" }}>My Vault</div>
+          <span style={{ fontSize: 11.5, color: "#a1a1aa" }}>
+            {privacyLikedPrivate ? "Private" : "Public"}
+          </span>
+        </div>
 
-        {/* Liked videos */}
+        {/* Saved Videos */}
         <div
           style={{
             display: "flex",
             alignItems: "center",
             gap: 12,
-            padding: "8px 0",
-            cursor: "pointer",
-            position: "relative"
+            padding: "10px 12px",
+            borderRadius: 12,
+            background: "#14141f",
+            border: "1px solid #242436",
+            marginBottom: 10,
+            cursor: "pointer"
           }}
-          onClick={() => setShowLikedList(s => !s)}
+          onClick={onOpenWatchLater}
         >
           <div
             style={{
-              width: 82,
+              width: 72,
               aspectRatio: "16 / 9",
               borderRadius: 8,
               overflow: "hidden",
-              background: "#231b35",
+              background: "#1f1a33",
               display: "grid",
               placeItems: "center",
               flex: "none",
-              border: "1px solid #39394b"
+              border: "1px solid rgba(124, 58, 237, 0.3)"
             }}
           >
-            {firstLikedThumb ? (
-              <img src={firstLikedThumb} alt="Liked videos" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            {firstWatchLaterThumb ? (
+              <img src={firstWatchLaterThumb} alt="Saved Videos" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
             ) : (
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="#a78bfa">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+              </svg>
+            )}
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontSize: 14.5, fontWeight: 700 }}>Saved Videos</div>
+            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+              {watchLaterVideos.length} {watchLaterVideos.length === 1 ? "video" : "videos"} bookmarked
+            </div>
+          </div>
+          <span style={{ color: "#c4b5fd", fontSize: 18 }}>›</span>
+        </div>
+
+        {/* Liked Shorts */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "10px 12px",
+            borderRadius: 12,
+            background: "#14141f",
+            border: "1px solid #242436",
+            marginBottom: showLikedShortsList ? 6 : 10,
+            cursor: "pointer"
+          }}
+          onClick={() => setShowLikedShortsList(s => !s)}
+        >
+          <div
+            style={{
+              width: 72,
+              aspectRatio: "16 / 9",
+              borderRadius: 8,
+              overflow: "hidden",
+              background: "#1f1a33",
+              display: "grid",
+              placeItems: "center",
+              flex: "none",
+              border: "1px solid rgba(124, 58, 237, 0.3)"
+            }}
+          >
+            {firstLikedShortThumb ? (
+              <img src={firstLikedShortThumb} alt="Liked Shorts" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            ) : (
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="#a78bfa">
                 <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
               </svg>
             )}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>Liked videos</div>
-            <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 2 }}>
-              {privacyLikedPrivate ? "Private" : "Public"} · {likedVideos.length} videos
+            <div style={{ fontSize: 14.5, fontWeight: 700 }}>Liked Shorts</div>
+            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+              {likedShorts.length} {likedShorts.length === 1 ? "Short" : "Shorts"} · {likedVideos.length} total likes
             </div>
           </div>
-          <button
-            type="button"
-            aria-label="Liked videos options"
-            onClick={e => {
-              e.stopPropagation();
-              setLikedMenuOpen(o => !o);
-            }}
-            style={{
-              background: "none",
-              border: 0,
-              color: "#d4d4d8",
-              fontSize: 20,
-              padding: "4px 8px",
-              cursor: "pointer"
-            }}
-          >
-            ⋮
-          </button>
-
-          {likedMenuOpen && (
-            <div
-              onClick={e => e.stopPropagation()}
-              style={{
-                position: "absolute",
-                right: 4,
-                top: 52,
-                zIndex: 20,
-                background: "#232332",
-                border: "1px solid #3c3c52",
-                borderRadius: 10,
-                padding: 6,
-                minWidth: 170,
-                boxShadow: "0 10px 28px rgba(0,0,0,0.55)"
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setLikedMenuOpen(false);
-                  setShowLikedList(true);
-                }}
-                style={{ width: "100%", textAlign: "left", background: "none", border: 0, color: "#fff", padding: "9px 10px", fontSize: 13, cursor: "pointer" }}
-              >
-                View liked videos
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLikedMenuOpen(false);
-                  onOpenSettings();
-                }}
-                style={{ width: "100%", textAlign: "left", background: "none", border: 0, color: "#fff", padding: "9px 10px", fontSize: 13, cursor: "pointer" }}
-              >
-                Privacy settings
-              </button>
-            </div>
-          )}
+          <span style={{ color: "#c4b5fd", fontSize: 18 }}>
+            {showLikedShortsList ? "⌄" : "›"}
+          </span>
         </div>
 
-        {/* Expandable liked videos list */}
-        {showLikedList && (
-          <div style={{ margin: "6px 0 12px 6px", paddingLeft: 10, borderLeft: "2px solid #8b5cf6", display: "flex", flexDirection: "column", gap: 8 }}>
-            {likedVideos.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 12.5, color: "#9ca3af" }}>No liked videos yet.</p>
+        {showLikedShortsList && (
+          <div style={{ margin: "0 0 12px 10px", paddingLeft: 10, borderLeft: "2px solid #7C3AED", display: "flex", flexDirection: "column", gap: 8 }}>
+            {likedShorts.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12.5, color: "#9ca3af" }}>No liked Shorts yet.</p>
             ) : (
-              likedVideos.slice(0, 12).map(v => (
+              likedShorts.slice(0, 12).map(v => (
                 <div
                   key={v.id}
                   onClick={() => openItem(v)}
                   style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
                 >
-                  <div style={{ width: 64, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#1c1c28", flex: "none" }}>
-                    {v.thumbnail_url ? (
-                      <img src={v.thumbnail_url} alt={v.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                    ) : (
-                      <video src={`${v.video_url}#t=0.5`} preload="metadata" muted playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                    )}
+                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#1c1c28", flex: "none" }}>
+                    <VideoThumb video={v} alt={v.title} />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {v.title}
                     </div>
-                    <div style={{ fontSize: 11.5, color: "#9ca3af" }}>{channelNameOf(v)}</div>
+                    <div style={{ fontSize: 11, color: "#9ca3af" }}>{channelNameOf(v)}</div>
                   </div>
                 </div>
               ))
@@ -638,71 +743,121 @@ export default function YouProfileTab({
           </div>
         )}
 
-        {/* Watch later */}
+        {/* My Uploads */}
         <div
-          style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", cursor: "pointer" }}
-          onClick={onOpenWatchLater}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "10px 12px",
+            borderRadius: 12,
+            background: "#14141f",
+            border: "1px solid #242436",
+            marginBottom: showUploadsList ? 6 : 10,
+            cursor: "pointer"
+          }}
+          onClick={() => setShowUploadsList(s => !s)}
         >
           <div
             style={{
-              width: 82,
+              width: 72,
               aspectRatio: "16 / 9",
               borderRadius: 8,
               overflow: "hidden",
-              background: "#1c1c28",
+              background: "#1f1a33",
               display: "grid",
               placeItems: "center",
               flex: "none",
-              border: "1px solid #39394b"
+              border: "1px solid rgba(124, 58, 237, 0.3)"
             }}
           >
-            {firstWatchLaterThumb ? (
-              <img src={firstWatchLaterThumb} alt="Watch later" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            {firstUploadThumb ? (
+              <img src={firstUploadThumb} alt="My Uploads" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
             ) : (
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 7v5l3 2" />
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
               </svg>
             )}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>Watch later</div>
-            <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 2 }}>
-              {watchLaterVideos.length} saved videos
+            <div style={{ fontSize: 14.5, fontWeight: 700 }}>My Uploads</div>
+            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+              {myUploads.length} published {myUploads.length === 1 ? "item" : "items"}
             </div>
           </div>
-          <span style={{ color: "#a1a1aa", fontSize: 18 }}>›</span>
+          <span style={{ color: "#c4b5fd", fontSize: 18 }}>
+            {showUploadsList ? "⌄" : "›"}
+          </span>
         </div>
 
-        {/* Playlists */}
+        {showUploadsList && (
+          <div style={{ margin: "0 0 12px 10px", paddingLeft: 10, borderLeft: "2px solid #7C3AED", display: "flex", flexDirection: "column", gap: 8 }}>
+            {myUploads.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12.5, color: "#9ca3af" }}>You haven&apos;t published any videos or Shorts yet.</p>
+            ) : (
+              myUploads.slice(0, 12).map(v => (
+                <div
+                  key={v.id}
+                  onClick={() => openItem(v)}
+                  style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
+                >
+                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#1c1c28", flex: "none" }}>
+                    <VideoThumb video={v} alt={v.title} />
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {v.title}
+                    </div>
+                    <div style={{ fontSize: 11, color: "#9ca3af" }}>
+                      {v.is_short ? "Short" : "Video"} · {fmt(v.views || 0)} views
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Playlists shortcut */}
         <div
-          style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", cursor: "pointer" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "10px 12px",
+            borderRadius: 12,
+            background: "#14141f",
+            border: "1px solid #242436",
+            cursor: "pointer"
+          }}
           onClick={onOpenPlaylists}
         >
           <div
             style={{
-              width: 82,
+              width: 72,
               aspectRatio: "16 / 9",
               borderRadius: 8,
-              background: "#1c1c28",
+              background: "#1f1a33",
               display: "grid",
               placeItems: "center",
               flex: "none",
-              border: "1px solid #39394b"
+              border: "1px solid rgba(124, 58, 237, 0.3)"
             }}
           >
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4 6h12M4 12h12M4 18h8" />
               <path d="M18 14l4 2.5L18 19v-5z" />
             </svg>
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>Playlists</div>
-            <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 2 }}>
-              View &amp; manage your playlists
+            <div style={{ fontSize: 14.5, fontWeight: 700 }}>Playlists</div>
+            <div style={{ fontSize: 12, color: "#a1a1aa", marginTop: 2 }}>
+              Organize &amp; manage your collections
             </div>
           </div>
-          <span style={{ color: "#a1a1aa", fontSize: 18 }}>›</span>
+          <span style={{ color: "#c4b5fd", fontSize: 18 }}>›</span>
         </div>
       </div>
     </section>

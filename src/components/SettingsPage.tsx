@@ -117,6 +117,16 @@ function Toggle({
   );
 }
 
+function maskEmail(email: string): string {
+  const clean = (email || "").trim();
+  const atIdx = clean.indexOf("@");
+  if (atIdx <= 0) return clean;
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx);
+  const visible = local.slice(0, Math.min(4, Math.max(1, local.length - 1)));
+  return `${visible}****${domain}`;
+}
+
 export default function SettingsPage({
   userId,
   userEmail,
@@ -550,7 +560,7 @@ export default function SettingsPage({
       {view === "account" && (
         <div style={cardStyle}>
           <div style={{ fontSize: 14, fontWeight: 700 }}>{userName || "Guest"}</div>
-          <div style={{ fontSize: 12.5, color: "#a1a1aa", marginBottom: 14 }}>{userEmail || "Not logged in"}</div>
+          <div style={{ fontSize: 12.5, color: "#a1a1aa", marginBottom: 14 }}>{userEmail ? maskEmail(userEmail) : "Not logged in"}</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <button type="button" style={primaryBtn} onClick={onOpenAccountSwitcher}>
               Switch accounts
@@ -729,7 +739,7 @@ export default function SettingsPage({
       {view === "data" && (
         <div style={cardStyle}>
           <div style={{ fontSize: 13.5, color: "#d4d4d8", lineHeight: 1.6 }}>
-            <div><strong>Account:</strong> {userEmail || "Not logged in"}</div>
+            <div><strong>Account:</strong> {userEmail ? maskEmail(userEmail) : "Not logged in"}</div>
             <div><strong>Watch history entries:</strong> {historyCount}</div>
             <div><strong>Recovery status:</strong> {userEmail ? "Email verified/linked" : "Sign in to enable"}</div>
           </div>
@@ -787,7 +797,7 @@ export default function SettingsPage({
         <div style={cardStyle}>
           <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>Google Account</div>
           <div style={{ fontSize: 13, color: "#a1a1aa" }}>
-            Signed in as: {userEmail || "Not connected"}
+            Signed in as: {userEmail ? maskEmail(userEmail) : "Not connected"}
           </div>
         </div>
       )}
