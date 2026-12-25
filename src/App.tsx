@@ -105,13 +105,13 @@ type Playlist = {
 };
 
 const categories = [
-  "All", "Trending", "Horror", "Vlogs", "Comedy", "Cricket",
-  "Entertainment", "Gaming", "Tech", "Music", "Stories", "News"
+  "All", "Trending", "News", "Horror", "Comedy", "Vlogs",
+  "Music", "Gaming", "Tech", "Education", "Entertainment"
 ];
 
 const topTabs = [
-  "All", "Trending", "Horror", "Vlogs", "Comedy", "Cricket",
-  "Entertainment", "Gaming", "Tech", "Music", "Stories", "News"
+  "All", "Trending", "News", "Horror", "Comedy", "Vlogs",
+  "Music", "Gaming", "Tech", "Education", "Entertainment"
 ];
 
 const cleanVideoTitle = (raw: string): string =>
@@ -7775,6 +7775,110 @@ export default function App() {
                     ))
                   : rows}
               </div>
+
+              {!loading && !loadError && videos.length > 0 && filteredVideos.length === 0 &&
+                active !== "Live" && active !== "Series" && (searchQuery || category !== "All") && (() => {
+                const trendingFallback = [...videos]
+                  .filter(v =>
+                    isPublishedPublic(v) &&
+                    !(v.is_short ? hiddenShorts.includes(v.id) : hiddenVideos.includes(v.id)) &&
+                    !blockedChannels.includes(v.user_id)
+                  )
+                  .sort((a, b) => (b.views || 0) - (a.views || 0))
+                  .slice(0, 12);
+
+                return (
+                  <div>
+                    <div
+                      style={{
+                        margin: "8px 12px 18px",
+                        padding: "20px 16px",
+                        borderRadius: 16,
+                        background: "#F5F3FF",
+                        border: "1px solid #E9D5FF",
+                        textAlign: "center"
+                      }}
+                    >
+                      <div style={{ fontSize: 15, fontWeight: 700, color: "#1F2937", marginBottom: 4 }}>
+                        0 results
+                        {category !== "All" ? ` in ${category}` : ""}
+                        {searchQuery ? ` for "${search.trim()}"` : ""}
+                      </div>
+                      <p style={{ margin: "0 0 12px", fontSize: 12.5, color: "#6B7280" }}>
+                        Try another keyword or explore trending videos below.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch("");
+                          setCategory("All");
+                        }}
+                        style={{
+                          background: "#6D28D9",
+                          color: "#ffffff",
+                          border: 0,
+                          borderRadius: 999,
+                          padding: "9px 18px",
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          boxShadow: "0 2px 10px rgba(109, 40, 217, 0.28)"
+                        }}
+                      >
+                        Show all videos
+                      </button>
+                    </div>
+
+                    {trendingFallback.length > 0 && (
+                      <>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            padding: "4px 12px 10px"
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 26,
+                              height: 26,
+                              borderRadius: 8,
+                              background: "linear-gradient(135deg, #7C3AED, #4F46E5)",
+                              color: "#ffffff",
+                              display: "inline-grid",
+                              placeItems: "center",
+                              fontSize: 13,
+                              flex: "none"
+                            }}
+                          >
+                            🔥
+                          </span>
+                          <span style={{ fontSize: 16.5, fontWeight: 800, color: "#0f0f0f" }}>
+                            Trending on MIVO
+                          </span>
+                        </div>
+                        <div className="feed">
+                          {trendingFallback.map((tv, i) => (
+                            <FeedCard
+                              key={"trend-fb-" + tv.id}
+                              video={tv}
+                              eager={i < 3}
+                              onOpen={x => openVideo(x)}
+                              onChannel={x => openChannel(x)}
+                              displayName={profileInfoOf(tv.user_id, tv.channel_name).name}
+                              avatarUrl={profileInfoOf(tv.user_id, tv.channel_name).avatarUrl}
+                              onMore={x => setMoreVideo(x)}
+                              onAnalytics={userId && tv.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
 
               {videos.length === 0 && !loading && loadError && (
@@ -7800,22 +7904,6 @@ export default function App() {
                 >
                   No connection • Retry
                 </button>
-              )}
-
-              {!loading && !loadError && videos.length > 0 && filteredVideos.length === 0 &&
-                active !== "Live" && active !== "Series" && (searchQuery || category !== "All") && (
-                <div className="pad" style={{ color: "#aaa", textAlign: "center" }}>
-                  <button
-                    type="button"
-                    className="mivo-clear-btn"
-                    onClick={() => {
-                      setSearch("");
-                      setCategory("All");
-                    }}
-                  >
-                    Show all videos
-                  </button>
-                </div>
               )}
             </>
           )}
