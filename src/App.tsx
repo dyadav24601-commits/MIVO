@@ -2401,33 +2401,94 @@ export default function App() {
   };
 
   const runUploadAI = async () => {
-    if (!file || !title.trim()) {
-      setAiNote("पहले वीडियो चुनें और नाम लिखें, फिर AI चलाएँ।");
+    const rawKeywords = title
+      .replace(/#[\p{L}\p{N}_]+/gu, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    const hasLink = uploadSource === "youtube" && Boolean(youtubeVideoId);
+    const hasFile = uploadSource === "file" && Boolean(file);
+
+    if (!rawKeywords && !hasLink && !hasFile) {
+      setAiNote("Paste a video link or type a few keywords in the Title box first.");
       return;
     }
 
     setAiBusy(true);
     setAiNote("");
+
     try {
-      const duration = await readDuration(file);
-      const pack: AIPack = {
-        chapters: generateChapters(duration),
-        hashtags: generateHashtags(title, uploadCategory),
-        takeaways: []
-      };
-      if (!pack.chapters.length) {
-        setAiNote("वीडियो की अवधि पढ़ नहीं पाए। फिर भी hashtags नीचे हैं।");
+      const cat = uploadCategory || "Entertainment";
+      const fileStem = file?.name
+        ? file.name
+            .replace(/\.[^.]+$/, "")
+            .replace(/[_-]+/g, " ")
+            .replace(/\s{2,}/g, " ")
+            .trim()
+        : "";
+      const topic =
+        rawKeywords ||
+        fileStem ||
+        (uploadKind === "short" ? `Trending ${cat} Short` : `Must-Watch ${cat} Video`);
+
+      // Generate catchy high-CTR Hinglish/English title
+      const cleanTopic = topic.slice(0, 68);
+      const isShortFmt = uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl);
+      const viralTitle = isShortFmt
+        ? `${cleanTopic} | Ye Miss Mat Karna! 🔥`
+        : `${cleanTopic} — Full Video | Must Watch! 🔥`;
+
+      // Generate hashtags (deduplicated)
+      const baseTags = generateHashtags(cleanTopic, cat);
+      const extraTags = isShortFmt ? ["#shorts", "#viral", "#trending"] : ["#viral", "#mivo", "#trending"];
+      const allTags = Array.from(
+        new Set([...baseTags, ...extraTags].map(t => (t.startsWith("#") ? t.toLowerCase() : `#${t.toLowerCase()}`)))
+      ).slice(0, 7);
+
+      // Optional chapters if direct file metadata is readable
+      let chapters: AIPack["chapters"] = [];
+      if (file) {
+        try {
+          const duration = await readDuration(file);
+          chapters = generateChapters(duration);
+        } catch {
+          chapters = [];
+        }
       }
-      setAiPack(pack);
-    } catch {
+
+      const chapterLines =
+        chapters.length > 0
+          ? `\n\n⏱️ Chapters:\n${chapters.map(c => `${fmtStamp(c.time)} - ${c.label}`).join("\n")}`
+          : "";
+
+      const structuredDesc = [
+        `${cleanTopic} — dekhiye aur bataye kaisa laga! 🔥`,
+        "",
+        `Is ${isShortFmt ? "Short" : "video"} mein aap dekhenge ${cat} se juda best moment aur entertaining highlights.`,
+        "",
+        "👍 Like karein agar video pasand aaya",
+        "💬 Comment mein apna favorite part batayein",
+        "🔔 Subscribe karein aur bell icon dabayein naye videos ke liye",
+        chapterLines ? chapterLines.trimStart() : "",
+        "",
+        allTags.join(" ")
+      ]
+        .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
+        .join("\n")
+        .trim();
+
+      setTitle(viralTitle);
+      setUploadDescription(structuredDesc);
       setAiPack({
-        chapters: [],
-        hashtags: generateHashtags(title, uploadCategory),
+        chapters,
+        hashtags: allTags,
         takeaways: []
       });
-      setAiNote("वीडियो की अवधि पढ़ नहीं पाए — केवल hashtags बनाए।");
+      setAiNote("✨ Viral title, description & hashtags filled! You can edit anything before publishing.");
+    } catch {
+      setAiNote("Could not generate right now. Please try typing a keyword in the Title box.");
+    } finally {
+      setAiBusy(false);
     }
-    setAiBusy(false);
   };
 
   const applyAIHashtags = () => {
@@ -5198,7 +5259,7 @@ export default function App() {
                       {uploadKind === "short" ? "Create a Short" : "Upload a Video"}
                     </h2>
                     <p style={{ color: "#a1a1aa", fontSize: 12.5, margin: "3px 0 0" }}>
-                      {uploadKind === "short" ? "9:16 Vertical Short" : "16:9 Long Video"} · {userEmail}
+                      {uploadKind === "short" ? "9:16 Vertical Short" : "16:9 Long Video"} · {userId ? handleOf(userId) : "@creator"}
                     </p>
                   </div>
                   <button
@@ -5225,7 +5286,7 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Source mode switcher: YouTube Link (free, zero storage) vs Direct Upload (max 20 MB) */}
+                {/* Source mode switcher: creator-friendly labels */}
                 <div
                   style={{
                     display: "grid",
@@ -5252,11 +5313,11 @@ export default function App() {
                       fontWeight: 600,
                       border: 0,
                       cursor: "pointer",
-                      background: uploadSource === "youtube" ? "#8b5cf6" : "transparent",
+                      background: uploadSource === "youtube" ? "#7C3AED" : "transparent",
                       color: uploadSource === "youtube" ? "#fff" : "#a1a1aa"
                     }}
                   >
-                    YouTube Link (Free)
+                    Import Video Link
                   </button>
                   <button
                     type="button"
@@ -5272,18 +5333,217 @@ export default function App() {
                       fontWeight: 600,
                       border: 0,
                       cursor: "pointer",
-                      background: uploadSource === "file" ? "#8b5cf6" : "transparent",
+                      background: uploadSource === "file" ? "#7C3AED" : "transparent",
                       color: uploadSource === "file" ? "#fff" : "#a1a1aa"
                     }}
                   >
-                    Direct Upload (≤ 20 MB)
+                    Upload File (Max 20 MB)
                   </button>
                 </div>
+
+                {/* Hidden gallery picker for Change Thumbnail button */}
+                <input
+                  ref={thumbRef}
+                  type="file"
+                  accept="image/*"
+                  disabled={busy}
+                  style={{ display: "none" }}
+                  onChange={e => onPickThumb(e.target.files?.[0] || null)}
+                />
+
+                {/* Live 16:9 Video & Thumbnail Preview Card (YouTube Studio-style) */}
+                {(() => {
+                  const previewImg =
+                    thumbPreview || (uploadSource === "youtube" && youtubeVideoId ? youtubeAutoThumb : "");
+                  const showFileFrame =
+                    !previewImg && uploadSource === "file" && Boolean(videoPreview);
+                  const creatorHandle = userId ? handleOf(userId) : "@creator";
+                  const creatorDisplayName =
+                    userDisplayName || (userId ? creatorHandle : "Your Channel");
+
+                  return (
+                    <div
+                      style={{
+                        marginBottom: 14,
+                        background: "#0d0d14",
+                        border: "1px solid rgba(124, 58, 237, 0.35)",
+                        borderRadius: 14,
+                        overflow: "hidden"
+                      }}
+                    >
+                      <div
+                        style={{
+                          position: "relative",
+                          width: "100%",
+                          aspectRatio: "16 / 9",
+                          background: "#09090f",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          overflow: "hidden"
+                        }}
+                      >
+                        {previewImg ? (
+                          <img
+                            src={previewImg}
+                            alt="Thumbnail preview"
+                            style={{
+                              width: "100%",
+                              height: "100%",
+                              objectFit: "cover",
+                              display: "block"
+                            }}
+                          />
+                        ) : showFileFrame ? (
+                          <video
+                            src={`${videoPreview}#t=0.5`}
+                            preload="metadata"
+                            muted
+                            playsInline
+                            style={{
+                              width: "100%",
+                              height: "100%",
+                              objectFit: "contain",
+                              background: "#000",
+                              display: "block"
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              textAlign: "center",
+                              padding: "16px",
+                              color: "#71717a",
+                              fontSize: 12.5
+                            }}
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              width="32"
+                              height="32"
+                              fill="none"
+                              stroke="#a78bfa"
+                              strokeWidth="1.7"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              style={{ marginBottom: 6, opacity: 0.75 }}
+                            >
+                              <rect x="2" y="5" width="20" height="14" rx="3" />
+                              <polygon points="10 9 15 12 10 15 10 9" fill="#a78bfa" stroke="none" />
+                            </svg>
+                            <div>Live preview will appear here</div>
+                          </div>
+                        )}
+
+                        {thumbPreview && !busy && (
+                          <button
+                            type="button"
+                            onClick={clearThumb}
+                            aria-label="Reset custom thumbnail"
+                            style={{
+                              position: "absolute",
+                              top: 8,
+                              right: 8,
+                              width: 28,
+                              height: 28,
+                              borderRadius: "50%",
+                              background: "rgba(0,0,0,0.75)",
+                              color: "#fff",
+                              border: "1px solid rgba(255,255,255,0.22)",
+                              fontSize: 13,
+                              cursor: "pointer",
+                              display: "grid",
+                              placeItems: "center"
+                            }}
+                          >
+                            ✕
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => thumbRef.current?.click()}
+                          style={{
+                            position: "absolute",
+                            right: 10,
+                            bottom: 10,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            padding: "7px 12px",
+                            borderRadius: 999,
+                            background: "rgba(15, 13, 24, 0.88)",
+                            backdropFilter: "blur(6px)",
+                            border: "1px solid rgba(167, 139, 250, 0.65)",
+                            color: "#fff",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            boxShadow: "0 4px 14px rgba(0,0,0,0.55)"
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#c4b5fd" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                            <circle cx="12" cy="13" r="4" />
+                          </svg>
+                          Change Thumbnail
+                        </button>
+                      </div>
+
+                      <div
+                        style={{
+                          padding: "10px 12px",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 10,
+                          borderTop: "1px solid #222232"
+                        }}
+                      >
+                        <Avatar
+                          id={userId || "preview"}
+                          name={creatorDisplayName}
+                          avatarUrl={userAvatarUrl || undefined}
+                          size={34}
+                        />
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
+                            style={{
+                              fontSize: 13.5,
+                              fontWeight: 700,
+                              color: title.trim() ? "#fff" : "#71717a",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis"
+                            }}
+                          >
+                            {title.trim() || "Your video title preview"}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: "#c4b5fd",
+                              marginTop: 1,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis"
+                            }}
+                          >
+                            {creatorHandle}
+                            {uploadSource === "youtube" && youtubeVideoId
+                              ? ` · ${isYouTubeShortsUrl(youtubeUrl) ? "Short" : "Video"}`
+                              : ""}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {uploadSource === "youtube" ? (
                   <div style={{ marginBottom: 14 }}>
                     <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 6 }}>
-                      YouTube or YouTube Shorts Link
+                      Video Link
                     </label>
                     <input
                       type="url"
@@ -5294,105 +5554,18 @@ export default function App() {
                       onChange={e => onChangeYoutubeUrl(e.target.value)}
                     />
                     <p style={{ color: "#a1a1aa", fontSize: 11.5, margin: "6px 0 0" }}>
-                      Uses zero Supabase storage &amp; bandwidth. Thumbnail is fetched automatically.
+                      Paste a video link or upload a file to preview and publish.
                     </p>
                     {youtubeUrl.trim() && !youtubeVideoId && (
                       <p style={{ color: "#fca5a5", fontSize: 12, margin: "6px 0 0" }}>
-                        Could not detect a valid YouTube video ID from this link.
+                        Could not detect a valid video ID from this link.
                       </p>
-                    )}
-                    {youtubeVideoId && (
-                      <div
-                        style={{
-                          marginTop: 10,
-                          background: "#09090f",
-                          borderRadius: 12,
-                          overflow: "hidden",
-                          border: "1px solid #39394b"
-                        }}
-                      >
-                        <img
-                          src={thumbPreview || youtubeAutoThumb}
-                          alt="YouTube thumbnail preview"
-                          style={{
-                            width: "100%",
-                            maxHeight: 240,
-                            aspectRatio: "16 / 9",
-                            objectFit: "cover",
-                            display: "block"
-                          }}
-                        />
-                        <div
-                          style={{
-                            padding: "8px 10px",
-                            fontSize: 12,
-                            color: "#c4b5fd",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            flexWrap: "wrap"
-                          }}
-                        >
-                          <span>Video ID: <strong>{youtubeVideoId}</strong></span>
-                          <span>{isYouTubeShortsUrl(youtubeUrl) ? "Detected: Short" : "Detected: Video"}</span>
-                        </div>
-                      </div>
                     )}
                   </div>
                 ) : (
-                  <>
-                    {/* Live Video Preview Player at top */}
-                    {videoPreview && (
-                      <div style={{
-                        position: "relative",
-                        marginBottom: 14,
-                        background: "#09090f",
-                        borderRadius: 12,
-                        overflow: "hidden",
-                        border: "1px solid #39394b",
-                        display: "flex",
-                        justifyContent: "center"
-                      }}>
-                        <video
-                          src={videoPreview}
-                          poster={thumbPreview || undefined}
-                          controls
-                          playsInline
-                          preload="metadata"
-                          style={{
-                            width: "100%",
-                            maxWidth: uploadKind === "short" ? 240 : "100%",
-                            maxHeight: uploadKind === "short" ? 360 : 300,
-                            aspectRatio: uploadKind === "short" ? "9 / 16" : "16 / 9",
-                            objectFit: "contain",
-                            display: "block",
-                            background: "#000"
-                          }}
-                        />
-                        {!busy && (
-                          <button
-                            type="button"
-                            onClick={clearVideo}
-                            aria-label="Remove video"
-                            style={{
-                              ...button,
-                              margin: 0,
-                              padding: "4px 10px",
-                              fontSize: 12,
-                              background: "rgba(15,15,20,0.82)",
-                              position: "absolute",
-                              top: 8,
-                              right: 8
-                            }}
-                          >
-                            ✕ Change
-                          </button>
-                        )}
-                      </div>
-                    )}
-
+                  <div style={{ marginBottom: 14 }}>
                     <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginBottom: 6 }}>
-                      Video File (MP4 / WebM / MOV, max 20 MB · short clips only)
+                      Video File (MP4 / WebM / MOV, max 20 MB)
                     </label>
                     <input
                       ref={fileRef}
@@ -5402,63 +5575,32 @@ export default function App() {
                       style={{ width: "100%", color: "#ddd", fontSize: 13 }}
                       onChange={e => onPickVideo(e.target.files?.[0] || null)}
                     />
+                    <p style={{ color: "#a1a1aa", fontSize: 11.5, margin: "6px 0 0" }}>
+                      Paste a video link or upload a file to preview and publish.
+                    </p>
                     {file && (
-                      <p style={{ color: "#c4b5fd", fontSize: 12, margin: "6px 0 0" }}>
-                        Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)
-                      </p>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
+                        <p style={{ color: "#c4b5fd", fontSize: 12, margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)
+                        </p>
+                        {!busy && (
+                          <button
+                            type="button"
+                            onClick={clearVideo}
+                            style={{ background: "none", border: 0, color: "#fca5a5", fontSize: 12, cursor: "pointer", flex: "none" }}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
                     )}
-                  </>
-                )}
-
-                <label style={{ display: "block", fontSize: 13, color: "#d4d4d8", marginTop: 14, marginBottom: 6 }}>
-                  Thumbnail Image (Optional — JPG / PNG / WebP, max 5 MB)
-                </label>
-                <input
-                  ref={thumbRef}
-                  type="file"
-                  accept="image/*"
-                  disabled={busy}
-                  style={{ width: "100%", color: "#ddd", fontSize: 13 }}
-                  onChange={e => onPickThumb(e.target.files?.[0] || null)}
-                />
-                {thumbPreview && (
-                  <div style={{ marginTop: 10, position: "relative", display: "inline-block" }}>
-                    <img
-                      src={thumbPreview}
-                      alt="Thumbnail preview"
-                      style={{
-                        maxWidth: uploadKind === "short" ? 140 : 260,
-                        width: "100%",
-                        aspectRatio: uploadKind === "short" ? "9 / 16" : "16 / 9",
-                        objectFit: "cover",
-                        borderRadius: 10,
-                        border: "1px solid #39394b",
-                        display: "block"
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={clearThumb}
-                      style={{
-                        ...button,
-                        margin: 0,
-                        padding: "4px 9px",
-                        fontSize: 12,
-                        background: "#30303d",
-                        position: "absolute",
-                        top: 6,
-                        right: 6
-                      }}
-                    >
-                      ✕
-                    </button>
                   </div>
                 )}
 
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "stretch", marginTop: 14 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
                   <input
-                    style={{ ...input, marginTop: 0, flex: "1 1 220px" }}
-                    placeholder={uploadKind === "short" ? "Short Title" : "Video Title"}
+                    style={{ ...input, marginTop: 0 }}
+                    placeholder={uploadKind === "short" ? "Short Title or keywords" : "Video Title or keywords"}
                     value={title}
                     disabled={busy}
                     onChange={e => setTitle(e.target.value)}
@@ -5466,13 +5608,19 @@ export default function App() {
                   <button
                     type="button"
                     style={{
-                      ...button, margin: 0, whiteSpace: "nowrap",
-                      background: "#30303d", border: "1px solid #8b5cf6",
+                      ...button,
+                      margin: 0,
+                      width: "100%",
+                      background: "linear-gradient(90deg, #27203f 0%, #312554 100%)",
+                      border: "1px solid #7C3AED",
+                      color: "#f4f4f5",
+                      fontSize: 13,
+                      fontWeight: 700,
                       opacity: aiBusy ? 0.6 : 1
                     }}
                     disabled={aiBusy || busy}
                     onClick={runUploadAI}>
-                    {aiBusy ? "✨ ..." : "✨ AI Auto-Chapters & Tags"}
+                    {aiBusy ? "✨ Generating..." : "✨ AI Generate Viral Title, Description & Tags"}
                   </button>
                 </div>
 
