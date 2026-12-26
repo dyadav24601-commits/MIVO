@@ -1071,6 +1071,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               src={src}
               poster={poster}
               playsInline
+              preload="metadata"
               autoPlay={autoPlay}
               className="yt-mini-video"
             />
@@ -1175,7 +1176,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               playsInline
               autoPlay={autoPlay}
               loop={loopVideo}
-              preload="auto"
+              preload="metadata"
               aria-label={title || "Video player"}
               style={{
                 position: "absolute",

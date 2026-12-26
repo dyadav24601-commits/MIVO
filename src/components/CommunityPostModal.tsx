@@ -113,6 +113,7 @@ export default function CommunityPostModal({
           .from("videos")
           .upload(path, imageFile, {
             contentType: imageFile.type || "image/jpeg",
+            cacheControl: "31536000",
             upsert: false
           });
 

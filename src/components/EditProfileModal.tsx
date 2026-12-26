@@ -186,7 +186,7 @@ export default function EditProfileModal({
         const path = `${userId}/avatar-${Date.now()}.${ext}`;
         const { error: uploadErr } = await supabase.storage
           .from("avatars")
-          .upload(path, avatarFile, { upsert: true, contentType: avatarFile.type });
+          .upload(path, avatarFile, { upsert: true, contentType: avatarFile.type, cacheControl: "31536000" });
 
         if (uploadErr) {
           setMsg(`Profile photo upload error: ${uploadErr.message}`);
@@ -203,7 +203,7 @@ export default function EditProfileModal({
         const path = `${userId}/banner-${Date.now()}.${ext}`;
         const { error: uploadErr } = await supabase.storage
           .from("avatars")
-          .upload(path, bannerFile, { upsert: true, contentType: bannerFile.type });
+          .upload(path, bannerFile, { upsert: true, contentType: bannerFile.type, cacheControl: "31536000" });
 
         if (uploadErr) {
           if (newlyUploaded.length > 0) {

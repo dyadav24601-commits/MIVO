@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { extractYouTubeVideoId, resolveCleanThumbnail } from "../lib/youtube";
+import { resolveCleanThumbnail } from "../lib/youtube";
 
 export function MivoThumbFallback({
   title,
@@ -81,7 +81,7 @@ export function SmartCardThumb({
   aspectRatio,
   eager = false,
   compact = false,
-  onDuration
+  onDuration: _onDuration
 }: {
   videoId?: string;
   videoUrl: string;
@@ -94,7 +94,6 @@ export function SmartCardThumb({
 }) {
   const [failed, setFailed] = useState(false);
   const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(thumbnailUrl, videoUrl);
-  const isYt = Boolean(extractYouTubeVideoId(videoUrl));
 
   useEffect(() => {
     setFailed(false);
@@ -121,20 +120,6 @@ export function SmartCardThumb({
             setFailed(true);
           }
         }}
-        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
-      />
-    );
-  }
-
-  if (!isYt && videoUrl && !failed) {
-    return (
-      <video
-        src={`${videoUrl}#t=0.5`}
-        preload="metadata"
-        muted
-        playsInline
-        onLoadedMetadata={e => onDuration?.(e.currentTarget.duration || 0)}
-        onError={() => setFailed(true)}
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
       />
     );

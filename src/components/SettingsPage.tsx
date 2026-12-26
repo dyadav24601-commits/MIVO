@@ -270,7 +270,7 @@ export default function SettingsPage({
         const path = `${userId}/feedback/${Date.now()}-${safeName}`;
         const { error: upErr } = await supabase.storage
           .from("videos")
-          .upload(path, fbFile, { contentType: fbFile.type || "image/png", upsert: false });
+          .upload(path, fbFile, { contentType: fbFile.type || "image/png", cacheControl: "31536000", upsert: false });
         if (!upErr) {
           uploadedPath = path;
           const { data: pub } = supabase.storage.from("videos").getPublicUrl(path);

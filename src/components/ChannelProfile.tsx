@@ -6,7 +6,6 @@ import {
   getCachedDuration,
   saveCachedDuration,
   fetchYouTubeDuration,
-  probeDirectVideoDuration,
   persistDurationToSupabase
 } from "../lib/durations";
 import type { CommunityPost } from "./CommunityPostModal";
@@ -98,11 +97,9 @@ function ChannelVideoCard({
       setDur(known);
       return;
     }
+    if (!ytId) return;
     let cancelled = false;
-    const loader = ytId
-      ? fetchYouTubeDuration(ytId)
-      : probeDirectVideoDuration(video.video_url);
-    loader.then(secs => {
+    fetchYouTubeDuration(ytId).then(secs => {
       if (cancelled || secs <= 0) return;
       setDur(secs);
       saveCachedDuration(video.id, secs, ytId);
@@ -248,42 +245,10 @@ export default function ChannelProfile({
   }, [currentUserId, channelId, postsRefreshKey]);
 
   const channelVideos = videos.filter(v => v.user_id === channelId);
-  const [durationsMap, setDurationsMap] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    const candidates = channelVideos.filter(
-      v => v.is_short && durationsMap[v.id] === undefined && v.video_url
-    );
-    if (candidates.length === 0) return;
-
-    let cancelled = false;
-    candidates.forEach(v => {
-      const probe = document.createElement("video");
-      probe.preload = "metadata";
-      probe.muted = true;
-      probe.onloadedmetadata = () => {
-        const d = Number.isFinite(probe.duration) ? probe.duration : 0;
-        if (!cancelled) {
-          setDurationsMap(prev => (prev[v.id] === d ? prev : { ...prev, [v.id]: d }));
-        }
-        probe.src = "";
-      };
-      probe.onerror = () => {
-        if (!cancelled) {
-          setDurationsMap(prev => (prev[v.id] === 0 ? prev : { ...prev, [v.id]: 0 }));
-        }
-      };
-      probe.src = v.video_url;
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [channelId, channelVideos.length]);
-
   const isEffectiveShort = (v: ChannelVideo) => {
     if (!v.is_short) return false;
-    const dur = durationsMap[v.id];
+    const ytId = extractYouTubeVideoId(v.video_url);
+    const dur = Number(v.duration || 0) > 0 ? Number(v.duration) : getCachedDuration(v.id, ytId);
     if (typeof dur === "number" && dur > 60) return false;
     return true;
   };
