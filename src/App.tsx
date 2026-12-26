@@ -5689,7 +5689,7 @@ export default function App() {
         }
         .ai-full-btn:hover { filter:brightness(1.08); }
 
-        /* Autoplay Next toggle inside Up next header */
+        /* Watch player sticky wrapper (header is hidden while watching on all viewports) */
         .watch-player-wrap {
           position:sticky;
           top:env(safe-area-inset-top, 0px);
@@ -5697,11 +5697,6 @@ export default function App() {
           background-color:#000;
           width:100%;
           padding-top:0;
-        }
-        @media(min-width:769px) and (min-height:541px) {
-          .watch-player-wrap {
-            top:calc(56px + env(safe-area-inset-top, 0px));
-          }
         }
         .upnext-header-row {
           display:flex; align-items:center; justify-content:space-between;
@@ -6121,11 +6116,6 @@ export default function App() {
           top:env(safe-area-inset-top, 0px) !important;
           z-index:50 !important;
           background:#000000 !important;
-        }
-        @media(min-width:769px) and (min-height:541px) {
-          .watch-player-wrap {
-            top:calc(56px + env(safe-area-inset-top, 0px)) !important;
-          }
         }
         body.mivo-auto-fs .watch-player-wrap {
           position:fixed !important;

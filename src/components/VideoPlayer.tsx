@@ -185,8 +185,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [controlsVisible, setControlsVisible] = useState(true);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [autoLandscapeFs, setAutoLandscapeFs] = useState(false);
+    const [manualFs, setManualFs] = useState(false);
     const userDismissedLandscapeFsRef = useRef(false);
-    const effectiveFullscreen = isFullscreen || autoLandscapeFs;
+    const effectiveFullscreen = isFullscreen || autoLandscapeFs || manualFs;
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
     const [ytState, setYtState] = useState<number>(-1);
     const [curtainVisible, setCurtainVisible] = useState<boolean>(Boolean(youtubeId));
@@ -474,22 +475,30 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       };
     }, [minimized]);
 
-    // Elevate watch-player wrapper and lock background scroll while in auto-landscape fullscreen
+    // Elevate watch-player wrapper and lock background scroll while in auto-landscape or manual CSS fullscreen
     useEffect(() => {
       if (typeof document === "undefined") return;
-      const active = autoLandscapeFs && !minimized;
+      const active = (autoLandscapeFs || manualFs) && !minimized;
       if (active) {
         const prevOverflow = document.body.style.overflow;
         document.body.classList.add("mivo-auto-fs");
         document.body.style.overflow = "hidden";
+        const onEsc = (e: KeyboardEvent) => {
+          if (e.key === "Escape") {
+            setManualFs(false);
+            setAutoLandscapeFs(false);
+          }
+        };
+        window.addEventListener("keydown", onEsc);
         return () => {
+          window.removeEventListener("keydown", onEsc);
           document.body.classList.remove("mivo-auto-fs");
           document.body.style.overflow = prevOverflow;
         };
       }
       document.body.classList.remove("mivo-auto-fs");
       return undefined;
-    }, [autoLandscapeFs, minimized]);
+    }, [autoLandscapeFs, manualFs, minimized]);
 
     // YouTube IFrame postMessage listener
     useEffect(() => {
@@ -877,9 +886,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         window.innerHeight <= 540;
 
       try {
-        if (doc.fullscreenElement || doc.webkitFullscreenElement || autoLandscapeFs) {
+        if (doc.fullscreenElement || doc.webkitFullscreenElement || autoLandscapeFs || manualFs) {
           userDismissedLandscapeFsRef.current = isMobileLandscape;
           setAutoLandscapeFs(false);
+          setManualFs(false);
           if (doc.fullscreenElement || doc.webkitFullscreenElement) {
             if (doc.exitFullscreen) await doc.exitFullscreen();
             else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
@@ -887,22 +897,35 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           ori?.unlock?.();
         } else {
           userDismissedLandscapeFsRef.current = false;
-          if (container.requestFullscreen) {
-            await container.requestFullscreen();
-          } else if (container.webkitRequestFullscreen) {
-            await container.webkitRequestFullscreen();
-          } else if (!youtubeId && videoRef.current) {
-            const v = videoRef.current as HTMLVideoElement & {
-              webkitEnterFullscreen?: () => void;
-            };
-            v.webkitEnterFullscreen?.();
+          let nativeEntered = false;
+          try {
+            if (container.requestFullscreen) {
+              await container.requestFullscreen();
+              nativeEntered = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+            } else if (container.webkitRequestFullscreen) {
+              await container.webkitRequestFullscreen();
+              nativeEntered = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+            } else if (!youtubeId && videoRef.current) {
+              const v = videoRef.current as HTMLVideoElement & {
+                webkitEnterFullscreen?: () => void;
+              };
+              if (v.webkitEnterFullscreen) {
+                v.webkitEnterFullscreen();
+                nativeEntered = true;
+              }
+            }
+          } catch {
+            nativeEntered = false;
+          }
+          if (!nativeEntered) {
+            setManualFs(true);
           }
           if (ori?.lock) {
             ori.lock("landscape").catch(() => {});
           }
         }
       } catch {
-        // Fullscreen may be blocked by browser policy
+        setManualFs(prev => !prev);
       }
       if (isCurrentlyPlaying()) scheduleHide();
     };
@@ -923,13 +946,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       const ori = (screen as Screen & {
         orientation?: { unlock?: () => void };
       }).orientation;
-      if (isFullscreen || autoLandscapeFs) {
+      if (isFullscreen || autoLandscapeFs || manualFs) {
         const isMobileLandscape =
           typeof window !== "undefined" &&
           window.innerWidth > window.innerHeight &&
           window.innerHeight <= 540;
         userDismissedLandscapeFsRef.current = isMobileLandscape;
         setAutoLandscapeFs(false);
+        setManualFs(false);
         const doc = document as Document & {
           webkitFullscreenElement?: Element;
           webkitExitFullscreen?: () => Promise<void>;
@@ -1160,16 +1184,16 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           ref={containerRef}
           className={`yt-player${effectiveFullscreen ? " is-fs" : ""}`}
           style={{
-            position: autoLandscapeFs && !minimized ? "fixed" : "relative",
-            inset: autoLandscapeFs && !minimized ? 0 : undefined,
+            position: (autoLandscapeFs || manualFs) && !minimized ? "fixed" : "relative",
+            inset: (autoLandscapeFs || manualFs) && !minimized ? 0 : undefined,
             display: effectiveFullscreen ? "flex" : "block",
             alignItems: effectiveFullscreen ? "center" : undefined,
             justifyContent: effectiveFullscreen ? "center" : undefined,
-            width: autoLandscapeFs && !minimized ? "100vw" : "100%",
-            maxWidth: autoLandscapeFs && !minimized ? "none" : "100vw",
+            width: (autoLandscapeFs || manualFs) && !minimized ? "100vw" : "100%",
+            maxWidth: (autoLandscapeFs || manualFs) && !minimized ? "none" : "100vw",
             aspectRatio: effectiveFullscreen ? undefined : "16 / 9",
             height: effectiveFullscreen ? "100dvh" : undefined,
-            zIndex: autoLandscapeFs && !minimized ? 9999 : undefined,
+            zIndex: (autoLandscapeFs || manualFs) && !minimized ? 9999 : undefined,
             background: "#000",
             overflow: "hidden",
             userSelect: "none",
