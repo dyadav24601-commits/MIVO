@@ -143,13 +143,46 @@ function safeUrlHost(url: string): string {
   }
 }
 
-function safeUpstreamHint(status: number, bodyText: string): string {
+function safeUpstreamInfo(status: number, bodyText: string): { hint: string; code: string | null } {
+  let code: string | null = null;
+  try {
+    const parsed = JSON.parse(bodyText) as { code?: unknown; error_code?: unknown };
+    const rawCode = typeof parsed?.code === "string"
+      ? parsed.code
+      : typeof parsed?.error_code === "string"
+        ? parsed.error_code
+        : "";
+    if (/^[A-Za-z0-9_-]{2,48}$/.test(rawCode)) code = rawCode;
+  } catch {
+    // Non-JSON upstream error
+  }
   const lower = bodyText.toLowerCase();
-  if (status === 401 || lower.includes("invalid api key") || lower.includes("jwt")) return "invalid_api_key";
-  if (status === 403 || lower.includes("permission denied")) return "permission_denied";
-  if (status === 404 || lower.includes("could not find")) return "url_or_table_not_found";
-  if (status >= 500) return "supabase_upstream_error";
-  return "upstream_rejected";
+  if (lower.includes("forbidden use of secret api key in browser")) {
+    return { hint: "secret_key_in_browser", code };
+  }
+  if (lower.includes("permission denied for schema")) {
+    return { hint: "schema_permission_denied", code };
+  }
+  if (lower.includes("permission denied for table") || lower.includes("permission denied for relation")) {
+    return { hint: "table_permission_denied", code };
+  }
+  if (lower.includes("row-level security")) {
+    return { hint: "rls_denied", code };
+  }
+  if (lower.includes("quota") || lower.includes("exceeding") || lower.includes("paused") || lower.includes("billing")) {
+    return { hint: "quota_or_paused", code };
+  }
+  if (lower.includes("invalid api key") || status === 401 || lower.includes("jwt")) {
+    return { hint: "invalid_api_key", code };
+  }
+  if (status === 403) {
+    return { hint: "permission_denied_other", code };
+  }
+  if (status === 404 || lower.includes("could not find")) {
+    return { hint: "url_or_table_not_found", code };
+  }
+  if (status >= 500) return { hint: "supabase_upstream_error", code };
+  return { hint: "upstream_rejected", code };
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
@@ -182,6 +215,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const serviceHeaders: Record<string, string> = {
     apikey: serviceKey,
     "Content-Type": "application/json",
+    "User-Agent": "mivo-vercel-api/1.0",
     ...(isLegacyJwt ? { Authorization: `Bearer ${serviceKey}` } : {})
   };
 
@@ -211,7 +245,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       const userRes = await fetch(`${baseUrl}/auth/v1/user`, {
         headers: {
           apikey: serviceKey,
-          Authorization: `Bearer ${bearerToken}`
+          Authorization: `Bearer ${bearerToken}`,
+          "User-Agent": "mivo-vercel-api/1.0"
         }
       });
       if (!userRes.ok) {
@@ -230,10 +265,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       );
       if (!videoRes.ok) {
         const errBody = await videoRes.text().catch(() => "");
-        const hint = safeUpstreamHint(videoRes.status, errBody);
+        const { hint, code } = safeUpstreamInfo(videoRes.status, errBody);
         console.error("[analytics] GET video ownership check failed", {
           upstreamStatus: videoRes.status,
           hint,
+          code,
           keyKind,
           urlHost,
           urlTrimmed: urlEnv.changed,
@@ -243,6 +279,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           error: "Could not verify video ownership.",
           upstreamStatus: videoRes.status,
           hint,
+          code,
           keyKind
         });
       }
@@ -261,10 +298,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       );
       if (!eventsRes.ok) {
         const errBody = await eventsRes.text().catch(() => "");
-        const hint = safeUpstreamHint(eventsRes.status, errBody);
+        const { hint, code } = safeUpstreamInfo(eventsRes.status, errBody);
         console.error("[analytics] GET events query failed", {
           upstreamStatus: eventsRes.status,
           hint,
+          code,
           keyKind,
           urlHost
         });
@@ -272,6 +310,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           error: "Could not load analytics data right now.",
           upstreamStatus: eventsRes.status,
           hint,
+          code,
           keyKind
         });
       }
@@ -372,10 +411,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     );
     if (!videoCheck.ok) {
       const errBody = await videoCheck.text().catch(() => "");
-      const hint = safeUpstreamHint(videoCheck.status, errBody);
+      const { hint, code } = safeUpstreamInfo(videoCheck.status, errBody);
       console.error("[analytics] POST video verify failed", {
         upstreamStatus: videoCheck.status,
         hint,
+        code,
         keyKind,
         urlHost,
         urlTrimmed: urlEnv.changed,
@@ -385,6 +425,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         error: "Failed to verify video.",
         upstreamStatus: videoCheck.status,
         hint,
+        code,
         keyKind
       });
     }

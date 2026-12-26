@@ -180,6 +180,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const serviceHeaders: Record<string, string> = {
     apikey: serviceKey,
     "Content-Type": "application/json",
+    "User-Agent": "mivo-vercel-api/1.0",
     ...(isLegacyJwt ? { Authorization: `Bearer ${serviceKey}` } : {})
   };
 
@@ -189,7 +190,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     const userRes = await fetch(`${baseUrl}/auth/v1/user`, {
       headers: {
         apikey: serviceKey,
-        Authorization: `Bearer ${bearerToken}`
+        Authorization: `Bearer ${bearerToken}`,
+        "User-Agent": "mivo-vercel-api/1.0"
       }
     });
     if (!userRes.ok) {
