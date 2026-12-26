@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { resolveCleanThumbnail } from "../lib/youtube";
+import { extractYouTubeVideoId, resolveCleanThumbnail } from "../lib/youtube";
+import {
+  autoHealVideoThumbnail,
+  getHealedThumbnailUrl,
+  subscribeThumbnailHealed
+} from "../lib/thumbnails";
 
 export function MivoThumbFallback({
   title,
@@ -73,10 +78,45 @@ export function MivoThumbFallback({
   );
 }
 
+export function ThumbLoadingBox({
+  compact = false,
+  aspectRatio
+}: {
+  compact?: boolean;
+  aspectRatio?: string;
+}) {
+  return (
+    <div
+      aria-label="Loading thumbnail"
+      style={{
+        width: "100%",
+        height: "100%",
+        aspectRatio,
+        background: "linear-gradient(135deg, #18181B 0%, #27272A 50%, #18181B 100%)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        overflow: "hidden"
+      }}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width={compact ? 16 : 26}
+        height={compact ? 16 : 26}
+        fill="rgba(255,255,255,0.28)"
+        aria-hidden="true"
+      >
+        <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" />
+      </svg>
+    </div>
+  );
+}
+
 export function SmartCardThumb({
   videoId,
   videoUrl,
   thumbnailUrl,
+  ownerUserId,
   title,
   aspectRatio,
   eager = false,
@@ -86,6 +126,7 @@ export function SmartCardThumb({
   videoId?: string;
   videoUrl: string;
   thumbnailUrl?: string | null;
+  ownerUserId?: string | null;
   title: string;
   aspectRatio?: string;
   eager?: boolean;
@@ -93,11 +134,51 @@ export function SmartCardThumb({
   onDuration?: (dur: number) => void;
 }) {
   const [failed, setFailed] = useState(false);
-  const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(thumbnailUrl, videoUrl);
+  const [healedUrl, setHealedUrl] = useState<string | null>(() => getHealedThumbnailUrl(videoId));
+  const [healFailed, setHealFailed] = useState(false);
+
+  const isYt = Boolean(extractYouTubeVideoId(videoUrl));
+  const { src: rawThumb, fallback: thumbFallback } = resolveCleanThumbnail(thumbnailUrl, videoUrl);
+  const thumb = rawThumb || healedUrl || null;
 
   useEffect(() => {
     setFailed(false);
+    setHealFailed(false);
+    setHealedUrl(getHealedThumbnailUrl(videoId));
   }, [videoId, videoUrl, thumbnailUrl]);
+
+  useEffect(() => {
+    if (!videoId) return;
+    return subscribeThumbnailHealed(videoId, url => {
+      setHealedUrl(url);
+      setFailed(false);
+      setHealFailed(false);
+    });
+  }, [videoId]);
+
+  useEffect(() => {
+    if (!videoId || !videoUrl || isYt) return;
+    if (rawThumb && !failed) return;
+    if (healedUrl && !failed) return;
+    let cancelled = false;
+    void autoHealVideoThumbnail({
+      videoId,
+      videoUrl,
+      ownerUserId,
+      seekSeconds: 0.5
+    }).then(url => {
+      if (cancelled) return;
+      if (url) {
+        setHealedUrl(url);
+        setFailed(false);
+      } else {
+        setHealFailed(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [videoId, videoUrl, ownerUserId, isYt, rawThumb, healedUrl, failed]);
 
   if (thumb && !failed) {
     return (
@@ -126,6 +207,10 @@ export function SmartCardThumb({
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
       />
     );
+  }
+
+  if (!isYt && videoUrl && !healFailed) {
+    return <ThumbLoadingBox compact={compact} aspectRatio={aspectRatio} />;
   }
 
   return <MivoThumbFallback title={title} compact={compact} aspectRatio={aspectRatio} />;

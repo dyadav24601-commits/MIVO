@@ -119,6 +119,7 @@ function ChannelVideoCard({
           videoId={video.id}
           videoUrl={video.video_url}
           thumbnailUrl={video.thumbnail_url}
+          ownerUserId={video.user_id}
           title={video.title}
           onDuration={d => {
             if (d > 0) {
@@ -841,6 +842,7 @@ export default function ChannelProfile({
                     videoId={v.id}
                     videoUrl={v.video_url}
                     thumbnailUrl={v.thumbnail_url}
+                    ownerUserId={v.user_id}
                     title={v.title}
                   />
                   <div className="shelftitle">

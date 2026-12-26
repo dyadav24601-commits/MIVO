@@ -26,7 +26,7 @@ import VoiceSearchModal, {
   MicIcon,
   isVoiceSearchSupported
 } from "./components/VoiceSearchModal";
-import { MivoThumbFallback, SmartCardThumb } from "./components/VideoThumbFallback";
+import { MivoThumbFallback, SmartCardThumb, ThumbLoadingBox } from "./components/VideoThumbFallback";
 import {
   getCachedDuration,
   saveCachedDuration,
@@ -36,7 +36,15 @@ import {
   markDurationColumnMissing,
   isDurationColumnMissingError
 } from "./lib/durations";
-import { captureVideoThumbnailBlob } from "./lib/thumbnails";
+import {
+  autoHealVideoThumbnail,
+  backfillMissingThumbnails,
+  captureVideoThumbnailBlob,
+  getHealedThumbnailUrl,
+  setActiveThumbnailUserId,
+  subscribeAnyThumbnailHealed,
+  subscribeThumbnailHealed
+} from "./lib/thumbnails";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -426,15 +434,19 @@ function FeedCard({
 
   const [dur, setDur] = useState<number>(knownDur);
   const [imgFailed, setImgFailed] = useState(false);
+  const [healedThumb, setHealedThumb] = useState<string | null>(() => getHealedThumbnailUrl(video.id));
+  const [healFailed, setHealFailed] = useState(false);
 
   const { src: cleanThumbSrc, fallback: cleanThumbFallback } = resolveCleanThumbnail(
     video.thumbnail_url,
     video.video_url
   );
-  const resolvedThumb = cleanThumbSrc || null;
+  const resolvedThumb = cleanThumbSrc || healedThumb || null;
 
   useEffect(() => {
     setImgFailed(false);
+    setHealFailed(false);
+    setHealedThumb(getHealedThumbnailUrl(video.id));
     const nextDur = Number(video.duration || 0) > 0
       ? Math.round(Number(video.duration))
       : getCachedDuration(video.id, ytId);
@@ -456,6 +468,38 @@ function FeedCard({
       cancelled = true;
     };
   }, [video.id, video.thumbnail_url, video.video_url, video.duration, ytId]);
+
+  useEffect(() => {
+    return subscribeThumbnailHealed(video.id, url => {
+      setHealedThumb(url);
+      setImgFailed(false);
+      setHealFailed(false);
+    });
+  }, [video.id]);
+
+  useEffect(() => {
+    if (ytId || !video.video_url) return;
+    if (cleanThumbSrc && !imgFailed) return;
+    if (healedThumb && !imgFailed) return;
+    let cancelled = false;
+    void autoHealVideoThumbnail({
+      videoId: video.id,
+      videoUrl: video.video_url,
+      ownerUserId: video.user_id,
+      seekSeconds: 0.5
+    }).then(url => {
+      if (cancelled) return;
+      if (url) {
+        setHealedThumb(url);
+        setImgFailed(false);
+      } else {
+        setHealFailed(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [video.id, video.video_url, video.user_id, ytId, cleanThumbSrc, healedThumb, imgFailed]);
 
   // One-shot impression analytics
   useEffect(() => {
@@ -482,7 +526,7 @@ function FeedCard({
         ref={boxRef}
         className="feedthumb"
         style={{
-          background: "linear-gradient(135deg, #6D28D9 0%, #4F46E5 55%, #312E81 100%)",
+          background: "#18181B",
           borderRadius: 12,
           overflow: "hidden"
         }}
@@ -513,6 +557,8 @@ function FeedCard({
               }
             }}
           />
+        ) : !ytId && video.video_url && !healFailed ? (
+          <ThumbLoadingBox />
         ) : (
           <MivoThumbFallback title={video.title} />
         )}
@@ -649,6 +695,7 @@ function Shelf({ shorts, onOpen, onViewAll, onMore, title = "MIVO Shorts" }: {
               videoId={v.id}
               videoUrl={v.video_url}
               thumbnailUrl={v.thumbnail_url}
+              ownerUserId={v.user_id}
               title={v.title}
             />
             <span
@@ -883,15 +930,21 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   });
   const [pulseIcon, setPulseIcon] = useState<"play" | "pause" | null>(null);
   const [thumbFailed, setThumbFailed] = useState(false);
+  const [healedThumb, setHealedThumb] = useState<string | null>(() => getHealedThumbnailUrl(video.id));
+  const [healFailed, setHealFailed] = useState(false);
+  const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const ytId = extractYouTubeVideoId(video.video_url);
-  const { src: ytThumb, fallback: ytThumbFallback } = resolveCleanThumbnail(video.thumbnail_url, video.video_url);
+  const { src: rawYtThumb, fallback: ytThumbFallback } = resolveCleanThumbnail(video.thumbnail_url, video.video_url);
+  const ytThumb = rawYtThumb || healedThumb || null;
 
   useEffect(() => {
     setCurTime(0);
     const raw = Number(video.duration || 0);
     setDur(Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0);
     setThumbFailed(false);
+    setHealFailed(false);
+    setHealedThumb(getHealedThumbnailUrl(video.id));
     ytPlayingRef.current = true;
     const v = vid.current;
     if (!v) return;
@@ -1053,12 +1106,23 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           height: "100%",
           objectFit: "cover",
           background: "#000",
-          display: "block"
+          display: "block",
+          pointerEvents: "none"
         }}
       />
+    ) : !ytId && video.video_url && !healFailed ? (
+      <ThumbLoadingBox />
     ) : (
       <MivoThumbFallback title={video.title} />
     );
+
+  useEffect(() => {
+    return subscribeThumbnailHealed(video.id, url => {
+      setHealedThumb(url);
+      setThumbFailed(false);
+      setHealFailed(false);
+    });
+  }, [video.id]);
 
   return (
     <div className="shortitem">
@@ -1071,7 +1135,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 height: "100%",
                 overflow: "hidden",
                 background: "#000",
-                position: "relative"
+                position: "relative",
+                pointerEvents: "none"
               }}
             >
               <iframe
@@ -1110,7 +1175,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           <video
             ref={vid}
             src={video.video_url}
-            poster={video.thumbnail_url || undefined}
+            poster={video.thumbnail_url || healedThumb || undefined}
             loop
             playsInline
             preload={preloadMode}
@@ -1119,11 +1184,23 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               height: "100%",
               objectFit: "contain",
               background: "#000",
-              display: "block"
+              display: "block",
+              pointerEvents: "none"
             }}
             onLoadedMetadata={e => {
               const d = e.currentTarget.duration;
               if (Number.isFinite(d) && d > 0) setDur(d);
+              if (!video.thumbnail_url && !healedThumb && !healFailed) {
+                void autoHealVideoThumbnail({
+                  videoId: video.id,
+                  videoUrl: video.video_url,
+                  ownerUserId: video.user_id,
+                  seekSeconds: 0.5
+                }).then(url => {
+                  if (url) setHealedThumb(url);
+                  else setHealFailed(true);
+                });
+              }
             }}
             onTimeUpdate={e => {
               const v = e.currentTarget;
@@ -1135,11 +1212,34 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           renderPosterFallback()
         )}
 
-        {/* Transparent touch-capture overlay: vertical swipes pass straight to scroll-snap container, tap toggles Play/Pause */}
+        {/* Transparent touch-capture overlay: never calls preventDefault so vertical swipes scroll smoothly; tap toggles Play/Pause */}
         {active && !clearScreen && (
           <div
             aria-label="Toggle Play or Pause"
-            onClick={tap}
+            onTouchStart={e => {
+              if (e.touches.length !== 1) return;
+              tapTouchRef.current = {
+                x: e.touches[0].clientX,
+                y: e.touches[0].clientY,
+                moved: false
+              };
+            }}
+            onTouchMove={e => {
+              const st = tapTouchRef.current;
+              if (!st || e.touches.length !== 1) return;
+              if (
+                Math.abs(e.touches[0].clientY - st.y) > 10 ||
+                Math.abs(e.touches[0].clientX - st.x) > 10
+              ) {
+                st.moved = true;
+              }
+            }}
+            onClick={() => {
+              const st = tapTouchRef.current;
+              tapTouchRef.current = null;
+              if (st?.moved) return;
+              tap();
+            }}
             style={{
               position: "absolute",
               inset: 0,
@@ -4685,6 +4785,39 @@ export default function App() {
 
   const myVideos = userId ? videos.filter(v => v.user_id === userId) : [];
   const myTotalViews = myVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
+  const myMissingThumbCount = userId
+    ? myVideos.filter(
+        v =>
+          Boolean(v.video_url) &&
+          !extractYouTubeVideoId(v.video_url) &&
+          !v.thumbnail_url &&
+          !(/^https?:\/\//i.test(getHealedThumbnailUrl(v.id) || ""))
+      ).length
+    : 0;
+
+  useEffect(() => {
+    setActiveThumbnailUserId(userId || null);
+  }, [userId]);
+
+  useEffect(() => {
+    return subscribeAnyThumbnailHealed((videoId, url) => {
+      if (!/^https?:\/\//i.test(url)) return;
+      setVideos(prev =>
+        prev.map(v => (v.id === videoId && !v.thumbnail_url ? { ...v, thumbnail_url: url } : v))
+      );
+    });
+  }, []);
+
+  const handleBackfillThumbnails = async (
+    onProgress: (done: number, total: number, healed: number) => void
+  ) => {
+    if (!userId) return { total: 0, healed: 0, failed: 0 };
+    const res = await backfillMissingThumbnails(videos, userId, onProgress);
+    if (res.healed > 0) {
+      await loadVideos();
+    }
+    return res;
+  };
 
   const feedVideos = category === "Trending"
     ? [...filteredVideos].sort((a, b) => (b.views || 0) - (a.views || 0))
@@ -5382,10 +5515,9 @@ export default function App() {
           display:flex; flex-direction:column;
         }
         .shortscroll {
-          flex:1; min-height:0; height:100%; width:100%;
+          flex:1; min-height:0; height:100%; max-height:100dvh; width:100%;
           overflow-y:scroll; overflow-x:hidden;
           scroll-snap-type:y mandatory;
-          scroll-behavior:smooth;
           -webkit-overflow-scrolling:touch;
           touch-action:pan-y;
           overscroll-behavior-y:contain;
@@ -5393,11 +5525,13 @@ export default function App() {
         }
         .shortscroll::-webkit-scrollbar { display:none; }
         .shortitem {
-          height:100%; width:100%; flex-shrink:0;
+          height:100%; min-height:100%; width:100%;
+          flex:0 0 100%;
           scroll-snap-align:start;
           scroll-snap-stop:always;
           display:flex; justify-content:center; align-items:center;
           background:#000; padding:0; overflow:hidden;
+          touch-action:pan-y;
         }
         .shortbox {
           position:relative;
@@ -6520,7 +6654,7 @@ export default function App() {
           overflow-y:visible;
           -webkit-overflow-scrolling:touch;
         }
-        .is-watching, .watch-player-wrap, .yt-player, .shortsview, .shortitem, .shortbox, .yt-sheet {
+        .is-watching, .watch-player-wrap, .yt-player, .shortsview, .yt-sheet {
           overscroll-behavior-y:contain !important;
         }
         button, nav, .tabs, .tabs button, .bottomnav, .bottomnav button,
@@ -9554,6 +9688,8 @@ export default function App() {
           publicViews={myTotalViews}
           fmt={fmt}
           closeInfoRef={closeEarnInfoRef}
+          missingThumbCount={myMissingThumbCount}
+          onBackfillThumbnails={userId ? handleBackfillThumbnails : undefined}
           onClose={() => setShowMonetization(false)}
         />
       )}
@@ -9576,6 +9712,8 @@ export default function App() {
             fmt={fmt}
             subscriberCount={mySubCount}
             onOpenMonetization={openMonetization}
+            missingThumbCount={myMissingThumbCount}
+            onBackfillThumbnails={handleBackfillThumbnails}
             canInstallApp={pwa.canInstall}
             onInstallApp={pwa.promptInstall}
             iosInstallHint={pwa.iosHintOpen}

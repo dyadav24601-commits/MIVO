@@ -7,6 +7,10 @@ type Props = {
   fmt: (n: number) => string;
   onClose: () => void;
   closeInfoRef?: React.MutableRefObject<(() => boolean) | null>;
+  missingThumbCount?: number;
+  onBackfillThumbnails?: (
+    onProgress: (done: number, total: number, healed: number) => void
+  ) => Promise<{ total: number; healed: number; failed: number }>;
 };
 
 const SUB_GOAL = 100;
@@ -86,12 +90,42 @@ export default function MonetizationDashboard({
   publicViews,
   fmt,
   onClose,
-  closeInfoRef
+  closeInfoRef,
+  missingThumbCount = 0,
+  onBackfillThumbnails
 }: Props) {
   const storageKey = userId ? `mivo_partner_app_${userId}` : "";
   const [selectedCard, setSelectedCard] = useState<EarnCard | null>(null);
+  const [backfillBusy, setBackfillBusy] = useState(false);
+  const [backfillStatus, setBackfillStatus] = useState("");
   const selectedCardRef = useRef<EarnCard | null>(null);
   selectedCardRef.current = selectedCard;
+
+  const runThumbBackfill = async () => {
+    if (!onBackfillThumbnails || backfillBusy) return;
+    setBackfillBusy(true);
+    setBackfillStatus("Scanning videos...");
+    try {
+      const res = await onBackfillThumbnails((done, total, healed) => {
+        setBackfillStatus(
+          total === 0
+            ? "All thumbnails are up to date."
+            : `Generating ${done}/${total}... (${healed} saved)`
+        );
+      });
+      if (res.total === 0) {
+        setBackfillStatus("All your videos already have thumbnails.");
+      } else if (res.failed === 0) {
+        setBackfillStatus(`✓ Saved ${res.healed} permanent thumbnail${res.healed === 1 ? "" : "s"} (<40 KB JPEG).`);
+      } else {
+        setBackfillStatus(`Saved ${res.healed}/${res.total} thumbnails (${res.failed} could not be saved).`);
+      }
+    } catch {
+      setBackfillStatus("Could not generate thumbnails right now.");
+    } finally {
+      setBackfillBusy(false);
+    }
+  };
 
   const openInfoModal = (card: EarnCard) => {
     setSelectedCard(card);
@@ -291,6 +325,56 @@ export default function MonetizationDashboard({
             Turn your passion into income with the MIVO Creator Partner Program
           </p>
         </section>
+
+        {/* Generate Missing Thumbnails (One-Click Backfill) */}
+        {onBackfillThumbnails && (
+          <section
+            style={{
+              background: "#FAF8FF",
+              border: "1px solid #DDD6FE",
+              borderRadius: 14,
+              padding: "14px",
+              marginBottom: 20,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap"
+            }}
+          >
+            <div style={{ minWidth: 0, flex: "1 1 200px" }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                Thumbnails Optimizer
+              </div>
+              <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2, lineHeight: 1.4 }}>
+                {backfillStatus
+                  ? backfillStatus
+                  : missingThumbCount > 0
+                  ? `${missingThumbCount} uploaded video${missingThumbCount === 1 ? "" : "s"} missing a saved JPEG thumbnail.`
+                  : "All your uploaded videos have permanent JPEG thumbnails."}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={backfillBusy}
+              onClick={() => void runThumbBackfill()}
+              style={{
+                flex: "none",
+                background: backfillBusy ? "#DDD6FE" : "#6D28D9",
+                color: backfillBusy ? "#4C1D95" : "#FFFFFF",
+                border: 0,
+                borderRadius: 999,
+                padding: "8px 14px",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: backfillBusy ? "wait" : "pointer",
+                whiteSpace: "nowrap"
+              }}
+            >
+              {backfillBusy ? "Generating..." : "Generate Missing Thumbnails"}
+            </button>
+          </section>
+        )}
 
         {/* Ways to Earn (Locked Feature Cards) */}
         <section style={{ marginBottom: 22 }}>

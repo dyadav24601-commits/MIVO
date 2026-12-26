@@ -37,6 +37,10 @@ type Props = {
   onInstallApp?: () => void;
   iosInstallHint?: boolean;
   onOpenVoiceSearch?: () => void;
+  missingThumbCount?: number;
+  onBackfillThumbnails?: (
+    onProgress: (done: number, total: number, healed: number) => void
+  ) => Promise<{ total: number; healed: number; failed: number }>;
 };
 
 function cleanInitial(name: string): string {
@@ -60,6 +64,7 @@ function VideoThumb({
       videoId={video.id}
       videoUrl={video.video_url}
       thumbnailUrl={video.thumbnail_url}
+      ownerUserId={video.user_id}
       title={alt || video.title}
       aspectRatio={aspectRatio}
       compact={compact}
@@ -117,11 +122,35 @@ export default function YouProfileTab({
   canInstallApp = false,
   onInstallApp,
   iosInstallHint = false,
-  onOpenVoiceSearch
+  onOpenVoiceSearch,
+  missingThumbCount = 0,
+  onBackfillThumbnails
 }: Props) {
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [showLikedShortsList, setShowLikedShortsList] = useState(false);
   const [activeTab, setActiveTab] = useState<"videos" | "shorts" | "history" | "saved">("videos");
+  const [backfillBusy, setBackfillBusy] = useState(false);
+  const [backfillStatus, setBackfillStatus] = useState("");
+
+  const runThumbBackfill = async () => {
+    if (!onBackfillThumbnails || backfillBusy) return;
+    setBackfillBusy(true);
+    setBackfillStatus("Scanning...");
+    try {
+      const res = await onBackfillThumbnails((done, total, healed) => {
+        setBackfillStatus(total === 0 ? "All set!" : `${done}/${total} (${healed} saved)`);
+      });
+      if (res.total === 0) {
+        setBackfillStatus("All thumbnails up to date");
+      } else {
+        setBackfillStatus(`Saved ${res.healed}/${res.total} thumbnails`);
+      }
+    } catch {
+      setBackfillStatus("Failed — try again");
+    } finally {
+      setBackfillBusy(false);
+    }
+  };
 
   useEffect(() => {
     const sb = supabase;
@@ -583,10 +612,32 @@ export default function YouProfileTab({
         {/* VIDEOS TAB (default — uploaded long videos first) */}
         {activeTab === "videos" && (
           <div role="tabpanel" aria-label="Videos">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
               <span style={{ fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
                 Your Videos ({myLongVideos.length})
               </span>
+              {onBackfillThumbnails && (missingThumbCount > 0 || backfillStatus) && (
+                <button
+                  type="button"
+                  disabled={backfillBusy}
+                  onClick={() => void runThumbBackfill()}
+                  style={{
+                    background: backfillBusy ? "#EDE9FE" : "#6D28D9",
+                    color: backfillBusy ? "#4C1D95" : "#FFFFFF",
+                    border: 0,
+                    borderRadius: 999,
+                    padding: "5px 11px",
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: backfillBusy ? "wait" : "pointer",
+                    whiteSpace: "nowrap"
+                  }}
+                >
+                  {backfillBusy
+                    ? backfillStatus || "Generating..."
+                    : backfillStatus || `Generate Missing Thumbnails (${missingThumbCount})`}
+                </button>
+              )}
             </div>
             {myLongVideos.length === 0 ? (
               <div
