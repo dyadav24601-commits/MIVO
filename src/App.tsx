@@ -5302,7 +5302,7 @@ export default function App() {
           -webkit-tap-highlight-color:transparent;
         }
         .yt-player.is-fs {
-          aspect-ratio:auto; width:100vw; height:100dvh;
+          aspect-ratio:auto; width:100vw; height:100vh; height:100dvh;
           display:flex; align-items:center; justify-content:center;
         }
         .yt-player video,
@@ -5642,7 +5642,7 @@ export default function App() {
         /* Floating Mini-Player bar */
         .yt-mini-bar {
           position:fixed; left:8px; right:8px;
-          bottom:calc(62px + env(safe-area-inset-bottom, 0px));
+          bottom:calc(66px + env(safe-area-inset-bottom, 0px));
           height:60px; background:#191924;
           border:1px solid #35304a; border-radius:12px;
           display:flex; align-items:center; gap:10px;

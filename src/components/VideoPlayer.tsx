@@ -186,7 +186,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [autoLandscapeFs, setAutoLandscapeFs] = useState(false);
     const [manualFs, setManualFs] = useState(false);
+    const manualFsLockedRef = useRef(false);
     const userDismissedLandscapeFsRef = useRef(false);
+    const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+    const swipingRef = useRef(false);
+    const suppressClickRef = useRef(false);
+    const swipeDragYRef = useRef(0);
+    const [swipeDragY, setSwipeDragY] = useState(0);
+    const [isScrubbing, setIsScrubbing] = useState(false);
     const effectiveFullscreen = isFullscreen || autoLandscapeFs || manualFs;
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
     const [ytState, setYtState] = useState<number>(-1);
@@ -287,7 +294,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (isCurrentlyPlaying() && !scrubbingRef.current && !settingsOpenRef.current) {
           setControlsVisible(false);
         }
-      }, 2500);
+      }, 3000);
     }, [clearHideTimer, isCurrentlyPlaying]);
 
     const flashUnlockButton = useCallback(() => {
@@ -413,6 +420,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           (document as unknown as { webkitFullscreenElement?: Element })
             .webkitFullscreenElement;
         setIsFullscreen(Boolean(fsEl));
+        if (!fsEl && !manualFs) {
+          manualFsLockedRef.current = false;
+          const ori = (screen as Screen & { orientation?: { unlock?: () => void } }).orientation;
+          ori?.unlock?.();
+        }
       };
       document.addEventListener("fullscreenchange", onFsChange);
       document.addEventListener("webkitfullscreenchange", onFsChange);
@@ -420,10 +432,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         document.removeEventListener("fullscreenchange", onFsChange);
         document.removeEventListener("webkitfullscreenchange", onFsChange);
       };
-    }, []);
+    }, [manualFs]);
 
-    // Auto fullscreen when rotating a mobile device to landscape during video playback,
-    // and automatically return to normal watch layout when rotating back to portrait.
+    // Auto fullscreen when rotating a mobile device to landscape, and keep manual
+    // fullscreen / landscape lock active until the user explicitly exits fullscreen.
     useEffect(() => {
       if (typeof window === "undefined") return;
       const mq = window.matchMedia
@@ -431,6 +443,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         : null;
 
       const syncOrientation = () => {
+        if (minimized) {
+          setAutoLandscapeFs(false);
+          return;
+        }
+        // If user explicitly entered fullscreen (with landscape lock), never auto-exit on resize/orientation events.
+        if (manualFsLockedRef.current) {
+          return;
+        }
         const isMobileLandscape =
           window.innerWidth > window.innerHeight && window.innerHeight <= 540;
         const doc = document as Document & {
@@ -439,7 +459,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         };
         const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
 
-        if (!minimized && isMobileLandscape) {
+        if (isMobileLandscape) {
           if (!userDismissedLandscapeFsRef.current) {
             setAutoLandscapeFs(true);
             const container = containerRef.current as
@@ -452,11 +472,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             }
           }
         } else {
-          if (!isMobileLandscape) {
-            userDismissedLandscapeFsRef.current = false;
-          }
+          userDismissedLandscapeFsRef.current = false;
           setAutoLandscapeFs(false);
-          if (!isMobileLandscape && fsEl) {
+          if (fsEl) {
             if (doc.exitFullscreen) doc.exitFullscreen().catch(() => {});
             else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen().catch(() => {});
           }
@@ -475,6 +493,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       };
     }, [minimized]);
 
+    // Unlock orientation cleanly on unmount
+    useEffect(() => {
+      return () => {
+        manualFsLockedRef.current = false;
+        const ori = (screen as Screen & { orientation?: { unlock?: () => void } }).orientation;
+        ori?.unlock?.();
+      };
+    }, []);
+
     // Elevate watch-player wrapper and lock background scroll while in auto-landscape or manual CSS fullscreen
     useEffect(() => {
       if (typeof document === "undefined") return;
@@ -485,8 +512,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         document.body.style.overflow = "hidden";
         const onEsc = (e: KeyboardEvent) => {
           if (e.key === "Escape") {
+            manualFsLockedRef.current = false;
             setManualFs(false);
             setAutoLandscapeFs(false);
+            const ori = (screen as Screen & { orientation?: { unlock?: () => void } }).orientation;
+            ori?.unlock?.();
           }
         };
         window.addEventListener("keydown", onEsc);
@@ -500,9 +530,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       return undefined;
     }, [autoLandscapeFs, manualFs, minimized]);
 
-    // YouTube IFrame postMessage listener
+    // YouTube IFrame postMessage listener (kept alive while minimized for continuous mini-player updates)
     useEffect(() => {
-      if (!youtubeId || minimized) return;
+      if (!youtubeId) return;
       const onMessage = (event: MessageEvent) => {
         const iframe = ytIframeRef.current;
         if (!iframe || event.source !== iframe.contentWindow) return;
@@ -619,7 +649,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         ytTimersRef.current.forEach(id => window.clearTimeout(id));
         ytTimersRef.current = [];
       };
-    }, [youtubeId, minimized, autoPlay, muted, scheduleHide, clearHideTimer, startCurtain]);
+    }, [youtubeId, autoPlay, muted, scheduleHide, clearHideTimer, startCurtain]);
 
     // Clean up timers on unmount
     useEffect(() => {
@@ -804,7 +834,81 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       [youtubeId, seekFeedback, isCurrentlyPlaying, scheduleHide]
     );
 
+    const handlePlayerTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (minimized || locked || settingsOpen || effectiveFullscreen || !onMinimize) {
+        swipeStartRef.current = null;
+        return;
+      }
+      if (e.touches.length !== 1) {
+        swipeStartRef.current = null;
+        return;
+      }
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl && (targetEl.closest("button") || targetEl.closest("input"))) {
+        swipeStartRef.current = null;
+        return;
+      }
+      const t = e.touches[0];
+      swipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+      swipingRef.current = false;
+    };
+
+    const handlePlayerTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      const start = swipeStartRef.current;
+      if (!start || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      if (!swipingRef.current) {
+        if (dy > 10 && dy > Math.abs(dx) * 1.2) {
+          swipingRef.current = true;
+        } else if (Math.abs(dx) > 14 && Math.abs(dx) > dy) {
+          swipeStartRef.current = null;
+          return;
+        }
+      }
+      if (swipingRef.current && dy > 0) {
+        const clamped = Math.min(dy, 220);
+        swipeDragYRef.current = clamped;
+        setSwipeDragY(clamped);
+      }
+    };
+
+    const handlePlayerTouchEnd = () => {
+      const start = swipeStartRef.current;
+      swipeStartRef.current = null;
+      if (!start || !swipingRef.current) {
+        if (swipeDragYRef.current !== 0) {
+          swipeDragYRef.current = 0;
+          setSwipeDragY(0);
+        }
+        swipingRef.current = false;
+        return;
+      }
+      const elapsed = Date.now() - start.time;
+      const dragDist = swipeDragYRef.current;
+      swipingRef.current = false;
+      swipeDragYRef.current = 0;
+      setSwipeDragY(0);
+      if (dragDist >= 75 || (dragDist >= 45 && elapsed < 260)) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 350);
+        if (tapTimerRef.current !== null) {
+          window.clearTimeout(tapTimerRef.current);
+          tapTimerRef.current = null;
+        }
+        onMinimize?.();
+      }
+    };
+
     const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (suppressClickRef.current) {
+        suppressClickRef.current = false;
+        return;
+      }
+
       if (minimized) {
         onExpand?.();
         return;
@@ -824,8 +928,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
       const rect = e.currentTarget.getBoundingClientRect();
       const x = e.clientX - rect.left;
-      const isLeft = x < rect.width * 0.35;
-      const isRight = x > rect.width * 0.65;
+      const isLeft = x < rect.width * 0.4;
+      const isRight = x > rect.width * 0.6;
       const now = Date.now();
       const side: "left" | "right" | null = isLeft ? "left" : isRight ? "right" : null;
 
@@ -833,7 +937,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         side &&
         lastTapRef.current &&
         lastTapRef.current.side === side &&
-        now - lastTapRef.current.time < 280
+        now - lastTapRef.current.time < 300
       ) {
         if (tapTimerRef.current !== null) {
           window.clearTimeout(tapTimerRef.current);
@@ -887,6 +991,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
       try {
         if (doc.fullscreenElement || doc.webkitFullscreenElement || autoLandscapeFs || manualFs) {
+          manualFsLockedRef.current = false;
           userDismissedLandscapeFsRef.current = isMobileLandscape;
           setAutoLandscapeFs(false);
           setManualFs(false);
@@ -896,6 +1001,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           }
           ori?.unlock?.();
         } else {
+          // Lock fullscreen state BEFORE requestFullscreen/orientation.lock so resize/orientation
+          // events fired mid-transition never reset the player back to portrait mode.
+          manualFsLockedRef.current = true;
           userDismissedLandscapeFsRef.current = false;
           let nativeEntered = false;
           try {
@@ -925,7 +1033,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           }
         }
       } catch {
-        setManualFs(prev => !prev);
+        setManualFs(prev => {
+          const next = !prev;
+          manualFsLockedRef.current = next;
+          return next;
+        });
       }
       if (isCurrentlyPlaying()) scheduleHide();
     };
@@ -951,6 +1063,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           typeof window !== "undefined" &&
           window.innerWidth > window.innerHeight &&
           window.innerHeight <= 540;
+        manualFsLockedRef.current = false;
         userDismissedLandscapeFsRef.current = isMobileLandscape;
         setAutoLandscapeFs(false);
         setManualFs(false);
@@ -1094,114 +1207,67 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const isBuffering = !bufferingTimedOut && (buffering || (Boolean(youtubeId) && ytState === 3));
     const overlayShown = !locked && (controlsVisible || !playing);
 
-    if (minimized) {
-      const thumb = resolvedPoster;
-      return (
-        <div className="yt-mini-bar" onClick={() => onExpand?.()}>
-          {youtubeId ? (
-            thumb && !posterFailed ? (
-              <img
-                src={thumb}
-                alt={title || "Playing video"}
-                className="yt-mini-video"
-                onLoad={e => {
-                  const nw = e.currentTarget.naturalWidth;
-                  if (posterFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== posterFallback) {
-                    e.currentTarget.src = posterFallback;
-                  } else if ((nw === 0 || nw === 120) && !posterFallback) {
-                    setPosterFailed(true);
-                  }
-                }}
-                onError={e => {
-                  if (posterFallback && e.currentTarget.src !== posterFallback) {
-                    e.currentTarget.src = posterFallback;
-                  } else {
-                    setPosterFailed(true);
-                  }
-                }}
-                style={{ objectFit: "cover" }}
-              />
-            ) : (
-              <div className="yt-mini-video">
-                <MivoThumbFallback title={title || "Playing video"} compact />
-              </div>
-            )
-          ) : (
-            <video
-              key={src}
-              ref={videoRef}
-              src={src}
-              poster={poster}
-              playsInline
-              preload="metadata"
-              autoPlay={autoPlay}
-              className="yt-mini-video"
-            />
-          )}
-          <div className="yt-mini-info">
-            <div className="yt-mini-title">{title || "Playing video"}</div>
-            {channelName && <div className="yt-mini-ch">{channelName}</div>}
-          </div>
-          <div className="yt-mini-actions" onClick={e => e.stopPropagation()}>
-            {!youtubeId && (
-              <button
-                type="button"
-                className="yt-mini-btn"
-                onClick={togglePlay}
-                aria-label={playing ? "Pause" : "Play"}
-              >
-                {playing ? (
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-                    <rect x="6" y="4" width="4" height="16" rx="1" />
-                    <rect x="14" y="4" width="4" height="16" rx="1" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              className="yt-mini-btn"
-              onClick={onClose}
-              aria-label="Close mini player"
-            >
-              ✕
-            </button>
-          </div>
-          <div className="yt-mini-progress">
-            <div style={{ width: `${playedPct}%`, background: "#7C3AED" }} />
-          </div>
-        </div>
-      );
-    }
-
     return (
       <>
         <div
           ref={containerRef}
-          className={`yt-player${effectiveFullscreen ? " is-fs" : ""}`}
-          style={{
-            position: (autoLandscapeFs || manualFs) && !minimized ? "fixed" : "relative",
-            inset: (autoLandscapeFs || manualFs) && !minimized ? 0 : undefined,
-            display: effectiveFullscreen ? "flex" : "block",
-            alignItems: effectiveFullscreen ? "center" : undefined,
-            justifyContent: effectiveFullscreen ? "center" : undefined,
-            width: (autoLandscapeFs || manualFs) && !minimized ? "100vw" : "100%",
-            maxWidth: (autoLandscapeFs || manualFs) && !minimized ? "none" : "100vw",
-            aspectRatio: effectiveFullscreen ? undefined : "16 / 9",
-            height: effectiveFullscreen ? "100dvh" : undefined,
-            zIndex: (autoLandscapeFs || manualFs) && !minimized ? 9999 : undefined,
-            background: "#000",
-            overflow: "hidden",
-            userSelect: "none",
-            WebkitTapHighlightColor: "transparent"
-          }}
+          className={minimized ? "yt-mini-bar" : `yt-player${effectiveFullscreen ? " is-fs" : ""}`}
+          style={
+            minimized
+              ? undefined
+              : {
+                  position: autoLandscapeFs || manualFs ? "fixed" : "relative",
+                  inset: autoLandscapeFs || manualFs ? 0 : undefined,
+                  display: effectiveFullscreen ? "flex" : "block",
+                  alignItems: effectiveFullscreen ? "center" : undefined,
+                  justifyContent: effectiveFullscreen ? "center" : undefined,
+                  width: autoLandscapeFs || manualFs ? "100vw" : "100%",
+                  maxWidth: autoLandscapeFs || manualFs ? "none" : "100vw",
+                  aspectRatio: effectiveFullscreen ? undefined : "16 / 9",
+                  height: effectiveFullscreen ? "100dvh" : undefined,
+                  zIndex: autoLandscapeFs || manualFs ? 9999 : undefined,
+                  transform:
+                    swipeDragY > 0
+                      ? `translateY(${swipeDragY}px) scale(${Math.max(0.84, 1 - swipeDragY / 900)})`
+                      : undefined,
+                  opacity: swipeDragY > 0 ? Math.max(0.55, 1 - swipeDragY / 420) : undefined,
+                  transition: swipeDragY > 0 ? "none" : "transform 0.22s ease, opacity 0.22s ease",
+                  background: "#000",
+                  overflow: "hidden",
+                  userSelect: "none",
+                  WebkitTapHighlightColor: "transparent",
+                  touchAction: effectiveFullscreen ? "none" : "pan-y"
+                }
+          }
           onClick={handleSurfaceClick}
+          onTouchStart={handlePlayerTouchStart}
+          onTouchMove={handlePlayerTouchMove}
+          onTouchEnd={handlePlayerTouchEnd}
+          onTouchCancel={handlePlayerTouchEnd}
         >
-          {/* Media surface: YouTube embed (clean full-frame responsive fit) or direct <video> */}
+          {/* Persistent media surface: NEVER unmounts when minimizing/expanding so audio & video continue seamlessly */}
+          <div
+            className={minimized ? "yt-mini-video" : undefined}
+            style={
+              minimized
+                ? {
+                    position: "relative",
+                    width: 96,
+                    height: 60,
+                    flex: "none",
+                    overflow: "hidden",
+                    background: "#000"
+                  }
+                : {
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    overflow: "hidden",
+                    background: "#000"
+                  }
+            }
+          >
           {youtubeId ? (
             <iframe
               key={youtubeId}
@@ -1326,6 +1392,50 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               }}
             />
           )}
+          </div>
+
+          {minimized ? (
+            <>
+              <div className="yt-mini-info">
+                <div className="yt-mini-title">{title || "Playing video"}</div>
+                {channelName && <div className="yt-mini-ch">{channelName}</div>}
+              </div>
+              <div className="yt-mini-actions" onClick={e => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="yt-mini-btn"
+                  onClick={togglePlay}
+                  aria-label={playing ? "Pause" : "Play"}
+                >
+                  {playing ? (
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                      <rect x="6" y="4" width="4" height="16" rx="1" />
+                      <rect x="14" y="4" width="4" height="16" rx="1" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="yt-mini-btn"
+                  onClick={e => {
+                    e.stopPropagation();
+                    onClose?.();
+                  }}
+                  aria-label="Close mini player"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="yt-mini-progress">
+                <div style={{ width: `${playedPct}%`, background: "#7C3AED" }} />
+              </div>
+            </>
+          ) : (
+            <>
 
           {/* Single centered circular buffering spinner (mutually exclusive with Play/Pause icon) */}
           {isBuffering && (
@@ -1855,18 +1965,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 background: "#7C3AED"
               }}
             />
-            {overlayShown && (
+            {(overlayShown || isScrubbing) && (
               <div
                 style={{
                   position: "absolute",
                   left: `${playedPct}%`,
                   top: "50%",
                   transform: "translate(-50%, -50%)",
-                  width: 12,
-                  height: 12,
+                  width: isScrubbing ? 14 : 12,
+                  height: isScrubbing ? 14 : 12,
                   borderRadius: "50%",
-                  background: "#a78bfa",
-                  boxShadow: "0 0 4px rgba(0,0,0,0.65)"
+                  background: isScrubbing ? "#c4b5fd" : "#a78bfa",
+                  boxShadow: "0 0 6px rgba(0,0,0,0.75)",
+                  transition: "width 0.12s ease, height 0.12s ease"
                 }}
               />
             )}
@@ -1882,17 +1993,40 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               value={Math.min(currentTime, duration)}
               aria-label="Seek video"
               onClick={e => e.stopPropagation()}
+              onTouchStart={e => {
+                e.stopPropagation();
+                scrubbingRef.current = true;
+                setIsScrubbing(true);
+                clearHideTimer();
+                setControlsVisible(true);
+              }}
+              onTouchMove={e => e.stopPropagation()}
+              onTouchEnd={e => {
+                e.stopPropagation();
+                scrubbingRef.current = false;
+                setIsScrubbing(false);
+                if (isCurrentlyPlaying()) scheduleHide();
+              }}
+              onTouchCancel={e => {
+                e.stopPropagation();
+                scrubbingRef.current = false;
+                setIsScrubbing(false);
+                if (isCurrentlyPlaying()) scheduleHide();
+              }}
               onPointerDown={() => {
                 scrubbingRef.current = true;
+                setIsScrubbing(true);
                 clearHideTimer();
                 setControlsVisible(true);
               }}
               onPointerUp={() => {
                 scrubbingRef.current = false;
+                setIsScrubbing(false);
                 if (isCurrentlyPlaying()) scheduleHide();
               }}
               onPointerCancel={() => {
                 scrubbingRef.current = false;
+                setIsScrubbing(false);
                 if (isCurrentlyPlaying()) scheduleHide();
               }}
               onChange={handleSeekChange}
@@ -1907,9 +2041,12 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 opacity: 0,
                 cursor: "pointer",
                 zIndex: 21,
+                touchAction: "none",
                 pointerEvents: overlayShown ? "auto" : "none"
               }}
             />
+          )}
+            </>
           )}
         </div>
 
