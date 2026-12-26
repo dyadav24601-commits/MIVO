@@ -1572,7 +1572,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                padding: "0 10px 8px"
+                padding: isFullscreen
+                  ? "0 12px calc(32px + env(safe-area-inset-bottom, 0px))"
+                  : "0 12px 30px"
               }}
             >
               <span
@@ -1631,15 +1633,16 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             </div>
           </div>
 
-          {/* Thin sleek 2px purple progress seekbar flush along the very bottom border */}
+          {/* Sleek 4px purple progress seekbar inset 12px from edges and lifted off bottom so thumb never clips */}
           <div
             onClick={e => e.stopPropagation()}
             style={{
               position: "absolute",
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 2,
+              left: 12,
+              right: 12,
+              bottom: isFullscreen ? "calc(14px + env(safe-area-inset-bottom, 0px))" : 12,
+              height: 4,
+              borderRadius: 999,
               background: "rgba(255,255,255,0.28)",
               zIndex: 20,
               pointerEvents: "none"
@@ -1651,6 +1654,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 left: 0,
                 top: 0,
                 bottom: 0,
+                borderRadius: 999,
                 width: `${bufferedPct}%`,
                 background: "rgba(255,255,255,0.45)"
               }}
@@ -1661,6 +1665,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 left: 0,
                 top: 0,
                 bottom: 0,
+                borderRadius: 999,
                 width: `${playedPct}%`,
                 background: "#7C3AED"
               }}
@@ -1672,17 +1677,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   left: `${playedPct}%`,
                   top: "50%",
                   transform: "translate(-50%, -50%)",
-                  width: 9,
-                  height: 9,
+                  width: 12,
+                  height: 12,
                   borderRadius: "50%",
                   background: "#a78bfa",
-                  boxShadow: "0 0 4px rgba(0,0,0,0.6)"
+                  boxShadow: "0 0 4px rgba(0,0,0,0.65)"
                 }}
               />
             )}
           </div>
 
-          {/* Invisible tall range input along bottom edge for effortless tap/drag scrubbing */}
+          {/* Invisible 28px-tall range input centered on the track for effortless tap/drag scrubbing */}
           {duration > 0 && (
             <input
               type="range"
@@ -1708,11 +1713,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               onChange={handleSeekChange}
               style={{
                 position: "absolute",
-                left: 0,
-                right: 0,
-                bottom: 0,
-                width: "100%",
-                height: 18,
+                left: 12,
+                right: 12,
+                bottom: isFullscreen ? "calc(2px + env(safe-area-inset-bottom, 0px))" : 0,
+                width: "calc(100% - 24px)",
+                height: 28,
                 margin: 0,
                 opacity: 0,
                 cursor: "pointer",
