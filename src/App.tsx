@@ -6121,6 +6121,22 @@ export default function App() {
             top:calc(56px + env(safe-area-inset-top, 0px)) !important;
           }
         }
+        body.mivo-auto-fs .watch-player-wrap {
+          position:fixed !important;
+          inset:0 !important;
+          top:0 !important;
+          width:100vw !important;
+          height:100dvh !important;
+          max-width:none !important;
+          padding:0 !important;
+          margin:0 !important;
+          z-index:9999 !important;
+          background:#000000 !important;
+        }
+        body.mivo-auto-fs .bottomnav,
+        body.mivo-auto-fs .mivo-header {
+          display:none !important;
+        }
         .yt-player, .yt-player video, .yt-player iframe, .shortsview, .shortitem, .shortbox {
           background:#000000 !important;
         }

@@ -184,6 +184,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [bufferedEnd, setBufferedEnd] = useState(0);
     const [controlsVisible, setControlsVisible] = useState(true);
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [autoLandscapeFs, setAutoLandscapeFs] = useState(false);
+    const userDismissedLandscapeFsRef = useRef(false);
+    const effectiveFullscreen = isFullscreen || autoLandscapeFs;
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
     const [ytState, setYtState] = useState<number>(-1);
     const [curtainVisible, setCurtainVisible] = useState<boolean>(Boolean(youtubeId));
@@ -400,6 +403,76 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         document.removeEventListener("webkitfullscreenchange", onFsChange);
       };
     }, []);
+
+    // Auto fullscreen when rotating a mobile device to landscape during video playback,
+    // and automatically return to normal watch layout when rotating back to portrait.
+    useEffect(() => {
+      if (typeof window === "undefined") return;
+      const mq = window.matchMedia
+        ? window.matchMedia("(orientation: landscape) and (max-height: 540px)")
+        : null;
+
+      const syncOrientation = () => {
+        const isMobileLandscape =
+          window.innerWidth > window.innerHeight && window.innerHeight <= 540;
+        const doc = document as Document & {
+          webkitFullscreenElement?: Element;
+          webkitExitFullscreen?: () => Promise<void>;
+        };
+        const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
+
+        if (!minimized && isMobileLandscape && (playing || isStarted)) {
+          if (!userDismissedLandscapeFsRef.current) {
+            setAutoLandscapeFs(true);
+            const container = containerRef.current as
+              | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> })
+              | null;
+            if (!fsEl && container?.requestFullscreen) {
+              container.requestFullscreen().catch(() => {
+                // Gesture-less native fullscreen may be blocked; CSS full-viewport fallback stays active.
+              });
+            }
+          }
+        } else {
+          if (!isMobileLandscape) {
+            userDismissedLandscapeFsRef.current = false;
+          }
+          setAutoLandscapeFs(false);
+          if (!isMobileLandscape && fsEl) {
+            if (doc.exitFullscreen) doc.exitFullscreen().catch(() => {});
+            else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen().catch(() => {});
+          }
+        }
+      };
+
+      syncOrientation();
+      window.addEventListener("resize", syncOrientation);
+      window.addEventListener("orientationchange", syncOrientation);
+      if (mq?.addEventListener) mq.addEventListener("change", syncOrientation);
+
+      return () => {
+        window.removeEventListener("resize", syncOrientation);
+        window.removeEventListener("orientationchange", syncOrientation);
+        if (mq?.removeEventListener) mq.removeEventListener("change", syncOrientation);
+      };
+    }, [minimized, playing, isStarted]);
+
+    // Elevate watch-player wrapper and lock background scroll while in auto-landscape fullscreen
+    useEffect(() => {
+      if (typeof document === "undefined") return;
+      const active = autoLandscapeFs && !minimized;
+      if (active) {
+        const prevOverflow = document.body.style.overflow;
+        document.body.classList.add("mivo-auto-fs");
+        document.body.style.overflow = "hidden";
+        return () => {
+          document.body.classList.remove("mivo-auto-fs");
+          document.body.style.overflow = prevOverflow;
+        };
+      }
+      document.body.classList.remove("mivo-auto-fs");
+      return undefined;
+    }, [autoLandscapeFs, minimized]);
 
     // YouTube IFrame postMessage listener
     useEffect(() => {
@@ -773,21 +846,43 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         webkitFullscreenElement?: Element;
         webkitExitFullscreen?: () => Promise<void>;
       };
+      const ori = (screen as Screen & {
+        orientation?: {
+          lock?: (o: string) => Promise<void>;
+          unlock?: () => void;
+        };
+      }).orientation;
       if (!container) return;
 
+      const isMobileLandscape =
+        typeof window !== "undefined" &&
+        window.innerWidth > window.innerHeight &&
+        window.innerHeight <= 540;
+
       try {
-        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-          if (doc.exitFullscreen) await doc.exitFullscreen();
-          else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
-        } else if (container.requestFullscreen) {
-          await container.requestFullscreen();
-        } else if (container.webkitRequestFullscreen) {
-          await container.webkitRequestFullscreen();
-        } else if (!youtubeId && videoRef.current) {
-          const v = videoRef.current as HTMLVideoElement & {
-            webkitEnterFullscreen?: () => void;
-          };
-          v.webkitEnterFullscreen?.();
+        if (doc.fullscreenElement || doc.webkitFullscreenElement || autoLandscapeFs) {
+          userDismissedLandscapeFsRef.current = isMobileLandscape;
+          setAutoLandscapeFs(false);
+          if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+            if (doc.exitFullscreen) await doc.exitFullscreen();
+            else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+          }
+          ori?.unlock?.();
+        } else {
+          userDismissedLandscapeFsRef.current = false;
+          if (container.requestFullscreen) {
+            await container.requestFullscreen();
+          } else if (container.webkitRequestFullscreen) {
+            await container.webkitRequestFullscreen();
+          } else if (!youtubeId && videoRef.current) {
+            const v = videoRef.current as HTMLVideoElement & {
+              webkitEnterFullscreen?: () => void;
+            };
+            v.webkitEnterFullscreen?.();
+          }
+          if (ori?.lock) {
+            ori.lock("landscape").catch(() => {});
+          }
         }
       } catch {
         // Fullscreen may be blocked by browser policy
@@ -808,10 +903,26 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     const handleBack = (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (isFullscreen) {
-        const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> };
-        if (doc.exitFullscreen) doc.exitFullscreen().catch(() => {});
-        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen().catch(() => {});
+      const ori = (screen as Screen & {
+        orientation?: { unlock?: () => void };
+      }).orientation;
+      if (isFullscreen || autoLandscapeFs) {
+        const isMobileLandscape =
+          typeof window !== "undefined" &&
+          window.innerWidth > window.innerHeight &&
+          window.innerHeight <= 540;
+        userDismissedLandscapeFsRef.current = isMobileLandscape;
+        setAutoLandscapeFs(false);
+        const doc = document as Document & {
+          webkitFullscreenElement?: Element;
+          webkitExitFullscreen?: () => Promise<void>;
+        };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          if (doc.exitFullscreen) doc.exitFullscreen().catch(() => {});
+          else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen().catch(() => {});
+        }
+        ori?.unlock?.();
+        return;
       }
       if (onMinimize) onMinimize();
       else onClose?.();
@@ -1008,13 +1119,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       <>
         <div
           ref={containerRef}
-          className={`yt-player${isFullscreen ? " is-fs" : ""}`}
+          className={`yt-player${effectiveFullscreen ? " is-fs" : ""}`}
           style={{
-            position: "relative",
-            width: "100%",
-            maxWidth: "100vw",
-            aspectRatio: isFullscreen ? undefined : "16 / 9",
-            height: isFullscreen ? "100dvh" : undefined,
+            position: autoLandscapeFs && !minimized ? "fixed" : "relative",
+            inset: autoLandscapeFs && !minimized ? 0 : undefined,
+            width: autoLandscapeFs && !minimized ? "100vw" : "100%",
+            maxWidth: autoLandscapeFs && !minimized ? "none" : "100vw",
+            aspectRatio: effectiveFullscreen ? undefined : "16 / 9",
+            height: effectiveFullscreen ? "100dvh" : undefined,
+            zIndex: autoLandscapeFs && !minimized ? 9999 : undefined,
             background: "#000",
             overflow: "hidden",
             userSelect: "none",
@@ -1572,7 +1685,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                padding: isFullscreen
+                padding: effectiveFullscreen
                   ? "0 12px calc(32px + env(safe-area-inset-bottom, 0px))"
                   : "0 12px 30px"
               }}
@@ -1616,10 +1729,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                  aria-label={effectiveFullscreen ? "Exit fullscreen" : "Fullscreen"}
                   style={{ ...bareBtn, ...iconShadow, padding: 4 }}
                 >
-                  {isFullscreen ? (
+                  {effectiveFullscreen ? (
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
                     </svg>
@@ -1640,7 +1753,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               position: "absolute",
               left: 12,
               right: 12,
-              bottom: isFullscreen ? "calc(14px + env(safe-area-inset-bottom, 0px))" : 12,
+              bottom: effectiveFullscreen ? "calc(14px + env(safe-area-inset-bottom, 0px))" : 12,
               height: 4,
               borderRadius: 999,
               background: "rgba(255,255,255,0.28)",
@@ -1715,7 +1828,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 position: "absolute",
                 left: 12,
                 right: 12,
-                bottom: isFullscreen ? "calc(2px + env(safe-area-inset-bottom, 0px))" : 0,
+                bottom: effectiveFullscreen ? "calc(2px + env(safe-area-inset-bottom, 0px))" : 0,
                 width: "calc(100% - 24px)",
                 height: 28,
                 margin: 0,
