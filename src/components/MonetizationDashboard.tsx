@@ -16,6 +16,8 @@ type EarnCard = {
   title: string;
   subtitle: string;
   detail: string;
+  howItWorks: string[];
+  note: string;
   icon: React.ReactNode;
 };
 
@@ -26,6 +28,12 @@ const EARN_CARDS: EarnCard[] = [
     subtitle: "Earn from ads displayed on your long-form videos.",
     detail:
       "Once approved into the MIVO Creator Partner Program, eligible ads can run on your public long-form videos so you earn a share of ad revenue.",
+    howItWorks: [
+      "Publish original, policy-compliant public long-form videos (16:9).",
+      "Eligible ads appear before, during, or beside your Watch Page videos.",
+      "Revenue share accrues inside your MIVO Studio earnings summary once payouts launch."
+    ],
+    note: "Ad monetization is currently in preview and unlocks once your channel hits eligibility.",
     icon: (
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="4" width="20" height="16" rx="3" />
@@ -39,6 +47,12 @@ const EARN_CARDS: EarnCard[] = [
     subtitle: "Earn from views and ads between videos in the Shorts feed.",
     detail:
       "Share in revenue generated from ads viewed between Shorts in the vertical feed based on your eligible Shorts views.",
+    howItWorks: [
+      "Share engaging vertical Shorts (9:16) that keep viewers watching.",
+      "Revenue from ads shown between Shorts is pooled across eligible creators.",
+      "Your monthly share scales with your portion of engaged public Shorts views."
+    ],
+    note: "Shorts revenue sharing rolls out automatically once your Partner application is approved.",
     icon: (
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
@@ -51,6 +65,12 @@ const EARN_CARDS: EarnCard[] = [
     subtitle: "Let your fans support you directly with tips on your videos.",
     detail:
       "Give loyal viewers a way to send appreciation tips and highlighted Super Thanks comments on your best videos and Shorts.",
+    howItWorks: [
+      "Viewers tap the Support / Thanks option below your video or Short.",
+      "Supporters post a highlighted comment that stands out in your comment section.",
+      "Direct creator tips help fund better equipment and more frequent uploads."
+    ],
+    note: "Super Thanks & direct tipping will be enabled when Partner payouts go live.",
     icon: (
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z" />
@@ -67,7 +87,7 @@ export default function MonetizationDashboard({
   onClose
 }: Props) {
   const storageKey = userId ? `mivo_partner_app_${userId}` : "";
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedCard, setSelectedCard] = useState<EarnCard | null>(null);
   const [submitted, setSubmitted] = useState<boolean>(() => {
     if (!storageKey) return false;
     try {
@@ -91,7 +111,13 @@ export default function MonetizationDashboard({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (selectedCard) {
+          setSelectedCard(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
@@ -100,7 +126,7 @@ export default function MonetizationDashboard({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [onClose]);
+  }, [onClose, selectedCard]);
 
   const safeSubs = Math.max(0, Math.floor(subscribers || 0));
   const safeViews = Math.max(0, Math.floor(publicViews || 0));
@@ -176,9 +202,9 @@ export default function MonetizationDashboard({
               style={{
                 fontSize: 10.5,
                 fontWeight: 700,
-                color: "#ddd6fe",
+                color: "#5B21B6",
                 background: "#EDE9FE",
-                border: "1px solid rgba(124, 58, 237, 0.5)",
+                border: "1px solid rgba(124, 58, 237, 0.45)",
                 padding: "2px 8px",
                 borderRadius: 999
               }}
@@ -238,91 +264,85 @@ export default function MonetizationDashboard({
             Ways to Earn
           </h2>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {EARN_CARDS.map(card => {
-              const isOpen = expandedId === card.id;
-              return (
-                <article
-                  key={card.id}
-                  style={{
-                    background: "#FFFFFF",
-                    border: "1px solid #EDE9FE",
-                    borderRadius: 14,
-                    padding: "14px"
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
-                    <div
-                      style={{
-                        width: 42,
-                        height: 42,
-                        borderRadius: 12,
-                        background: "#F3E8FF",
-                        border: "1px solid rgba(124, 58, 237, 0.32)",
-                        color: "#5B21B6",
-                        display: "grid",
-                        placeItems: "center",
-                        flex: "none"
-                      }}
-                    >
-                      {card.icon}
-                    </div>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                        <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: "#0F0F0F" }}>
-                          {card.title}
-                        </h3>
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 4,
-                            fontSize: 11,
-                            color: "#6B7280",
-                            background: "#F3E8FF",
-                            border: "1px solid #DDD6FE",
-                            borderRadius: 999,
-                            padding: "2px 8px"
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                            <rect x="3" y="11" width="18" height="11" rx="2" />
-                            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                          </svg>
-                          Locked
-                        </span>
-                      </div>
-                      <p style={{ margin: "4px 0 10px", fontSize: 12.8, lineHeight: 1.45, color: "#4B5563" }}>
-                        {card.subtitle}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(isOpen ? null : card.id)}
+            {EARN_CARDS.map(card => (
+              <article
+                key={card.id}
+                style={{
+                  background: "#FFFFFF",
+                  border: "1px solid #EDE9FE",
+                  borderRadius: 14,
+                  padding: "14px"
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                  <div
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 12,
+                      background: "#F3E8FF",
+                      border: "1px solid rgba(124, 58, 237, 0.32)",
+                      color: "#5B21B6",
+                      display: "grid",
+                      placeItems: "center",
+                      flex: "none"
+                    }}
+                  >
+                    {card.icon}
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                      <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: "#0F0F0F" }}>
+                        {card.title}
+                      </h3>
+                      <span
                         style={{
                           display: "inline-flex",
                           alignItems: "center",
                           gap: 4,
+                          fontSize: 11,
+                          color: "#5B21B6",
                           background: "#F3E8FF",
                           border: "1px solid #DDD6FE",
-                          color: "#ddd6fe",
                           borderRadius: 999,
-                          padding: "4px 10px",
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          cursor: "pointer"
+                          padding: "2px 8px",
+                          fontWeight: 600
                         }}
                       >
-                        <span>{isOpen ? "Hide details" : "Learn more"}</span>
-                      </button>
-                      {isOpen && (
-                        <p style={{ margin: "10px 0 0", fontSize: 12.5, lineHeight: 1.5, color: "#374151", paddingTop: 10, borderTop: "1px solid #EDE9FE" }}>
-                          {card.detail}
-                        </p>
-                      )}
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="11" width="18" height="11" rx="2" />
+                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                        </svg>
+                        Locked
+                      </span>
                     </div>
+                    <p style={{ margin: "4px 0 10px", fontSize: 12.8, lineHeight: 1.45, color: "#4B5563" }}>
+                      {card.subtitle}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCard(card)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        background: "#F3E8FF",
+                        border: "1px solid #C4B5FD",
+                        color: "#5B21B6",
+                        borderRadius: 999,
+                        padding: "5px 12px",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer"
+                      }}
+                    >
+                      <span>Learn more</span>
+                      <span aria-hidden="true">→</span>
+                    </button>
                   </div>
-                </article>
-              );
-            })}
+                </div>
+              </article>
+            ))}
           </div>
         </section>
 
@@ -347,7 +367,7 @@ export default function MonetizationDashboard({
           <div style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 13.5, marginBottom: 6 }}>
               <span style={{ fontWeight: 600, color: "#0F0F0F" }}>Subscribers</span>
-              <span style={{ fontWeight: 700, color: subsDone ? "#16A34A" : "#ddd6fe" }}>
+              <span style={{ fontWeight: 700, color: subsDone ? "#16A34A" : "#6D28D9" }}>
                 {fmt(safeSubs)} / {SUB_GOAL}
               </span>
             </div>
@@ -368,7 +388,7 @@ export default function MonetizationDashboard({
           <div style={{ marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 13.5, marginBottom: 6 }}>
               <span style={{ fontWeight: 600, color: "#0F0F0F" }}>Public Views</span>
-              <span style={{ fontWeight: 700, color: viewsDone ? "#16A34A" : "#ddd6fe" }}>
+              <span style={{ fontWeight: 700, color: viewsDone ? "#16A34A" : "#6D28D9" }}>
                 {fmt(safeViews)} / 1,000
               </span>
             </div>
@@ -473,6 +493,168 @@ export default function MonetizationDashboard({
           </p>
         )}
       </div>
+
+      {/* Learn More Info Modal */}
+      {selectedCard && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedCard.title}
+          onClick={() => setSelectedCard(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 120,
+            background: "rgba(15, 10, 30, 0.56)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 420,
+              maxHeight: "88vh",
+              overflowY: "auto",
+              background: "#FFFFFF",
+              color: "#0F0F0F",
+              borderRadius: 18,
+              border: "1px solid #DDD6FE",
+              boxShadow: "0 20px 50px rgba(15, 10, 30, 0.28)",
+              padding: "20px 18px"
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 12,
+                    background: "linear-gradient(135deg, #EDE9FE 0%, #F5F3FF 100%)",
+                    border: "1px solid rgba(124, 58, 237, 0.35)",
+                    color: "#5B21B6",
+                    display: "grid",
+                    placeItems: "center",
+                    flex: "none"
+                  }}
+                >
+                  {selectedCard.icon}
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: "#0F0F0F" }}>
+                    {selectedCard.title}
+                  </h3>
+                  <span style={{ display: "inline-block", marginTop: 3, fontSize: 11, fontWeight: 700, color: "#5B21B6", background: "#F3E8FF", border: "1px solid #DDD6FE", padding: "2px 8px", borderRadius: 999 }}>
+                    Partner Program Feature
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setSelectedCard(null)}
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: "50%",
+                  background: "#F3E8FF",
+                  border: 0,
+                  color: "#5B21B6",
+                  fontSize: 17,
+                  cursor: "pointer",
+                  display: "grid",
+                  placeItems: "center",
+                  flex: "none"
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ margin: "14px 0 14px", fontSize: 13.5, lineHeight: 1.55, color: "#374151" }}>
+              {selectedCard.detail}
+            </p>
+
+            <div
+              style={{
+                background: "#FAF8FF",
+                border: "1px solid #EDE9FE",
+                borderRadius: 12,
+                padding: "12px 14px",
+                marginBottom: 14
+              }}
+            >
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: "#4C1D95", marginBottom: 8 }}>
+                How it works
+              </div>
+              <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6, fontSize: 12.8, lineHeight: 1.45, color: "#374151" }}>
+                {selectedCard.howItWorks.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+
+            <div
+              style={{
+                background: "#FFFFFF",
+                border: "1px solid #EDE9FE",
+                borderRadius: 12,
+                padding: "12px 14px",
+                marginBottom: 14
+              }}
+            >
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0F0F0F", marginBottom: 8 }}>
+                Your eligibility
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12.8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#374151" }}>Subscribers ({SUB_GOAL})</span>
+                  <strong style={{ color: subsDone ? "#16A34A" : "#6D28D9" }}>
+                    {subsDone ? "✓ Done" : `${fmt(safeSubs)} / ${SUB_GOAL}`}
+                  </strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#374151" }}>Public Views (1,000)</span>
+                  <strong style={{ color: viewsDone ? "#16A34A" : "#6D28D9" }}>
+                    {viewsDone ? "✓ Done" : `${fmt(safeViews)} / 1,000`}
+                  </strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#374151" }}>Community Guidelines</span>
+                  <strong style={{ color: "#16A34A" }}>✓ Active</strong>
+                </div>
+              </div>
+            </div>
+
+            <p style={{ margin: "0 0 16px", fontSize: 12, color: "#6B7280", lineHeight: 1.45 }}>
+              {selectedCard.note}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setSelectedCard(null)}
+              style={{
+                width: "100%",
+                padding: "11px 16px",
+                borderRadius: 999,
+                border: 0,
+                background: "linear-gradient(90deg, #7C3AED 0%, #6D28D9 100%)",
+                color: "#FFFFFF",
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: "pointer"
+              }}
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

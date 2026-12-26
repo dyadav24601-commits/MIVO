@@ -121,7 +121,7 @@ export default function YouProfileTab({
 }: Props) {
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [showLikedShortsList, setShowLikedShortsList] = useState(false);
-  const [showUploadsList, setShowUploadsList] = useState(false);
+  const [activeTab, setActiveTab] = useState<"videos" | "shorts" | "history" | "saved">("videos");
 
   useEffect(() => {
     const sb = supabase;
@@ -142,8 +142,7 @@ export default function YouProfileTab({
 
   const historyVideos = historyIds
     .map(id => videos.find(v => v.id === id))
-    .filter((v): v is ChannelVideo => Boolean(v))
-    .slice(0, 15);
+    .filter((v): v is ChannelVideo => Boolean(v));
 
   const likedVideos = likedIds
     .map(id => videos.find(v => v.id === id))
@@ -156,10 +155,22 @@ export default function YouProfileTab({
     .filter((v): v is ChannelVideo => Boolean(v));
 
   const myUploads = videos.filter(v => v.user_id === userId);
+  const myLongVideos = myUploads.filter(v => !v.is_short);
+  const myShortVideos = myUploads.filter(v => v.is_short);
 
-  const openItem = (v: ChannelVideo) => {
+  const fmtDur = (raw?: number | null) => {
+    const s = Math.round(Number(raw || 0));
+    if (!Number.isFinite(s) || s <= 0) return "";
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
+    return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+  };
+
+  const openItem = (v: ChannelVideo, shortList?: ChannelVideo[]) => {
     if (v.is_short) {
-      onOpenShort(v, videos.filter(x => x.is_short));
+      onOpenShort(v, shortList && shortList.length > 0 ? shortList : videos.filter(x => x.is_short));
     } else {
       onOpenVideo(v);
     }
@@ -515,351 +526,609 @@ export default function YouProfileTab({
         </div>
       )}
 
-      {/* Watch History Carousel */}
-      <div style={{ padding: "2px 0 16px" }}>
-        <button
-          type="button"
-          onClick={onOpenHistory}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            width: "100%",
-            background: "none",
-            border: 0,
-            color: "#0F0F0F",
-            padding: "6px 16px 10px",
-            fontSize: 17,
-            fontWeight: 700,
-            cursor: "pointer"
-          }}
-        >
-          <span>Watch History</span>
-          <span style={{ color: "#5B21B6", fontSize: 13, fontWeight: 600 }}>See all ›</span>
-        </button>
-
-        {historyVideos.length === 0 ? (
-          <p style={{ margin: "0 16px", fontSize: 13, color: "#6B7280" }}>
-            No watch history yet. Videos and Shorts you watch will appear here.
-          </p>
-        ) : (
-          <div
-            style={{
-              display: "flex",
-              gap: 12,
-              overflowX: "auto",
-              padding: "0 16px 4px",
-              scrollbarWidth: "none"
-            }}
-          >
-            {historyVideos.map(v => (
-              <article
-                key={v.id}
-                onClick={() => openItem(v)}
-                style={{ width: 152, flex: "none", cursor: "pointer" }}
-              >
-                <div
-                  style={{
-                    position: "relative",
-                    width: "100%",
-                    aspectRatio: "16 / 9",
-                    borderRadius: 10,
-                    overflow: "hidden",
-                    background: "#F5F3FF",
-                    border: "1px solid #EDE9FE"
-                  }}
-                >
-                  <VideoThumb video={v} alt={v.title} />
-                  <span
-                    style={{
-                      position: "absolute",
-                      right: 6,
-                      bottom: 6,
-                      background: "rgba(0,0,0,0.8)",
-                      color: "#fff",
-                      fontSize: 10,
-                      fontWeight: 700,
-                      padding: "2px 6px",
-                      borderRadius: 4
-                    }}
-                  >
-                    {v.is_short ? "Short" : fmt(v.views || 0)}
-                  </span>
-                </div>
-                <div
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    color: "#0F0F0F",
-                    marginTop: 6,
-                    display: "-webkit-box",
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                    lineHeight: 1.3
-                  }}
-                >
-                  {v.title}
-                </div>
-                <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {channelNameOf(v)}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
+      {/* YouTube-Style Profile Tabs directly below MIVO Studio • Earn */}
+      <div
+        role="tablist"
+        aria-label="Profile sections"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+          borderBottom: "1px solid #EDE9FE",
+          background: "#FFFFFF",
+          marginTop: 2,
+          position: "sticky",
+          top: "calc(56px + env(safe-area-inset-top, 0px))",
+          zIndex: 20
+        }}
+      >
+        {(
+          [
+            { key: "videos", label: "Videos" },
+            { key: "shorts", label: "Shorts" },
+            { key: "history", label: "History" },
+            { key: "saved", label: "Saved" }
+          ] as const
+        ).map(tab => {
+          const isActive = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.key)}
+              style={{
+                background: "none",
+                border: 0,
+                borderBottom: isActive ? "2.5px solid #6D28D9" : "2.5px solid transparent",
+                color: isActive ? "#6D28D9" : "#6B7280",
+                fontWeight: isActive ? 700 : 600,
+                fontSize: 13.5,
+                padding: "12px 4px 10px",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                transition: "color 0.15s ease, border-color 0.15s ease"
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Divider */}
-      <div style={{ height: 1, background: "#EDE9FE", margin: "2px 16px 14px" }} />
-
-      {/* 4. My Vault Section (Saved Videos, Liked Shorts, My Uploads) */}
-      <div style={{ padding: "0 16px" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-          <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.01em" }}>My Vault</div>
-          <span style={{ fontSize: 11.5, color: "#6B7280" }}>
-            {privacyLikedPrivate ? "Private" : "Public"}
-          </span>
-        </div>
-
-        {/* Saved Videos */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "10px 12px",
-            borderRadius: 12,
-            background: "#FFFFFF",
-            border: "1px solid #EDE9FE",
-            marginBottom: 10,
-            cursor: "pointer"
-          }}
-          onClick={onOpenWatchLater}
-        >
-          <div
-            style={{
-              width: 72,
-              aspectRatio: "16 / 9",
-              borderRadius: 8,
-              overflow: "hidden",
-              background: "#F3E8FF",
-              display: "grid",
-              placeItems: "center",
-              flex: "none",
-              border: "1px solid rgba(124, 58, 237, 0.3)"
-            }}
-          >
-            {watchLaterVideos[0] ? (
-              <VideoThumb video={watchLaterVideos[0]} alt="Saved Videos" compact />
-            ) : (
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-              </svg>
-            )}
-          </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 14.5, fontWeight: 700 }}>Saved Videos</div>
-            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
-              {watchLaterVideos.length} {watchLaterVideos.length === 1 ? "video" : "videos"} bookmarked
+      {/* Tab Content Area */}
+      <div style={{ padding: "14px 16px 8px" }}>
+        {/* VIDEOS TAB (default — uploaded long videos first) */}
+        {activeTab === "videos" && (
+          <div role="tabpanel" aria-label="Videos">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                Your Videos ({myLongVideos.length})
+              </span>
             </div>
-          </div>
-          <span style={{ color: "#5B21B6", fontSize: 18 }}>›</span>
-        </div>
-
-        {/* Liked Shorts */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "10px 12px",
-            borderRadius: 12,
-            background: "#FFFFFF",
-            border: "1px solid #EDE9FE",
-            marginBottom: showLikedShortsList ? 6 : 10,
-            cursor: "pointer"
-          }}
-          onClick={() => setShowLikedShortsList(s => !s)}
-        >
-          <div
-            style={{
-              width: 72,
-              aspectRatio: "16 / 9",
-              borderRadius: 8,
-              overflow: "hidden",
-              background: "#F3E8FF",
-              display: "grid",
-              placeItems: "center",
-              flex: "none",
-              border: "1px solid rgba(124, 58, 237, 0.3)"
-            }}
-          >
-            {likedShorts[0] ? (
-              <VideoThumb video={likedShorts[0]} alt="Liked Shorts" compact />
+            {myLongVideos.length === 0 ? (
+              <div
+                style={{
+                  background: "#FAF8FF",
+                  border: "1px solid #EDE9FE",
+                  borderRadius: 14,
+                  padding: "24px 16px",
+                  textAlign: "center"
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                  No uploaded videos yet
+                </p>
+                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "#6B7280" }}>
+                  Tap the <strong>+</strong> button below to upload a video or share a YouTube link.
+                </p>
+              </div>
             ) : (
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="#a78bfa">
-                <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
-              </svg>
-            )}
-          </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 14.5, fontWeight: 700 }}>Liked Shorts</div>
-            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
-              {likedShorts.length} {likedShorts.length === 1 ? "Short" : "Shorts"} · {likedVideos.length} total {likedVideos.length === 1 ? "like" : "likes"}
-            </div>
-          </div>
-          <span style={{ color: "#5B21B6", fontSize: 18 }}>
-            {showLikedShortsList ? "⌄" : "›"}
-          </span>
-        </div>
-
-        {showLikedShortsList && (
-          <div style={{ margin: "0 0 12px 10px", paddingLeft: 10, borderLeft: "2px solid #7C3AED", display: "flex", flexDirection: "column", gap: 8 }}>
-            {likedShorts.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 12.5, color: "#6B7280" }}>No liked Shorts yet.</p>
-            ) : (
-              likedShorts.slice(0, 12).map(v => (
-                <div
-                  key={v.id}
-                  onClick={() => openItem(v)}
-                  style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
-                >
-                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#F3E8FF", flex: "none" }}>
-                    <VideoThumb video={v} alt={v.title} compact />
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {v.title}
-                    </div>
-                    <div style={{ fontSize: 11, color: "#6B7280" }}>{channelNameOf(v)}</div>
-                  </div>
-                </div>
-              ))
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {myLongVideos.map(v => {
+                  const durLabel = fmtDur(v.duration);
+                  return (
+                    <article
+                      key={v.id}
+                      onClick={() => openItem(v)}
+                      style={{
+                        display: "flex",
+                        gap: 12,
+                        cursor: "pointer",
+                        alignItems: "flex-start"
+                      }}
+                    >
+                      <div
+                        style={{
+                          position: "relative",
+                          width: 148,
+                          aspectRatio: "16 / 9",
+                          borderRadius: 10,
+                          overflow: "hidden",
+                          background: "#F5F3FF",
+                          border: "1px solid #EDE9FE",
+                          flex: "none"
+                        }}
+                      >
+                        <VideoThumb video={v} alt={v.title} />
+                        {durLabel && (
+                          <span
+                            style={{
+                              position: "absolute",
+                              right: 5,
+                              bottom: 5,
+                              background: "rgba(0,0,0,0.82)",
+                              color: "#FFFFFF",
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              padding: "1px 5px",
+                              borderRadius: 4
+                            }}
+                          >
+                            {durLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1, paddingTop: 2 }}>
+                        <div
+                          style={{
+                            fontSize: 13.5,
+                            fontWeight: 700,
+                            color: "#0F0F0F",
+                            lineHeight: 1.32,
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden"
+                          }}
+                        >
+                          {v.title}
+                        </div>
+                        <div style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}>
+                          {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}
 
-        {/* My Uploads */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "10px 12px",
-            borderRadius: 12,
-            background: "#FFFFFF",
-            border: "1px solid #EDE9FE",
-            marginBottom: showUploadsList ? 6 : 10,
-            cursor: "pointer"
-          }}
-          onClick={() => setShowUploadsList(s => !s)}
-        >
-          <div
-            style={{
-              width: 72,
-              aspectRatio: "16 / 9",
-              borderRadius: 8,
-              overflow: "hidden",
-              background: "#F3E8FF",
-              display: "grid",
-              placeItems: "center",
-              flex: "none",
-              border: "1px solid rgba(124, 58, 237, 0.3)"
-            }}
-          >
-            {myUploads[0] ? (
-              <VideoThumb video={myUploads[0]} alt="My Uploads" compact />
-            ) : (
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="17 8 12 3 7 8" />
-                <line x1="12" y1="3" x2="12" y2="15" />
-              </svg>
-            )}
-          </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 14.5, fontWeight: 700 }}>My Uploads</div>
-            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
-              {myUploads.length} published {myUploads.length === 1 ? "item" : "items"}
+        {/* SHORTS TAB (uploaded Shorts in clean 2-column grid) */}
+        {activeTab === "shorts" && (
+          <div role="tabpanel" aria-label="Shorts">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                Your Shorts ({myShortVideos.length})
+              </span>
             </div>
-          </div>
-          <span style={{ color: "#5B21B6", fontSize: 18 }}>
-            {showUploadsList ? "⌄" : "›"}
-          </span>
-        </div>
-
-        {showUploadsList && (
-          <div style={{ margin: "0 0 12px 10px", paddingLeft: 10, borderLeft: "2px solid #7C3AED", display: "flex", flexDirection: "column", gap: 8 }}>
-            {myUploads.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 12.5, color: "#6B7280" }}>You haven&apos;t published any videos or Shorts yet.</p>
+            {myShortVideos.length === 0 ? (
+              <div
+                style={{
+                  background: "#FAF8FF",
+                  border: "1px solid #EDE9FE",
+                  borderRadius: 14,
+                  padding: "24px 16px",
+                  textAlign: "center"
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                  No Shorts uploaded yet
+                </p>
+                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "#6B7280" }}>
+                  Tap <strong>+</strong> to create or import a vertical 9:16 Short.
+                </p>
+              </div>
             ) : (
-              myUploads.slice(0, 12).map(v => (
-                <div
-                  key={v.id}
-                  onClick={() => openItem(v)}
-                  style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
-                >
-                  <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#F3E8FF", flex: "none" }}>
-                    <VideoThumb video={v} alt={v.title} compact />
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {v.title}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                  gap: 10
+                }}
+              >
+                {myShortVideos.map(v => (
+                  <article
+                    key={v.id}
+                    onClick={() => openItem(v, myShortVideos)}
+                    style={{
+                      position: "relative",
+                      aspectRatio: "9 / 16",
+                      borderRadius: 12,
+                      overflow: "hidden",
+                      background: "#1E1B4B",
+                      border: "1px solid #EDE9FE",
+                      cursor: "pointer"
+                    }}
+                  >
+                    <VideoThumb video={v} alt={v.title} aspectRatio="9 / 16" />
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: 8,
+                        left: 8,
+                        background: "#6D28D9",
+                        color: "#FFFFFF",
+                        fontSize: 10,
+                        fontWeight: 700,
+                        padding: "2px 7px",
+                        borderRadius: 999,
+                        zIndex: 2
+                      }}
+                    >
+                      Shorts
+                    </span>
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        padding: "28px 9px 9px",
+                        background: "linear-gradient(to top, rgba(0,0,0,0.86) 0%, rgba(0,0,0,0.38) 60%, transparent 100%)",
+                        zIndex: 2
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: "#FFFFFF",
+                          lineHeight: 1.28,
+                          display: "-webkit-box",
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                          textShadow: "0 1px 3px rgba(0,0,0,0.65)"
+                        }}
+                      >
+                        {v.title}
+                      </div>
+                      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.88)", marginTop: 3 }}>
+                        {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 11, color: "#6B7280" }}>
-                      {v.is_short ? "Short" : "Video"} · {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}
-                    </div>
-                  </div>
-                </div>
-              ))
+                  </article>
+                ))}
+              </div>
             )}
           </div>
         )}
 
-        {/* Playlists shortcut */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "10px 12px",
-            borderRadius: 12,
-            background: "#FFFFFF",
-            border: "1px solid #EDE9FE",
-            cursor: "pointer"
-          }}
-          onClick={onOpenPlaylists}
-        >
-          <div
-            style={{
-              width: 72,
-              aspectRatio: "16 / 9",
-              borderRadius: 8,
-              background: "#F3E8FF",
-              display: "grid",
-              placeItems: "center",
-              flex: "none",
-              border: "1px solid rgba(124, 58, 237, 0.3)"
-            }}
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 6h12M4 12h12M4 18h8" />
-              <path d="M18 14l4 2.5L18 19v-5z" />
-            </svg>
+        {/* HISTORY TAB */}
+        {activeTab === "history" && (
+          <div role="tabpanel" aria-label="History">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                Watch History ({historyVideos.length})
+              </span>
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                style={{
+                  background: "none",
+                  border: 0,
+                  color: "#6D28D9",
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  padding: 0
+                }}
+              >
+                See all ›
+              </button>
+            </div>
+            {historyVideos.length === 0 ? (
+              <div
+                style={{
+                  background: "#FAF8FF",
+                  border: "1px solid #EDE9FE",
+                  borderRadius: 14,
+                  padding: "24px 16px",
+                  textAlign: "center"
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                  No watch history yet
+                </p>
+                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "#6B7280" }}>
+                  Videos and Shorts you watch will show up here.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {historyVideos.map(v => {
+                  const durLabel = fmtDur(v.duration);
+                  return (
+                    <article
+                      key={v.id}
+                      onClick={() => openItem(v)}
+                      style={{
+                        display: "flex",
+                        gap: 12,
+                        cursor: "pointer",
+                        alignItems: "flex-start"
+                      }}
+                    >
+                      <div
+                        style={{
+                          position: "relative",
+                          width: 140,
+                          aspectRatio: "16 / 9",
+                          borderRadius: 10,
+                          overflow: "hidden",
+                          background: "#F5F3FF",
+                          border: "1px solid #EDE9FE",
+                          flex: "none"
+                        }}
+                      >
+                        <VideoThumb video={v} alt={v.title} />
+                        <span
+                          style={{
+                            position: "absolute",
+                            right: 5,
+                            bottom: 5,
+                            background: v.is_short ? "#6D28D9" : "rgba(0,0,0,0.82)",
+                            color: "#FFFFFF",
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: "1px 5px",
+                            borderRadius: 4
+                          }}
+                        >
+                          {v.is_short ? "Short" : durLabel || fmt(v.views || 0)}
+                        </span>
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1, paddingTop: 2 }}>
+                        <div
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: "#0F0F0F",
+                            lineHeight: 1.32,
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden"
+                          }}
+                        >
+                          {v.title}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "#6B7280", marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {channelNameOf(v)}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 14.5, fontWeight: 700 }}>Playlists</div>
-            <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
-              Organize &amp; manage your collections
+        )}
+
+        {/* SAVED TAB (Saved Videos + Liked Shorts + Playlists) */}
+        {activeTab === "saved" && (
+          <div role="tabpanel" aria-label="Saved">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                Saved Videos ({watchLaterVideos.length})
+              </span>
+              <button
+                type="button"
+                onClick={onOpenWatchLater}
+                style={{
+                  background: "none",
+                  border: 0,
+                  color: "#6D28D9",
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  padding: 0
+                }}
+              >
+                See all ›
+              </button>
+            </div>
+
+            {watchLaterVideos.length === 0 ? (
+              <div
+                style={{
+                  background: "#FAF8FF",
+                  border: "1px solid #EDE9FE",
+                  borderRadius: 14,
+                  padding: "20px 16px",
+                  textAlign: "center",
+                  marginBottom: 14
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: "#0F0F0F" }}>
+                  No saved videos yet
+                </p>
+                <p style={{ margin: "5px 0 0", fontSize: 12.5, color: "#6B7280" }}>
+                  Bookmark videos to watch them later right here.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
+                {watchLaterVideos.map(v => {
+                  const durLabel = fmtDur(v.duration);
+                  return (
+                    <article
+                      key={v.id}
+                      onClick={() => openItem(v)}
+                      style={{
+                        display: "flex",
+                        gap: 12,
+                        cursor: "pointer",
+                        alignItems: "flex-start"
+                      }}
+                    >
+                      <div
+                        style={{
+                          position: "relative",
+                          width: 140,
+                          aspectRatio: "16 / 9",
+                          borderRadius: 10,
+                          overflow: "hidden",
+                          background: "#F5F3FF",
+                          border: "1px solid #EDE9FE",
+                          flex: "none"
+                        }}
+                      >
+                        <VideoThumb video={v} alt={v.title} />
+                        <span
+                          style={{
+                            position: "absolute",
+                            right: 5,
+                            bottom: 5,
+                            background: v.is_short ? "#6D28D9" : "rgba(0,0,0,0.82)",
+                            color: "#FFFFFF",
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: "1px 5px",
+                            borderRadius: 4
+                          }}
+                        >
+                          {v.is_short ? "Short" : durLabel || fmt(v.views || 0)}
+                        </span>
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1, paddingTop: 2 }}>
+                        <div
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: "#0F0F0F",
+                            lineHeight: 1.32,
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden"
+                          }}
+                        >
+                          {v.title}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "#6B7280", marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {channelNameOf(v)}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Divider */}
+            <div style={{ height: 1, background: "#EDE9FE", margin: "4px 0 12px" }} />
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: "#4C1D95" }}>More in Your Vault</span>
+              <span style={{ fontSize: 11.5, color: "#6B7280" }}>
+                {privacyLikedPrivate ? "Private" : "Public"}
+              </span>
+            </div>
+
+            {/* Liked Shorts */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "10px 12px",
+                borderRadius: 12,
+                background: "#FFFFFF",
+                border: "1px solid #EDE9FE",
+                marginBottom: showLikedShortsList ? 6 : 10,
+                cursor: "pointer"
+              }}
+              onClick={() => setShowLikedShortsList(s => !s)}
+            >
+              <div
+                style={{
+                  width: 64,
+                  aspectRatio: "16 / 9",
+                  borderRadius: 8,
+                  overflow: "hidden",
+                  background: "#F3E8FF",
+                  display: "grid",
+                  placeItems: "center",
+                  flex: "none",
+                  border: "1px solid rgba(124, 58, 237, 0.3)"
+                }}
+              >
+                {likedShorts[0] ? (
+                  <VideoThumb video={likedShorts[0]} alt="Liked Shorts" compact />
+                ) : (
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="#a78bfa">
+                    <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
+                  </svg>
+                )}
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>Liked Shorts</div>
+                <div style={{ fontSize: 12, color: "#6B7280", marginTop: 1 }}>
+                  {likedShorts.length} {likedShorts.length === 1 ? "Short" : "Shorts"} · {likedVideos.length} total {likedVideos.length === 1 ? "like" : "likes"}
+                </div>
+              </div>
+              <span style={{ color: "#5B21B6", fontSize: 18 }}>
+                {showLikedShortsList ? "⌄" : "›"}
+              </span>
+            </div>
+
+            {showLikedShortsList && (
+              <div style={{ margin: "0 0 12px 10px", paddingLeft: 10, borderLeft: "2px solid #7C3AED", display: "flex", flexDirection: "column", gap: 8 }}>
+                {likedShorts.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: 12.5, color: "#6B7280" }}>No liked Shorts yet.</p>
+                ) : (
+                  likedShorts.slice(0, 12).map(v => (
+                    <div
+                      key={v.id}
+                      onClick={() => openItem(v)}
+                      style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
+                    >
+                      <div style={{ width: 60, aspectRatio: "16 / 9", borderRadius: 6, overflow: "hidden", background: "#F3E8FF", flex: "none" }}>
+                        <VideoThumb video={v} alt={v.title} compact />
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {v.title}
+                        </div>
+                        <div style={{ fontSize: 11, color: "#6B7280" }}>{channelNameOf(v)}</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Playlists */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "10px 12px",
+                borderRadius: 12,
+                background: "#FFFFFF",
+                border: "1px solid #EDE9FE",
+                cursor: "pointer"
+              }}
+              onClick={onOpenPlaylists}
+            >
+              <div
+                style={{
+                  width: 64,
+                  aspectRatio: "16 / 9",
+                  borderRadius: 8,
+                  background: "#F3E8FF",
+                  display: "grid",
+                  placeItems: "center",
+                  flex: "none",
+                  border: "1px solid rgba(124, 58, 237, 0.3)"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 6h12M4 12h12M4 18h8" />
+                  <path d="M18 14l4 2.5L18 19v-5z" />
+                </svg>
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>Playlists</div>
+                <div style={{ fontSize: 12, color: "#6B7280", marginTop: 1 }}>
+                  Organize &amp; manage your collections
+                </div>
+              </div>
+              <span style={{ color: "#5B21B6", fontSize: 18 }}>›</span>
             </div>
           </div>
-          <span style={{ color: "#5B21B6", fontSize: 18 }}>›</span>
-        </div>
+        )}
 
         {/* Install MIVO App (auto-hidden once installed) */}
         {canInstallApp && onInstallApp && (
-          <div style={{ marginTop: 12 }}>
+          <div style={{ marginTop: 16 }}>
             <button
               type="button"
               onClick={onInstallApp}
