@@ -58,6 +58,7 @@ import { usePwaInstall } from "./lib/usePwaInstall";
 import {
   loadSavedAccounts,
   loadSettings,
+  removeSavedAccount,
   saveSettings,
   upsertSavedAccount,
   type MivoSettings,
@@ -1964,9 +1965,12 @@ export default function App() {
   const [message, setMessage] = useState("");
 
   const [showReport, setShowReport] = useState(false);
+  const [reportTarget, setReportTarget] = useState<Video | null>(null);
   const [reportReason, setReportReason] = useState("spam");
   const [reportNote, setReportNote] = useState("");
   const [reportMsg, setReportMsg] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportOk, setReportOk] = useState(false);
 
   const [shortsOpen, setShortsOpen] = useState(false);
   const [shortsMuted, setShortsMuted] = useState(false);
@@ -2854,6 +2858,77 @@ export default function App() {
     setCommentText("");
     setMessage("");
     setActive("Home");
+  };
+
+  const handleDeleteAccount = async (): Promise<string | null> => {
+    if (!supabase) return "Supabase client is not configured.";
+    const deletedUid = userId;
+    if (!deletedUid) return "Please sign in first to delete your account.";
+
+    try {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (sessionErr || !accessToken) {
+        return "Login session expired. Please sign in again and retry.";
+      }
+
+      const resp = await fetch("/api/delete-account", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`
+        },
+        body: JSON.stringify({ confirm: "DELETE" })
+      });
+
+      const payload = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!resp.ok || !payload?.ok) {
+        return payload?.error || `Account delete failed (HTTP ${resp.status}).`;
+      }
+
+      try {
+        removeSavedAccount(deletedUid);
+      } catch {}
+      try {
+        localStorage.removeItem(VIDEOS_CACHE_KEY);
+        localStorage.removeItem("mivo_profiles_cache_v1");
+        localStorage.removeItem("mivo_history");
+        localStorage.removeItem("mivo_watch_later");
+      } catch {}
+
+      try {
+        await supabase.auth.signOut();
+      } catch {}
+
+      setVideos(prev => prev.filter(v => v.user_id !== deletedUid));
+      setProfilesMap(prev => {
+        const next = { ...prev };
+        delete next[deletedUid];
+        return next;
+      });
+      setHistory([]);
+      setWatchLater([]);
+      setUserId(null);
+      setUserEmail("");
+      setPlaying(null);
+      setShortsOpen(false);
+      setShowComments(false);
+      setShowPlaylists(false);
+      setShowReport(false);
+      setReportTarget(null);
+      setShowSettings(false);
+      setShowYouTab(false);
+      setSelectedChannel(null);
+      setMoreVideo(null);
+      setSubIds([]);
+      setPlaylists([]);
+      setCommentText("");
+      setActive("Home");
+      setMessage("आपका अकाउंट और उससे जुड़ा डेटा स्थायी रूप से हटा दिया गया है।");
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : "Could not reach account delete server.";
+    }
   };
 
   const clearThumb = () => {
@@ -3844,20 +3919,83 @@ export default function App() {
   const toggleLike = () => setReaction(1);
   const toggleDislike = () => setReaction(-1);
 
-  const openReport = () => {
-    const t = target();
+  const openReportFor = (videoOverride?: Video) => {
+    const t = videoOverride || target();
     if (!t) return;
+    if (!requireLogin()) return;
+    setReportTarget(t);
     setReportReason("spam");
     setReportNote("");
     setReportMsg("");
+    setReportOk(false);
+    setReportBusy(false);
     setShowReport(true);
   };
 
-  const submitReport = (e: React.FormEvent) => {
+  const openReport = () => openReportFor();
+
+  const submitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    setReportMsg(
-      "अभी डेटाबेस में reports table नहीं बना है, इसलिए रिपोर्ट सेव नहीं की गई। SQL मंज़ूरी के बाद यहाँ से सीधे रिपोर्ट सेव होगी।"
-    );
+    if (!supabase) {
+      setReportOk(false);
+      setReportMsg("Supabase कॉन्फ़िगर नहीं है।");
+      return;
+    }
+    const t = reportTarget || target();
+    if (!t) {
+      setReportOk(false);
+      setReportMsg("रिपोर्ट करने के लिए कोई वीडियो चुना नहीं गया है।");
+      return;
+    }
+    if (!requireLogin() || !userId) return;
+
+    const allowedReasons = ["spam", "inappropriate", "harassment", "copyright", "other"];
+    const safeReason = allowedReasons.includes(reportReason) ? reportReason : "other";
+    const cleanNote = reportNote.trim();
+    if (cleanNote.length > 1000) {
+      setReportOk(false);
+      setReportMsg("अतिरिक्त जानकारी 1000 अक्षरों से ज़्यादा नहीं हो सकती।");
+      return;
+    }
+
+    setReportBusy(true);
+    setReportOk(false);
+    setReportMsg("");
+    try {
+      const { error } = await supabase.from("reports").insert({
+        reporter_id: userId,
+        video_id: t.id,
+        reason: safeReason,
+        note: cleanNote || null
+      });
+      if (error) {
+        const lower = (error.message || "").toLowerCase();
+        if (
+          error.code === "42P01" ||
+          error.code === "PGRST205" ||
+          lower.includes("could not find the table") ||
+          lower.includes("does not exist")
+        ) {
+          setReportMsg(
+            "Report सेवा अभी डेटाबेस में सेटअप नहीं है। कृपया एडमिन से supabase/reports_table.sql चलाने के लिए कहें।"
+          );
+        } else if (error.code === "42501" || lower.includes("row-level security")) {
+          setReportMsg("रिपोर्ट भेजने की अनुमति नहीं मिली। कृपया दोबारा लॉगिन करके प्रयास करें।");
+        } else {
+          setReportMsg("रिपोर्ट भेजने में त्रुटि: " + error.message);
+        }
+        return;
+      }
+      setReportOk(true);
+      setReportNote("");
+      setReportMsg("आपकी रिपोर्ट सफलतापूर्वक भेज दी गई है। धन्यवाद!");
+    } catch (err) {
+      setReportMsg(
+        "रिपोर्ट भेजने में त्रुटि: " + (err instanceof Error ? err.message : "कृपया बाद में प्रयास करें।")
+      );
+    } finally {
+      setReportBusy(false);
+    }
   };
 
   const addComment = async () => {
@@ -8655,7 +8793,7 @@ export default function App() {
             <button
               type="button"
               className="yt-sheet-row"
-              onClick={() => { const v = moreVideo; setMoreVideo(null); setPlaying(prev => prev || v); openReport(); }}
+              onClick={() => { const v = moreVideo; setMoreVideo(null); openReportFor(v); }}
             >
               <span className="yt-sheet-ico" style={{ color: "#6D28D9" }}><Ic d={P.flag} size={20} /></span>
               <span className="yt-sheet-label" style={{ color: "#0f0f0f" }}>Report</span>
@@ -8715,17 +8853,39 @@ export default function App() {
             />
 
             {reportMsg && (
-              <p style={{ color: "#fbbf24", fontSize: 13, lineHeight: 1.5, marginTop: 10 }}>
+              <p
+                role={reportOk ? "status" : "alert"}
+                style={{
+                  color: reportOk ? "#15803D" : "#B91C1C",
+                  background: reportOk ? "#F0FDF4" : "#FEF2F2",
+                  border: `1px solid ${reportOk ? "#BBF7D0" : "#FECACA"}`,
+                  borderRadius: 10,
+                  padding: "9px 11px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  lineHeight: 1.5,
+                  marginTop: 10
+                }}
+              >
                 {reportMsg}
               </p>
             )}
 
             <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
-              <button type="submit" style={button}>Report भेजें</button>
+              <button
+                type="submit"
+                style={{ ...button, opacity: reportBusy ? 0.65 : 1, cursor: reportBusy ? "wait" : "pointer" }}
+                disabled={reportBusy}
+              >
+                {reportBusy ? "भेजा जा रहा है..." : "Report भेजें"}
+              </button>
               <button
                 type="button"
                 style={{ ...button, background: "#F3E8FF", color: "#4C1D95", border: "1px solid #DDD6FE" }}
-                onClick={() => setShowReport(false)}
+                onClick={() => {
+                  setShowReport(false);
+                  setReportTarget(null);
+                }}
               >
                 बंद करें
               </button>
@@ -9042,6 +9202,7 @@ export default function App() {
             setShowYouTab(false);
             logOut();
           }}
+          onDeleteAccount={handleDeleteAccount}
           onClose={() => setShowSettings(false)}
         />
       )}

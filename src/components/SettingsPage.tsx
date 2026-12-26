@@ -51,6 +51,7 @@ type Props = {
   onSendPasswordReset: () => Promise<string>;
   onClearWatchHistory: () => void;
   onLogout: () => void;
+  onDeleteAccount?: () => Promise<string | null>;
   onClose: () => void;
 };
 
@@ -143,11 +144,19 @@ export default function SettingsPage({
   onSendPasswordReset,
   onClearWatchHistory,
   onLogout,
+  onDeleteAccount,
   onClose
 }: Props) {
   const [view, setView] = useState<SettingsSubView>(initialView);
   const [statusMsg, setStatusMsg] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
+
+  // Two-step Delete Account confirmation state
+  const [deleteStep, setDeleteStep] = useState<0 | 1>(0);
+  const [deleteAck, setDeleteAck] = useState(false);
+  const [deleteTyped, setDeleteTyped] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   // Feedback form
   const [fbText, setFbText] = useState("");
@@ -164,6 +173,10 @@ export default function SettingsPage({
   useEffect(() => {
     setView(initialView);
     setStatusMsg("");
+    setDeleteStep(0);
+    setDeleteAck(false);
+    setDeleteTyped("");
+    setDeleteError("");
   }, [initialView]);
 
   const watchMinToday = getTodayWatchMinutes();
@@ -580,9 +593,153 @@ export default function SettingsPage({
             >
               Logout
             </button>
-            <p style={{ margin: "6px 0 0", fontSize: 12, color: "#6B7280" }}>
-              To permanently delete your account, please contact support via Send feedback — account deletion requires manual verification for safety.
-            </p>
+            {userId && onDeleteAccount ? (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: 14,
+                  borderRadius: 12,
+                  background: "#FEF2F2",
+                  border: "1px solid #FECACA"
+                }}
+              >
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: "#991B1B", marginBottom: 4 }}>
+                  Delete Account (अकाउंट हमेशा के लिए हटाएँ)
+                </div>
+                <p style={{ margin: "0 0 10px", fontSize: 12.5, color: "#7F1D1D", lineHeight: 1.5 }}>
+                  इससे आपका अकाउंट, सभी अपलोड वीडियो, फ़ाइलें, कमेंट, पोस्ट और प्रोफ़ाइल डेटा स्थायी रूप से हट जाएगा। इसे वापस नहीं लाया जा सकता।
+                </p>
+
+                {deleteStep === 0 ? (
+                  <button
+                    type="button"
+                    style={{
+                      ...primaryBtn,
+                      background: "#FFFFFF",
+                      color: "#B91C1C",
+                      border: "1.5px solid #DC2626"
+                    }}
+                    onClick={() => {
+                      setDeleteStep(1);
+                      setDeleteAck(false);
+                      setDeleteTyped("");
+                      setDeleteError("");
+                    }}
+                  >
+                    Delete Account
+                  </button>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        fontSize: 12.5,
+                        color: "#7F1D1D",
+                        cursor: "pointer"
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={deleteAck}
+                        disabled={deleteBusy}
+                        onChange={e => setDeleteAck(e.target.checked)}
+                        style={{ marginTop: 2 }}
+                      />
+                      <span>
+                        मैं समझता/समझती हूँ कि मेरा अकाउंट, मेरी सभी वीडियो, फ़ाइलें और डेटा हमेशा के लिए डिलीट हो जाएगा।
+                      </span>
+                    </label>
+
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#7F1D1D", marginBottom: 4 }}>
+                        दूसरी पुष्टि: नीचे ठीक <code>DELETE</code> लिखें
+                      </label>
+                      <input
+                        type="text"
+                        value={deleteTyped}
+                        disabled={deleteBusy}
+                        autoCapitalize="characters"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="DELETE"
+                        onChange={e => setDeleteTyped(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          borderRadius: 10,
+                          border: "1.5px solid #FCA5A5",
+                          background: "#FFFFFF",
+                          color: "#0F0F0F",
+                          fontSize: 14,
+                          fontWeight: 700,
+                          boxSizing: "border-box"
+                        }}
+                      />
+                    </div>
+
+                    {deleteError && (
+                      <p role="alert" style={{ margin: 0, fontSize: 12.5, color: "#B91C1C", fontWeight: 600 }}>
+                        {deleteError}
+                      </p>
+                    )}
+
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        disabled={!deleteAck || deleteTyped.trim() !== "DELETE" || deleteBusy}
+                        style={{
+                          ...primaryBtn,
+                          flex: "1 1 180px",
+                          background: !deleteAck || deleteTyped.trim() !== "DELETE" || deleteBusy ? "#E5E7EB" : "#DC2626",
+                          color: !deleteAck || deleteTyped.trim() !== "DELETE" || deleteBusy ? "#6B7280" : "#FFFFFF",
+                          cursor: !deleteAck || deleteTyped.trim() !== "DELETE" || deleteBusy ? "not-allowed" : "pointer"
+                        }}
+                        onClick={async () => {
+                          setDeleteBusy(true);
+                          setDeleteError("");
+                          try {
+                            const errMsg = await onDeleteAccount();
+                            if (errMsg) setDeleteError(errMsg);
+                          } catch (err) {
+                            setDeleteError(err instanceof Error ? err.message : "Account delete failed.");
+                          } finally {
+                            setDeleteBusy(false);
+                          }
+                        }}
+                      >
+                        {deleteBusy ? "अकाउंट डिलीट हो रहा है..." : "हाँ, अकाउंट हमेशा के लिए डिलीट करें"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleteBusy}
+                        style={{
+                          ...primaryBtn,
+                          width: "auto",
+                          padding: "10px 16px",
+                          background: "#FFFFFF",
+                          color: "#374151",
+                          border: "1px solid #D1D5DB"
+                        }}
+                        onClick={() => {
+                          setDeleteStep(0);
+                          setDeleteAck(false);
+                          setDeleteTyped("");
+                          setDeleteError("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p style={{ margin: "6px 0 0", fontSize: 12, color: "#6B7280" }}>
+                Sign in to manage or delete your account.
+              </p>
+            )}
           </div>
           {statusMsg && <p style={{ marginTop: 10, fontSize: 13, color: "#5B21B6" }}>{statusMsg}</p>}
         </div>
