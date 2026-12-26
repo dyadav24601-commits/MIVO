@@ -148,8 +148,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(403).json({ error: "Forbidden origin." });
   }
 
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const rawUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
+  const rawKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const supabaseUrl = rawUrl.trim().replace(/^["']|["']$/g, "").trim();
+  const serviceKey = rawKey.trim().replace(/^["']|["']$/g, "").trim();
   if (!supabaseUrl || !serviceKey) {
     return res.status(503).json({
       error: "Account delete service is not configured on the server (missing SUPABASE_SERVICE_ROLE_KEY)."
@@ -173,7 +175,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(401).json({ error: "Please sign in first to delete your account." });
   }
 
-  const baseUrl = supabaseUrl.replace(/\/+$/, "");
+  const baseUrl = supabaseUrl.replace(/\/rest\/v1\/?$/i, "").replace(/\/+$/, "");
   const isLegacyJwt = serviceKey.startsWith("eyJ");
   const serviceHeaders: Record<string, string> = {
     apikey: serviceKey,
@@ -191,6 +193,16 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       }
     });
     if (!userRes.ok) {
+      console.error("[delete-account] auth verify failed", {
+        status: userRes.status,
+        keyKind: serviceKey.startsWith("sb_secret_")
+          ? "sb_secret"
+          : serviceKey.startsWith("sb_publishable_")
+            ? "sb_publishable"
+            : isLegacyJwt
+              ? "legacy_jwt"
+              : "other"
+      });
       return res.status(401).json({ error: "Session expired. Please sign in again." });
     }
     const userData = (await userRes.json().catch(() => null)) as { id?: string } | null;

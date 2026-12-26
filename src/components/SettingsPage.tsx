@@ -266,16 +266,27 @@ export default function SettingsPage({
 
     try {
       if (fbFile && userId) {
+        const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+        if (!allowedTypes.includes(fbFile.type)) {
+          setFbMsg("Error: Please upload a JPG, PNG, WebP, or GIF image.");
+          return;
+        }
+        if (fbFile.size > 5 * 1024 * 1024) {
+          setFbMsg("Error: Screenshot must be smaller than 5 MB.");
+          return;
+        }
         const safeName = fbFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const path = `${userId}/feedback/${Date.now()}-${safeName}`;
         const { error: upErr } = await supabase.storage
           .from("videos")
-          .upload(path, fbFile, { contentType: fbFile.type || "image/png", cacheControl: "31536000", upsert: false });
-        if (!upErr) {
-          uploadedPath = path;
-          const { data: pub } = supabase.storage.from("videos").getPublicUrl(path);
-          screenshotUrl = pub.publicUrl;
+          .upload(path, fbFile, { contentType: fbFile.type, cacheControl: "31536000", upsert: false });
+        if (upErr) {
+          setFbMsg("Error: Screenshot upload failed — " + upErr.message);
+          return;
         }
+        uploadedPath = path;
+        const { data: pub } = supabase.storage.from("videos").getPublicUrl(path);
+        screenshotUrl = pub.publicUrl;
       }
 
       const { error } = await supabase.from("feedback").insert({
