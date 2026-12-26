@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 type Props = {
   userId: string | null;
@@ -6,6 +6,7 @@ type Props = {
   publicViews: number;
   fmt: (n: number) => string;
   onClose: () => void;
+  closeInfoRef?: React.MutableRefObject<(() => boolean) | null>;
 };
 
 const SUB_GOAL = 100;
@@ -84,10 +85,43 @@ export default function MonetizationDashboard({
   subscribers,
   publicViews,
   fmt,
-  onClose
+  onClose,
+  closeInfoRef
 }: Props) {
   const storageKey = userId ? `mivo_partner_app_${userId}` : "";
   const [selectedCard, setSelectedCard] = useState<EarnCard | null>(null);
+  const selectedCardRef = useRef<EarnCard | null>(null);
+  selectedCardRef.current = selectedCard;
+
+  const openInfoModal = (card: EarnCard) => {
+    setSelectedCard(card);
+    try {
+      window.history.pushState({ ...(window.history.state || {}), mivoNav: "earnInfo" }, "");
+    } catch {}
+  };
+
+  const closeInfoModal = () => {
+    if (typeof window !== "undefined" && window.history.state?.mivoNav === "earnInfo") {
+      window.history.back();
+    } else {
+      setSelectedCard(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!closeInfoRef) return;
+    closeInfoRef.current = () => {
+      if (selectedCardRef.current) {
+        setSelectedCard(null);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      closeInfoRef.current = null;
+    };
+  }, [closeInfoRef]);
+
   const [submitted, setSubmitted] = useState<boolean>(() => {
     if (!storageKey) return false;
     try {
@@ -112,8 +146,8 @@ export default function MonetizationDashboard({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (selectedCard) {
-          setSelectedCard(null);
+        if (selectedCardRef.current) {
+          closeInfoModal();
         } else {
           onClose();
         }
@@ -321,7 +355,7 @@ export default function MonetizationDashboard({
                     </p>
                     <button
                       type="button"
-                      onClick={() => setSelectedCard(card)}
+                      onClick={() => openInfoModal(card)}
                       style={{
                         display: "inline-flex",
                         alignItems: "center",
@@ -500,7 +534,7 @@ export default function MonetizationDashboard({
           role="dialog"
           aria-modal="true"
           aria-label={selectedCard.title}
-          onClick={() => setSelectedCard(null)}
+          onClick={closeInfoModal}
           style={{
             position: "fixed",
             inset: 0,
@@ -557,7 +591,7 @@ export default function MonetizationDashboard({
               <button
                 type="button"
                 aria-label="Close modal"
-                onClick={() => setSelectedCard(null)}
+                onClick={closeInfoModal}
                 style={{
                   width: 32,
                   height: 32,
@@ -637,7 +671,7 @@ export default function MonetizationDashboard({
 
             <button
               type="button"
-              onClick={() => setSelectedCard(null)}
+              onClick={closeInfoModal}
               style={{
                 width: "100%",
                 padding: "11px 16px",

@@ -1881,6 +1881,31 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const thumbRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const closeEarnInfoRef = useRef<(() => boolean) | null>(null);
+  const [subFilterChannelId, setSubFilterChannelId] = useState<string | null>(null);
+  const [subChannelCounts, setSubChannelCounts] = useState<Record<string, number>>({});
+  const navSnapshotStackRef = useRef<Array<{
+    active: string;
+    selectedChannel: { id: string; name: string } | null;
+    showYouTab: boolean;
+    playing: Video | null;
+    miniPlayer: boolean;
+    shortsOpen: boolean;
+    shortsList: Video[];
+    shortsStart: number;
+    scrollY: number;
+  }>>([]);
+  const pushNavState = (nav: string, replace = false) => {
+    try {
+      const next = { ...(window.history.state || {}), mivoNav: nav };
+      if (replace) {
+        window.history.replaceState(next, "");
+      } else {
+        window.history.pushState(next, "");
+      }
+    } catch {}
+  };
   const [sideCollapsed, setSideCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const pwa = usePwaInstall();
@@ -1891,6 +1916,7 @@ export default function App() {
       return;
     }
     setShowNotifs(false);
+    pushNavState("voiceSearch");
     setShowVoiceSearch(true);
   };
   const handleVoiceSearchResult = (query: string) => {
@@ -1920,9 +1946,10 @@ export default function App() {
   const youtubeVideoId = extractYouTubeVideoId(youtubeUrl);
   const youtubeAutoThumb = youtubeVideoId ? getYouTubeThumbnailUrl(youtubeVideoId) : "";
 
+  const popStateHandlerRef = useRef<() => void>(() => {});
   useEffect(() => {
     const onPopState = () => {
-      setInfoPage(getInfoPageFromPath(window.location.pathname));
+      popStateHandlerRef.current();
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -3051,10 +3078,12 @@ export default function App() {
 
   const openCreateSheet = () => {
     if (!requireLogin()) return;
+    if (!showCreateSheet) pushNavState("createSheet");
     setShowCreateSheet(true);
   };
 
   const openUploadWithKind = (kind: "long" | "short") => {
+    const fromCreateSheet = showCreateSheet;
     setShowCreateSheet(false);
     if (!requireLogin()) return;
     setUploadSource("youtube");
@@ -3064,8 +3093,25 @@ export default function App() {
     setPlaying(null);
     setShortsOpen(false);
     setShowComments(false);
+    pushNavState("upload", fromCreateSheet);
     setShowUpload(true);
     setShowAuth(false);
+  };
+
+  const onRecordWithCamera = (selected: File | null) => {
+    const fromCreateSheet = showCreateSheet;
+    setShowCreateSheet(false);
+    if (!selected) return;
+    if (!requireLogin()) return;
+    setUploadSource("file");
+    setInfoPage(null);
+    setPlaying(null);
+    setShortsOpen(false);
+    setShowComments(false);
+    setShowAuth(false);
+    onPickVideo(selected);
+    pushNavState("upload", fromCreateSheet);
+    setShowUpload(true);
   };
 
   const openUpload = () => {
@@ -3073,9 +3119,43 @@ export default function App() {
   };
 
   const openPostComposer = () => {
+    const fromCreateSheet = showCreateSheet;
     setShowCreateSheet(false);
     if (!requireLogin()) return;
+    pushNavState("postComposer", fromCreateSheet);
     setShowPostComposer(true);
+  };
+
+  const openMonetization = () => {
+    setMobileDrawerOpen(false);
+    if (!showMonetization) pushNavState("monetization");
+    setShowMonetization(true);
+  };
+
+  const openMoreVideo = (v: Video) => {
+    if (!moreVideo) pushNavState("moreMenu");
+    setMoreVideo(v);
+  };
+
+  const openComments = () => {
+    if (!showComments) pushNavState("comments");
+    setShowComments(true);
+  };
+
+  const openSettingsModal = (view: "main" | "account" = "main") => {
+    setSettingsInitialView(view);
+    if (!showSettings) pushNavState("settings");
+    setShowSettings(true);
+  };
+
+  const openAccountSwitcherModal = () => {
+    if (!showAccountSwitcher) pushNavState("accounts");
+    setShowAccountSwitcher(true);
+  };
+
+  const openAnalyticsModal = (v: Video) => {
+    if (!analyticsVideo) pushNavState("analytics");
+    setAnalyticsVideo(v);
   };
 
   // Upload file to Supabase Storage with real-time XHR progress (falls back cleanly to SDK upload)
@@ -3692,7 +3772,52 @@ export default function App() {
     }
   };
 
-  const playVideo = async (video: Video, source?: TrafficSource) => {
+  const captureNavSnapshot = () => {
+    navSnapshotStackRef.current.push({
+      active,
+      selectedChannel,
+      showYouTab,
+      playing,
+      miniPlayer,
+      shortsOpen,
+      shortsList,
+      shortsStart,
+      scrollY: typeof window !== "undefined" ? window.scrollY : 0
+    });
+    // Keep stack bounded
+    if (navSnapshotStackRef.current.length > 30) {
+      navSnapshotStackRef.current.shift();
+    }
+  };
+
+  const restoreNavSnapshot = (): boolean => {
+    const snap = navSnapshotStackRef.current.pop();
+    if (!snap) return false;
+    setActive(snap.active);
+    setSelectedChannel(snap.selectedChannel);
+    setShowYouTab(snap.showYouTab);
+    setPlaying(snap.playing);
+    setMiniPlayer(snap.miniPlayer);
+    setShortsOpen(snap.shortsOpen);
+    if (snap.shortsList.length > 0) {
+      setShortsList(snap.shortsList);
+      setShortsStart(snap.shortsStart);
+    }
+    setShowComments(false);
+    setShowReport(false);
+    setMoreVideo(null);
+    setCurShort(null);
+    window.requestAnimationFrame(() => {
+      window.scrollTo(0, snap.scrollY || 0);
+    });
+    return true;
+  };
+
+  const playVideo = async (video: Video, source?: TrafficSource, opts?: { skipHistory?: boolean }) => {
+    if (!opts?.skipHistory && (!playing || playing.id !== video.id || miniPlayer)) {
+      captureNavSnapshot();
+      pushNavState("video");
+    }
     setPlaying(video);
     setMiniPlayer(false);
     setShortsOpen(false);
@@ -3731,6 +3856,10 @@ export default function App() {
   };
 
   const openChannel = (v: Pick<Video, "user_id" | "channel_name">) => {
+    if (!selectedChannel || selectedChannel.id !== v.user_id) {
+      captureNavSnapshot();
+      pushNavState("channel");
+    }
     setSelectedChannel({ id: v.user_id, name: channelNameOf(v) });
     setPlaying(null);
     setShortsOpen(false);
@@ -3776,6 +3905,11 @@ export default function App() {
 
     const i = start ? Math.max(0, list.findIndex(v => v.id === start.id)) : 0;
 
+    if (!shortsOpen) {
+      captureNavSnapshot();
+      pushNavState("short");
+    }
+
     setMessage("");
     setShortsList(list);
     setShortsStart(i);
@@ -3801,7 +3935,9 @@ export default function App() {
     setShowComments(false);
     setShowReport(false);
     setCurShort(null);
-    setActive("Home");
+    if (!restoreNavSnapshot()) {
+      setActive("Home");
+    }
   };
 
   const onShortActive = (video: Video) => {
@@ -3955,6 +4091,7 @@ export default function App() {
     setReportMsg("");
     setReportOk(false);
     setReportBusy(false);
+    pushNavState("report");
     setShowReport(true);
   };
 
@@ -4353,10 +4490,77 @@ export default function App() {
     const { data } = await supabase.from("subscriptions")
       .select("channel_id")
       .eq("user_id", userId);
-    setSubIds((data || []).map((r: { channel_id: string }) => r.channel_id));
+    const ids = (data || []).map((r: { channel_id: string }) => r.channel_id);
+    setSubIds(ids);
+    if (ids.length === 0) {
+      setSubChannelCounts({});
+      setSubFilterChannelId(null);
+      return;
+    }
+    setSubFilterChannelId(prev => (prev && ids.includes(prev) ? prev : null));
+    const entries = await Promise.all(
+      ids.map(async (cid: string) => {
+        try {
+          const count = await getChannelSubCount(cid);
+          return [cid, Number(count || 0)] as const;
+        } catch {
+          return [cid, 0] as const;
+        }
+      })
+    );
+    const nextCounts: Record<string, number> = {};
+    for (const [cid, count] of entries) nextCounts[cid] = count;
+    setSubChannelCounts(nextCounts);
+  };
+
+  popStateHandlerRef.current = () => {
+    // 1) Info modal inside MIVO Studio • Earn closes first
+    if (closeEarnInfoRef.current?.()) {
+      return;
+    }
+    // 2) Active sheets/modals in LIFO priority order
+    if (showVoiceSearch) { setShowVoiceSearch(false); return; }
+    if (showReport) { setShowReport(false); return; }
+    if (analyticsVideo) { setAnalyticsVideo(null); return; }
+    if (moreVideo) { setMoreVideo(null); return; }
+    if (showComments) { setShowComments(false); return; }
+    if (showCreateSheet) { setShowCreateSheet(false); return; }
+    if (showPostComposer) { setShowPostComposer(false); return; }
+    if (showAccountSwitcher) { setShowAccountSwitcher(false); return; }
+    if (showMonetization) { setShowMonetization(false); return; }
+    if (showSettings) { setShowSettings(false); return; }
+    if (showUpload) { setShowUpload(false); return; }
+    if (showAuth) { setShowAuth(false); return; }
+    if (showPlaylists) { setShowPlaylists(false); return; }
+    if (showNotifs) { setShowNotifs(false); return; }
+    if (showSearch) { setShowSearch(false); return; }
+    if (mobileDrawerOpen) { setMobileDrawerOpen(false); return; }
+
+    // 3) Full-screen players / creator channel / profile tab: restore exact previous screen
+    if (shortsOpen || (playing && !miniPlayer) || selectedChannel || showYouTab) {
+      if (restoreNavSnapshot()) {
+        setInfoPage(getInfoPageFromPath(window.location.pathname));
+        return;
+      }
+      setShortsOpen(false);
+      setCurShort(null);
+      setPlaying(null);
+      setMiniPlayer(false);
+      setSelectedChannel(null);
+      setShowYouTab(false);
+      setActive("Home");
+    }
+
+    // 4) Sync URL-backed info pages
+    setInfoPage(getInfoPageFromPath(window.location.pathname));
   };
 
   const go = (tab: string) => {
+    const prevShowYouTab = showYouTab;
+    if (tab === "Your Channel" && userId && !prevShowYouTab) {
+      captureNavSnapshot();
+      pushNavState("profile");
+    }
     setActive(tab);
     setPlaying(null);
     setShortsOpen(false);
@@ -4369,6 +4573,9 @@ export default function App() {
     setShowSettings(false);
     setMobileDrawerOpen(false);
     setInfoPage(null);
+    if (tab !== "Subscriptions") {
+      setSubFilterChannelId(null);
+    }
     if (getInfoPageFromPath(window.location.pathname)) {
       window.history.pushState({}, "", "/");
     }
@@ -4432,7 +4639,9 @@ export default function App() {
     const matchesTab =
       active === "Your Channel" ? video.user_id === userId :
       active === "History" ? history.includes(video.id) :
-      active === "Subscriptions" ? subIds.includes(video.user_id) :
+      active === "Subscriptions"
+        ? subIds.includes(video.user_id) && (!subFilterChannelId || video.user_id === subFilterChannelId)
+        :
       active === "Live" || active === "Series" ? false :
       true;
 
@@ -4619,6 +4828,34 @@ export default function App() {
         );
       }
     }
+  } else if (active === "Subscriptions") {
+    if (shortsF.length > 0) {
+      rows.push(
+        <Shelf
+          key="shelf-subs-shorts"
+          shorts={shortsF}
+          title={subFilterChannelId ? `${profileInfoOf(subFilterChannelId).name} Shorts` : "Shorts from subscriptions"}
+          onOpen={x => openShorts(x, shortsF)}
+          onViewAll={() => openShorts(shortsF[0], shortsF)}
+          onMore={x => openMoreVideo(x)}
+        />
+      );
+    }
+    longs.forEach((v, i) => {
+      rows.push(
+        <FeedCard
+          key={v.id}
+          video={v}
+          eager={i < 3}
+          onOpen={x => openVideo(x)}
+          onChannel={x => openChannel(x)}
+          displayName={profileInfoOf(v.user_id, v.channel_name).name}
+          avatarUrl={profileInfoOf(v.user_id, v.channel_name).avatarUrl}
+          onMore={x => openMoreVideo(x)}
+          onAnalytics={userId && v.user_id === userId ? x => openAnalyticsModal(x) : undefined}
+        />
+      );
+    });
   } else {
     filteredVideos.forEach((v, i) => {
       rows.push(
@@ -4630,8 +4867,8 @@ export default function App() {
           onChannel={x => openChannel(x)}
           displayName={profileInfoOf(v.user_id, v.channel_name).name}
           avatarUrl={profileInfoOf(v.user_id, v.channel_name).avatarUrl}
-          onMore={x => setMoreVideo(x)}
-          onAnalytics={userId && v.user_id === userId ? x => setAnalyticsVideo(x) : undefined}
+          onMore={x => openMoreVideo(x)}
+          onAnalytics={userId && v.user_id === userId ? x => openAnalyticsModal(x) : undefined}
         />
       );
     });
@@ -4656,7 +4893,7 @@ export default function App() {
   const shortActions: ShortActions = {
     onLike: toggleLike,
     onDislike: toggleDislike,
-    onComment: () => setShowComments(true),
+    onComment: openComments,
     onSave: () => {
       if (curShort) toggleWatchLater(curShort.id);
     },
@@ -6536,10 +6773,7 @@ export default function App() {
             type="button"
             title="Monetization"
             className={showMonetization ? "selected" : ""}
-            onClick={() => {
-              setMobileDrawerOpen(false);
-              setShowMonetization(true);
-            }}
+            onClick={() => openMonetization()}
           >
             <span style={{ display: "flex", flex: "none" }}>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -7788,14 +8022,16 @@ export default function App() {
                   window.scrollTo(0, 0);
                 }}
                 onClose={() => {
+                  const wasMini = miniPlayer;
                   setPlaying(null);
                   setMiniPlayer(false);
+                  if (!wasMini) restoreNavSnapshot();
                 }}
                 onSave={loadPlaylists}
                 onReport={openReport}
                 onEnded={() => {
                   if (autoplayNext && relatedVideos.length > 0) {
-                    playVideo(relatedVideos[0]);
+                    playVideo(relatedVideos[0], undefined, { skipHistory: true });
                   }
                 }}
               />
@@ -8046,7 +8282,7 @@ export default function App() {
                 <button
                   type="button"
                   className="comments-preview"
-                  onClick={() => setShowComments(true)}
+                  onClick={openComments}
                 >
                   <div className="comments-preview-head">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -8144,14 +8380,16 @@ export default function App() {
                 onRemoveWatchLater={toggleWatchLater}
                 onOpenPlaylists={loadPlaylists}
                 onEditProfile={() => setEditProfileOpen(true)}
-                onAnalytics={v => setAnalyticsVideo(v as Video)}
+                onAnalytics={v => openAnalyticsModal(v as Video)}
                 fmt={fmt}
                 timeAgo={timeAgo}
                 fmtTime={fmtTime}
-                onBack={() => setSelectedChannel(null)}
+                onBack={() => {
+                  if (!restoreNavSnapshot()) setSelectedChannel(null);
+                }}
                 onOpenVideo={v => playVideo(v)}
                 onOpenShort={(v, list) => openShorts(v, list)}
-                onMoreVideo={v => setMoreVideo(v)}
+                onMoreVideo={v => openMoreVideo(v)}
                 onRequireLogin={requireLogin}
                 onLogout={logOut}
               />
@@ -8443,10 +8681,254 @@ export default function App() {
                 </p>
               )}
 
-              {active === "Subscriptions" && subIds.length === 0 && userId && (
-                <p className="pad" style={{ color: "#aaa" }}>
-                  अभी किसी चैनल को Subscribe नहीं किया है।
-                </p>
+              {active === "Subscriptions" && userId && (
+                subIds.length === 0 ? (
+                  <p className="pad" style={{ color: "#6B7280" }}>
+                    अभी किसी चैनल को Subscribe नहीं किया है।
+                  </p>
+                ) : (() => {
+                  const totalSubscribedChannelSubs = subIds.reduce(
+                    (sum, cid) => sum + Number(subChannelCounts[cid] || 0),
+                    0
+                  );
+                  return (
+                    <div
+                      style={{
+                        borderBottom: "1px solid #EDE9FE",
+                        background: "#FFFFFF",
+                        marginBottom: 8
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: 12,
+                          overflowX: "auto",
+                          padding: "12px 12px 10px",
+                          scrollbarWidth: "none"
+                        }}
+                      >
+                        {/* "All" button showing subscribed count & total subscribers */}
+                        <button
+                          type="button"
+                          onClick={() => setSubFilterChannelId(null)}
+                          style={{
+                            flex: "none",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            gap: 4,
+                            background: "none",
+                            border: 0,
+                            padding: 0,
+                            cursor: "pointer",
+                            width: 66
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 54,
+                              height: 54,
+                              borderRadius: "50%",
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              background: subFilterChannelId === null
+                                ? "linear-gradient(135deg, #7C3AED 0%, #4F46E5 100%)"
+                                : "#F3E8FF",
+                              color: subFilterChannelId === null ? "#FFFFFF" : "#5B21B6",
+                              border: subFilterChannelId === null ? "2.5px solid #4C1D95" : "2px solid #DDD6FE",
+                              fontWeight: 800,
+                              fontSize: 13.5,
+                              lineHeight: 1.05
+                            }}
+                          >
+                            All
+                            <span style={{ fontSize: 10, fontWeight: 700, opacity: 0.9, marginTop: 1 }}>
+                              {subIds.length}
+                            </span>
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: subFilterChannelId === null ? 700 : 600,
+                              color: subFilterChannelId === null ? "#6D28D9" : "#0F0F0F",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            All
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              color: "#6B7280",
+                              whiteSpace: "nowrap",
+                              marginTop: -2
+                            }}
+                          >
+                            {fmt(totalSubscribedChannelSubs)} subs
+                          </span>
+                        </button>
+
+                        {subIds.map(cid => {
+                          const info = profileInfoOf(cid);
+                          const isSelected = subFilterChannelId === cid;
+                          const cSubs = subChannelCounts[cid];
+                          return (
+                            <button
+                              key={cid}
+                              type="button"
+                              onClick={() => setSubFilterChannelId(prev => (prev === cid ? null : cid))}
+                              style={{
+                                flex: "none",
+                                display: "flex",
+                                flexDirection: "column",
+                                alignItems: "center",
+                                gap: 4,
+                                background: "none",
+                                border: 0,
+                                padding: 0,
+                                cursor: "pointer",
+                                width: 68
+                              }}
+                            >
+                              <span
+                                style={{
+                                  padding: 2,
+                                  borderRadius: "50%",
+                                  border: isSelected ? "2.5px solid #6D28D9" : "2px solid #EDE9FE",
+                                  background: "#FFFFFF",
+                                  display: "grid",
+                                  placeItems: "center"
+                                }}
+                              >
+                                <Avatar
+                                  id={cid}
+                                  name={info.name}
+                                  avatarUrl={info.avatarUrl || undefined}
+                                  size={48}
+                                />
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: isSelected ? 700 : 600,
+                                  color: isSelected ? "#6D28D9" : "#0F0F0F",
+                                  maxWidth: 68,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                {info.name}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  color: "#6B7280",
+                                  whiteSpace: "nowrap",
+                                  marginTop: -2
+                                }}
+                              >
+                                {typeof cSubs === "number" ? `${fmt(cSubs)} subs` : " "}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {subFilterChannelId && (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            padding: "0 12px 10px"
+                          }}
+                        >
+                          <span style={{ fontSize: 12.5, fontWeight: 600, color: "#4C1D95", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            Showing: {profileInfoOf(subFilterChannelId).name}
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "none" }}>
+                            <button
+                              type="button"
+                              onClick={() => openChannel({ user_id: subFilterChannelId, channel_name: profileInfoOf(subFilterChannelId).name })}
+                              style={{
+                                background: "#F3E8FF",
+                                color: "#5B21B6",
+                                border: "1px solid #DDD6FE",
+                                borderRadius: 999,
+                                padding: "4px 10px",
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                cursor: "pointer"
+                              }}
+                            >
+                              Open channel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSubFilterChannelId(null)}
+                              style={{
+                                background: "#FFFFFF",
+                                color: "#374151",
+                                border: "1px solid #E5E7EB",
+                                borderRadius: 999,
+                                padding: "4px 10px",
+                                fontSize: 11.5,
+                                fontWeight: 600,
+                                cursor: "pointer"
+                              }}
+                            >
+                              All
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
+              )}
+
+              {active === "Subscriptions" && subIds.length > 0 && !loading && filteredVideos.length === 0 && (
+                <div
+                  style={{
+                    margin: "8px 12px 16px",
+                    padding: "22px 16px",
+                    borderRadius: 14,
+                    background: "#FAF8FF",
+                    border: "1px solid #EDE9FE",
+                    textAlign: "center"
+                  }}
+                >
+                  <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#0F0F0F" }}>
+                    {subFilterChannelId
+                      ? `No uploads yet from ${profileInfoOf(subFilterChannelId).name}`
+                      : "No videos or Shorts from your subscriptions yet"}
+                  </p>
+                  {subFilterChannelId && (
+                    <button
+                      type="button"
+                      onClick={() => setSubFilterChannelId(null)}
+                      style={{
+                        marginTop: 10,
+                        background: "#6D28D9",
+                        color: "#FFFFFF",
+                        border: 0,
+                        borderRadius: 999,
+                        padding: "7px 16px",
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        cursor: "pointer"
+                      }}
+                    >
+                      Show all subscriptions
+                    </button>
+                  )}
+                </div>
               )}
 
               <div className="feed">
@@ -8927,6 +9409,20 @@ export default function App() {
         </div>
       )}
 
+      {/* Hidden native camera input for Record with Camera (works on Android WebView & iOS Safari) */}
+      <input
+        ref={cameraRef}
+        type="file"
+        accept="video/*"
+        capture="environment"
+        style={{ display: "none" }}
+        onChange={e => {
+          const picked = e.target.files?.[0] || null;
+          e.currentTarget.value = "";
+          onRecordWithCamera(picked);
+        }}
+      />
+
       {showCreateSheet && (
         <div
           className="sheet-backdrop"
@@ -8946,6 +9442,26 @@ export default function App() {
                 ✕
               </button>
             </div>
+
+            <button
+              type="button"
+              className="yt-sheet-row"
+              onClick={() => {
+                if (!requireLogin()) return;
+                cameraRef.current?.click();
+              }}
+            >
+              <span className="yt-sheet-ico" style={{ background: "#FEE2E2", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#DC2626" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M23 7l-7 5 7 5V7z" />
+                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+                <span style={{ fontWeight: 600 }}>Record with Camera</span>
+                <span style={{ fontSize: 12, color: "#6B7280" }}>Shoot a Short or video directly &amp; upload</span>
+              </span>
+            </button>
 
             <button
               type="button"
@@ -9028,6 +9544,7 @@ export default function App() {
           subscribers={mySubCount}
           publicViews={myTotalViews}
           fmt={fmt}
+          closeInfoRef={closeEarnInfoRef}
           onClose={() => setShowMonetization(false)}
         />
       )}
@@ -9049,12 +9566,12 @@ export default function App() {
             channelNameOf={v => channelNameOf(v as Video)}
             fmt={fmt}
             subscriberCount={mySubCount}
-            onOpenMonetization={() => setShowMonetization(true)}
+            onOpenMonetization={openMonetization}
             canInstallApp={pwa.canInstall}
             onInstallApp={pwa.promptInstall}
             iosInstallHint={pwa.iosHintOpen}
             onOpenVoiceSearch={openVoiceSearch}
-            onOpenAccounts={() => setShowAccountSwitcher(true)}
+            onOpenAccounts={openAccountSwitcherModal}
             onOpenNotifications={() => {
               setShowNotifs(n => !n);
               setShowSearch(false);
@@ -9064,11 +9581,10 @@ export default function App() {
               setShowSearch(true);
               setShowNotifs(false);
             }}
-            onOpenSettings={() => {
-              setSettingsInitialView("main");
-              setShowSettings(true);
-            }}
+            onOpenSettings={() => openSettingsModal("main")}
             onViewChannel={() => {
+              captureNavSnapshot();
+              pushNavState("channel");
               setShowYouTab(false);
               setChannelInitialTab("videos");
               setSelectedChannel({
@@ -9076,11 +9592,10 @@ export default function App() {
                 name: profileInfoOf(userId).name
               });
             }}
-            onOpenAccountRecovery={() => {
-              setSettingsInitialView("account");
-              setShowSettings(true);
-            }}
+            onOpenAccountRecovery={() => openSettingsModal("account")}
             onOpenHistory={() => {
+              captureNavSnapshot();
+              pushNavState("channel");
               setShowYouTab(false);
               setChannelInitialTab("history" as "videos");
               setSelectedChannel({
@@ -9089,6 +9604,8 @@ export default function App() {
               });
             }}
             onOpenWatchLater={() => {
+              captureNavSnapshot();
+              pushNavState("channel");
               setShowYouTab(false);
               setChannelInitialTab("watchlater" as "videos");
               setSelectedChannel({
@@ -9097,15 +9614,14 @@ export default function App() {
               });
             }}
             onOpenPlaylists={() => {
+              pushNavState("playlists");
               setShowYouTab(false);
               loadPlaylists();
             }}
             onOpenVideo={v => {
-              setShowYouTab(false);
               playVideo(v as Video);
             }}
             onOpenShort={(v, list) => {
-              setShowYouTab(false);
               openShorts(v as Video, list as Video[]);
             }}
             onTurnOffIncognito={() => updateSettings({ incognitoMode: false })}
@@ -9133,6 +9649,7 @@ export default function App() {
             setShowAccountSwitcher(false);
             setShowYouTab(false);
             setAuthMode("login");
+            pushNavState("auth");
             setShowAuth(true);
           }}
           onToggleChildMode={() => {
@@ -9140,8 +9657,7 @@ export default function App() {
           }}
           onManageAccounts={() => {
             setShowAccountSwitcher(false);
-            setSettingsInitialView("account");
-            setShowSettings(true);
+            openSettingsModal("account");
           }}
           onToggleIncognito={() => {
             updateSettings({ incognitoMode: !settings.incognitoMode });
@@ -9152,6 +9668,7 @@ export default function App() {
             setShowYouTab(false);
             setEmail(acc.email);
             setAuthMode("login");
+            pushNavState("auth");
             setShowAuth(true);
           }}
           onClose={() => setShowAccountSwitcher(false)}
@@ -9173,16 +9690,14 @@ export default function App() {
           }}
           onOpenEarn={() => {
             setShowSettings(false);
-            setShowMonetization(true);
+            openMonetization();
           }}
           onOpenTerms={() => {
             setShowSettings(false);
-            setShowMonetization(true);
+            openMonetization();
           }}
           onOpenPrivacy={() => openInfoPage("privacy")}
-          onOpenAccountSwitcher={() => {
-            setShowAccountSwitcher(true);
-          }}
+          onOpenAccountSwitcher={openAccountSwitcherModal}
           onSendPasswordReset={async () => {
             if (!supabase || !userEmail) return "Please login with an email account first.";
             const { error } = await supabase.auth.resetPasswordForEmail(userEmail, {
