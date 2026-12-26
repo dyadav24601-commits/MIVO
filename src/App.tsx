@@ -494,9 +494,12 @@ function FeedCard({
             decoding={eager ? "sync" : "async"}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
             onLoad={e => {
-              if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
+              const nw = e.currentTarget.naturalWidth;
+              if (cleanThumbFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== cleanThumbFallback) {
                 e.currentTarget.src = cleanThumbFallback;
-              } else if (e.currentTarget.naturalWidth === 120 && !cleanThumbFallback) {
+              } else if ((nw === 0 || nw === 120) && !cleanThumbFallback) {
+                setImgFailed(true);
+              } else if (nw === 120 && e.currentTarget.src === cleanThumbFallback) {
                 setImgFailed(true);
               }
             }}
@@ -874,6 +877,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const [curTime, setCurTime] = useState(0);
   const [dur, setDur] = useState(0);
   const [pulseIcon, setPulseIcon] = useState<"play" | "pause" | null>(null);
+  const [thumbFailed, setThumbFailed] = useState(false);
 
   const ytId = extractYouTubeVideoId(video.video_url);
   const { src: ytThumb, fallback: ytThumbFallback } = resolveCleanThumbnail(video.thumbnail_url, video.video_url);
@@ -881,6 +885,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   useEffect(() => {
     setCurTime(0);
     setDur(0);
+    setThumbFailed(false);
     ytPlayingRef.current = true;
     const v = vid.current;
     if (!v) return;
@@ -1049,36 +1054,47 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 referrerPolicy="strict-origin-when-cross-origin"
                 style={{
                   position: "absolute",
-                  height: "118%",
-                  top: "-9%",
-                  width: "104%",
-                  left: "-2%",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  maxWidth: "100%",
+                  maxHeight: "100%",
                   border: 0,
                   background: "#000",
                   display: "block",
-                  pointerEvents: "none",
-                  transform: "translateZ(0)",
-                  willChange: "transform"
+                  pointerEvents: "none"
                 }}
               />
             </div>
-          ) : (
+          ) : ytThumb && !thumbFailed ? (
             <img
-              src={ytThumb || undefined}
+              src={ytThumb}
               alt={video.title}
+              onLoad={e => {
+                const nw = e.currentTarget.naturalWidth;
+                if (ytThumbFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== ytThumbFallback) {
+                  e.currentTarget.src = ytThumbFallback;
+                } else if ((nw === 0 || nw === 120) && !ytThumbFallback) {
+                  setThumbFailed(true);
+                }
+              }}
               onError={e => {
                 if (ytThumbFallback && e.currentTarget.src !== ytThumbFallback) {
                   e.currentTarget.src = ytThumbFallback;
+                } else {
+                  setThumbFailed(true);
                 }
               }}
               style={{
                 width: "100%",
                 height: "100%",
-                objectFit: "contain",
+                objectFit: "cover",
                 background: "#000",
                 display: "block"
               }}
             />
+          ) : (
+            <MivoThumbFallback title={video.title} />
           )
         ) : (
           <video
@@ -4971,7 +4987,7 @@ export default function App() {
           margin:0 auto;
           background:#000; overflow:hidden;
         }
-        @media(min-width:769px) {
+        @media(min-width:769px) and (min-height:541px) {
           .shortbox {
             aspect-ratio:9/16;
             width:auto; height:100%;
@@ -5088,13 +5104,13 @@ export default function App() {
         .hidem { display:inline; }
         .side-backdrop { display:none; }
         .side-drawer-head { display:none; }
-        @media(min-width:769px) {
+        @media(min-width:769px) and (min-height:541px) {
           .bottomnav { display:none; }
           .mivo-header { padding:0 20px; }
           .mivo-menu-btn { display:flex; }
           .mivo-searchbar { padding:8px 20px; }
         }
-        @media(max-width:768px) {
+        @media(max-width:768px), (orientation:landscape) and (max-height:540px) {
           .side { display:none; }
           .side.mobile-open {
             display:flex;
@@ -5274,11 +5290,15 @@ export default function App() {
           background:#000; overflow:hidden; user-select:none;
           -webkit-tap-highlight-color:transparent;
         }
-        .yt-player.is-fs { aspect-ratio:auto; width:100vw; height:100dvh; }
+        .yt-player.is-fs {
+          aspect-ratio:auto; width:100vw; height:100dvh;
+          display:flex; align-items:center; justify-content:center;
+        }
         .yt-player video,
         .yt-player iframe {
-          width:100%; height:100%; display:block;
-          border:0; background:#000; object-fit:contain;
+          position:absolute; inset:0;
+          width:100%; height:100%; max-width:100%; max-height:100%;
+          display:block; border:0; background:#000; object-fit:contain;
         }
         .yt-controls {
           position:absolute; inset:0;
@@ -5667,7 +5687,7 @@ export default function App() {
           width:100%;
           padding-top:0;
         }
-        @media(min-width:769px) {
+        @media(min-width:769px) and (min-height:541px) {
           .watch-player-wrap {
             top:calc(56px + env(safe-area-inset-top, 0px));
           }
@@ -6091,7 +6111,7 @@ export default function App() {
           z-index:50 !important;
           background:#000000 !important;
         }
-        @media(min-width:769px) {
+        @media(min-width:769px) and (min-height:541px) {
           .watch-player-wrap {
             top:calc(56px + env(safe-area-inset-top, 0px)) !important;
           }

@@ -83,7 +83,25 @@ export function resolveCleanThumbnail(
 ): { src: string | null; fallback: string | null } {
   const ytId = extractYouTubeVideoId(videoUrl);
   const trimmed = (thumbnailUrl || "").trim();
-  if (trimmed) {
+  const isSafeUrl =
+    /^https?:\/\//i.test(trimmed) ||
+    /^data:image\//i.test(trimmed) ||
+    trimmed.startsWith("blob:");
+
+  if (trimmed && isSafeUrl) {
+    // If stored thumbnail is a low-res YouTube URL (e.g. hqdefault/mqdefault/default),
+    // prefer crisp HD maxresdefault with hqdefault as fallback (zero DB changes needed).
+    const isLowResYtThumb =
+      ytId &&
+      /https?:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\/vi\/[^/]+\/(?:hqdefault|mqdefault|default)\.jpg/i.test(
+        trimmed
+      );
+    if (isLowResYtThumb && ytId) {
+      return {
+        src: getCleanYouTubeThumbnailUrl(ytId),
+        fallback: getYouTubeFallbackThumbnailUrl(ytId)
+      };
+    }
     return {
       src: trimmed,
       fallback: ytId && !isCustomUploadedThumbnail(trimmed) ? getYouTubeFallbackThumbnailUrl(ytId) : null

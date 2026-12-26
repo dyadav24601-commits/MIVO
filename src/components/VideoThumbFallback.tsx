@@ -107,9 +107,12 @@ export function SmartCardThumb({
         loading={eager ? "eager" : "lazy"}
         decoding={eager ? "sync" : "async"}
         onLoad={e => {
-          if (thumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== thumbFallback) {
+          const nw = e.currentTarget.naturalWidth;
+          if (thumbFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== thumbFallback) {
             e.currentTarget.src = thumbFallback;
-          } else if (e.currentTarget.naturalWidth === 120 && !thumbFallback) {
+          } else if ((nw === 0 || nw === 120) && !thumbFallback) {
+            setFailed(true);
+          } else if (nw === 120 && e.currentTarget.src === thumbFallback) {
             setFailed(true);
           }
         }}

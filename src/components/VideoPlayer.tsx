@@ -9,11 +9,11 @@ import React, {
 import {
   extractYouTubeVideoId,
   getYouTubeEmbedUrl,
-  getYouTubeThumbnailUrl,
   resolveCleanThumbnail,
   sendYouTubeCommand,
   subscribeYouTubeIframe
 } from "../lib/youtube";
+import { MivoThumbFallback } from "./VideoThumbFallback";
 
 export type QualityOption = "Auto" | "1080p" | "720p" | "480p" | "360p";
 export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
@@ -191,6 +191,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [ytState, setYtState] = useState<number>(-1);
     const [curtainVisible, setCurtainVisible] = useState<boolean>(Boolean(youtubeId));
     const [isStarted, setIsStarted] = useState<boolean>(false);
+    const [posterFailed, setPosterFailed] = useState<boolean>(false);
+    const [bufferingTimedOut, setBufferingTimedOut] = useState<boolean>(false);
 
     // YouTube-style settings bottom sheet state
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -307,6 +309,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setMuted(false);
       setAutoplayBlocked(false);
       setBuffering(false);
+      setBufferingTimedOut(false);
+      setPosterFailed(false);
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
@@ -326,7 +330,20 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setCurtainVisible(Boolean(youtubeId && !autoPlay));
       setIsStarted(Boolean(autoPlay));
       clearHideTimer();
-    }, [src, youtubeId, autoPlay, clearHideTimer, clearCurtainTimer]);
+    }, [src, poster, youtubeId, autoPlay, clearHideTimer, clearCurtainTimer]);
+
+    // Never trap the user under an infinite buffering spinner if an embed stalls or is blocked
+    useEffect(() => {
+      const rawBuffering = buffering || (Boolean(youtubeId) && ytState === 3);
+      if (!rawBuffering) {
+        setBufferingTimedOut(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        setBufferingTimedOut(true);
+      }, 6000);
+      return () => window.clearTimeout(timer);
+    }, [buffering, youtubeId, ytState]);
 
     useEffect(() => {
       const v = videoRef.current;
@@ -421,7 +438,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         };
         const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
 
-        if (!minimized && isMobileLandscape && (playing || isStarted)) {
+        if (!minimized && isMobileLandscape) {
           if (!userDismissedLandscapeFsRef.current) {
             setAutoLandscapeFs(true);
             const container = containerRef.current as
@@ -455,7 +472,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         window.removeEventListener("orientationchange", syncOrientation);
         if (mq?.removeEventListener) mq.removeEventListener("change", syncOrientation);
       };
-    }, [minimized, playing, isStarted]);
+    }, [minimized]);
 
     // Elevate watch-player wrapper and lock background scroll while in auto-landscape fullscreen
     useEffect(() => {
@@ -1050,20 +1067,41 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
     const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
     const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
-    const isBuffering = buffering || (Boolean(youtubeId) && ytState === 3);
+    const isBuffering = !bufferingTimedOut && (buffering || (Boolean(youtubeId) && ytState === 3));
     const overlayShown = !locked && (controlsVisible || !playing);
 
     if (minimized) {
-      const thumb = poster || (youtubeId ? getYouTubeThumbnailUrl(youtubeId) : undefined);
+      const thumb = resolvedPoster;
       return (
         <div className="yt-mini-bar" onClick={() => onExpand?.()}>
           {youtubeId ? (
-            <img
-              src={thumb}
-              alt={title || "Playing video"}
-              className="yt-mini-video"
-              style={{ objectFit: "cover" }}
-            />
+            thumb && !posterFailed ? (
+              <img
+                src={thumb}
+                alt={title || "Playing video"}
+                className="yt-mini-video"
+                onLoad={e => {
+                  const nw = e.currentTarget.naturalWidth;
+                  if (posterFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== posterFallback) {
+                    e.currentTarget.src = posterFallback;
+                  } else if ((nw === 0 || nw === 120) && !posterFallback) {
+                    setPosterFailed(true);
+                  }
+                }}
+                onError={e => {
+                  if (posterFallback && e.currentTarget.src !== posterFallback) {
+                    e.currentTarget.src = posterFallback;
+                  } else {
+                    setPosterFailed(true);
+                  }
+                }}
+                style={{ objectFit: "cover" }}
+              />
+            ) : (
+              <div className="yt-mini-video">
+                <MivoThumbFallback title={title || "Playing video"} compact />
+              </div>
+            )
           ) : (
             <video
               key={src}
@@ -1124,6 +1162,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           style={{
             position: autoLandscapeFs && !minimized ? "fixed" : "relative",
             inset: autoLandscapeFs && !minimized ? 0 : undefined,
+            display: effectiveFullscreen ? "flex" : "block",
+            alignItems: effectiveFullscreen ? "center" : undefined,
+            justifyContent: effectiveFullscreen ? "center" : undefined,
             width: autoLandscapeFs && !minimized ? "100vw" : "100%",
             maxWidth: autoLandscapeFs && !minimized ? "none" : "100vw",
             aspectRatio: effectiveFullscreen ? undefined : "16 / 9",
@@ -1136,7 +1177,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           }}
           onClick={handleSurfaceClick}
         >
-          {/* Media surface: YouTube embed (cropped to hide native chrome) or direct <video> */}
+          {/* Media surface: YouTube embed (clean full-frame responsive fit) or direct <video> */}
           {youtubeId ? (
             <iframe
               key={youtubeId}
@@ -1154,16 +1195,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               referrerPolicy="strict-origin-when-cross-origin"
               style={{
                 position: "absolute",
-                top: "-27%",
-                left: 0,
+                inset: 0,
                 width: "100%",
-                height: "154%",
+                height: "100%",
+                maxWidth: "100%",
+                maxHeight: "100%",
                 border: 0,
                 display: "block",
                 background: "#000",
                 pointerEvents: "none",
-                transform: "translateZ(0)",
-                willChange: "transform",
                 zIndex: 1
               }}
             />
@@ -1344,18 +1384,23 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 pointerEvents: "none"
               }}
             >
-              {resolvedPoster && (
+              {resolvedPoster && !posterFailed ? (
                 <img
                   src={resolvedPoster}
                   alt=""
                   onLoad={e => {
-                    if (posterFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== posterFallback) {
+                    const nw = e.currentTarget.naturalWidth;
+                    if (posterFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== posterFallback) {
                       e.currentTarget.src = posterFallback;
+                    } else if ((nw === 0 || nw === 120) && !posterFallback) {
+                      setPosterFailed(true);
                     }
                   }}
                   onError={e => {
                     if (posterFallback && e.currentTarget.src !== posterFallback) {
                       e.currentTarget.src = posterFallback;
+                    } else {
+                      setPosterFailed(true);
                     }
                   }}
                   style={{
@@ -1365,6 +1410,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                     display: "block"
                   }}
                 />
+              ) : (
+                <MivoThumbFallback title={title || "Video"} />
               )}
             </div>
           )}
