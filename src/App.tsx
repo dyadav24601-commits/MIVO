@@ -1762,7 +1762,16 @@ export default function App() {
         social_links?: { instagram?: string; youtube?: string; twitter?: string } | null;
       }
     >
-  >({});
+  >(() => {
+    try {
+      const raw = localStorage.getItem("mivo_profiles_cache_v1");
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
@@ -2135,7 +2144,6 @@ export default function App() {
     const syncOwnProfileFromAuth = async (user?: AuthUserLike | null) => {
       if (!supabase || !user?.id || syncedAuthUsers.has(user.id)) return;
       const { authName, authAvatar } = getAuthProfileData(user);
-      if (!authName && !authAvatar) return;
       syncedAuthUsers.add(user.id);
       try {
         const { data: existingRaw } = await supabase
@@ -2147,6 +2155,18 @@ export default function App() {
         const existingFullName = typeof existing?.full_name === "string" ? existing.full_name.trim() : "";
         const existingAvatar = typeof existing?.avatar_url === "string" ? existing.avatar_url.trim() : "";
         const existingUsername = typeof existing?.username === "string" ? existing.username.trim() : "";
+        const existingAbout =
+          typeof existing?.about === "string"
+            ? existing.about
+            : typeof existing?.bio === "string"
+              ? existing.bio
+              : "";
+        const existingBanner = typeof existing?.banner_url === "string" ? existing.banner_url.trim() : "";
+        const existingWebsite = typeof existing?.website_url === "string" ? existing.website_url.trim() : "";
+        const existingSocial =
+          existing?.social_links && typeof existing.social_links === "object"
+            ? (existing.social_links as { instagram?: string; youtube?: string; twitter?: string })
+            : undefined;
 
         // Never overwrite a name or photo the user customized!
         const nextName = existingFullName || authName;
@@ -2154,7 +2174,7 @@ export default function App() {
         const needsName = !existingFullName && Boolean(authName);
         const needsAvatar = !existingAvatar && Boolean(authAvatar);
 
-        if (!existing || needsName || needsAvatar) {
+        if ((needsName || needsAvatar) && (!existing || needsName || needsAvatar)) {
           const payload: Record<string, unknown> = { id: user.id };
           if (needsName) payload.full_name = authName;
           if (needsAvatar) payload.avatar_url = authAvatar;
@@ -2180,23 +2200,38 @@ export default function App() {
         }
 
         if (mounted) {
-          if (nextName) setUserDisplayName(prev => prev || nextName);
-          if (nextAvatar) setUserAvatarUrl(prev => prev || nextAvatar);
+          if (nextName) setUserDisplayName(prev => existingFullName || prev || nextName);
+          if (nextAvatar) setUserAvatarUrl(prev => existingAvatar || prev || nextAvatar);
           if (existingUsername && !existingUsername.includes("@")) {
-            setUserUsername(prev => prev || existingUsername);
+            setUserUsername(existingUsername);
           }
-          if (nextName || nextAvatar) {
+          if (existingAbout) setUserAbout(prev => prev || existingAbout);
+          if (existingBanner) setUserBannerUrl(prev => prev || existingBanner);
+          if (existingWebsite) setUserWebsiteUrl(prev => prev || existingWebsite);
+          if (existingSocial) setUserSocialLinks(existingSocial);
+          if (nextName || nextAvatar || (existingUsername && !existingUsername.includes("@"))) {
             setProfilesMap(prev => {
               const prevRow = prev[user.id];
-              return {
+              const merged = {
                 ...prev,
                 [user.id]: {
                   ...prevRow,
-                  full_name: prevRow?.full_name?.trim() || nextName || null,
-                  avatar_url: prevRow?.avatar_url?.trim() || nextAvatar || null,
-                  username: prevRow?.username?.trim() || (existingUsername && !existingUsername.includes("@") ? existingUsername : null)
+                  full_name: existingFullName || prevRow?.full_name?.trim() || nextName || null,
+                  avatar_url: existingAvatar || prevRow?.avatar_url?.trim() || nextAvatar || null,
+                  username:
+                    (existingUsername && !existingUsername.includes("@") ? existingUsername : null) ||
+                    prevRow?.username?.trim() ||
+                    null,
+                  about: existingAbout || prevRow?.about || null,
+                  banner_url: existingBanner || prevRow?.banner_url || null,
+                  website_url: existingWebsite || prevRow?.website_url || null,
+                  social_links: existingSocial || prevRow?.social_links || null
                 }
               };
+              try {
+                localStorage.setItem("mivo_profiles_cache_v1", JSON.stringify(merged));
+              } catch {}
+              return merged;
             });
           }
         }
@@ -2368,6 +2403,9 @@ export default function App() {
                 : prevRow?.social_links ?? null
           };
         }
+        try {
+          localStorage.setItem("mivo_profiles_cache_v1", JSON.stringify(next));
+        } catch {}
         return next;
       });
     };
@@ -7819,6 +7857,8 @@ export default function App() {
                         key={rv.id}
                         video={rv}
                         alwaysReadDuration
+                        displayName={profileInfoOf(rv.user_id, rv.channel_name).name}
+                        avatarUrl={profileInfoOf(rv.user_id, rv.channel_name).avatarUrl}
                         onOpen={x => openVideo(x)}
                         onChannel={x => openChannel(x)}
                         onMore={x => setMoreVideo(x)}
@@ -8728,8 +8768,8 @@ export default function App() {
       {showPostComposer && userId && (
         <CommunityPostModal
           userId={userId}
-          displayName={userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))}
-          avatarUrl={userAvatarUrl || undefined}
+          displayName={profileInfoOf(userId).name}
+          avatarUrl={profileInfoOf(userId).avatarUrl || undefined}
           color={colorOf(userId)}
           onCreated={() => {
             setShowPostComposer(false);
@@ -8741,7 +8781,7 @@ export default function App() {
             setShowAuth(false);
             setSelectedChannel({
               id: userId,
-              name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+              name: profileInfoOf(userId).name
             });
             setMessage("Post publish हो गया!");
           }}
@@ -8800,7 +8840,7 @@ export default function App() {
               setChannelInitialTab("videos");
               setSelectedChannel({
                 id: userId,
-                name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+                name: profileInfoOf(userId).name
               });
             }}
             onOpenAccountRecovery={() => {
@@ -8812,7 +8852,7 @@ export default function App() {
               setChannelInitialTab("history" as "videos");
               setSelectedChannel({
                 id: userId,
-                name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+                name: profileInfoOf(userId).name
               });
             }}
             onOpenWatchLater={() => {
@@ -8820,7 +8860,7 @@ export default function App() {
               setChannelInitialTab("watchlater" as "videos");
               setSelectedChannel({
                 id: userId,
-                name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))
+                name: profileInfoOf(userId).name
               });
             }}
             onOpenPlaylists={() => {
@@ -8847,8 +8887,8 @@ export default function App() {
               ? {
                   id: userId,
                   email: userEmail,
-                  name: userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId)),
-                  avatarUrl: userAvatarUrl || undefined,
+                  name: profileInfoOf(userId).name,
+                  avatarUrl: profileInfoOf(userId).avatarUrl || undefined,
                   color: colorOf(userId)
                 }
               : null
@@ -8889,7 +8929,7 @@ export default function App() {
         <SettingsPage
           userId={userId}
           userEmail={userEmail}
-          userName={userDisplayName || (userEmail ? userEmail.split("@")[0] : "")}
+          userName={userId ? profileInfoOf(userId).name : ""}
           settings={settings}
           historyCount={history.length}
           initialView={settingsInitialView}
@@ -9057,8 +9097,8 @@ export default function App() {
           {userId ? (
             <Avatar
               id={userId}
-              name={userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))}
-              avatarUrl={userAvatarUrl || undefined}
+              name={profileInfoOf(userId).name}
+              avatarUrl={profileInfoOf(userId).avatarUrl || undefined}
               size={22}
             />
           ) : (
@@ -9082,13 +9122,13 @@ export default function App() {
           userId={userId}
           color={colorOf(userId)}
           initial={{
-            fullName: userDisplayName || (userEmail ? userEmail.split("@")[0] : ""),
-            username: userUsername || "",
-            about: userAbout || "",
-            avatarUrl: userAvatarUrl || "",
-            bannerUrl: userBannerUrl || "",
-            websiteUrl: userWebsiteUrl || "",
-            socialLinks: userSocialLinks
+            fullName: profileInfoOf(userId).name,
+            username: (profilesMap[userId]?.username || userUsername || "").replace(/^@+/, ""),
+            about: profileInfoOf(userId).about || "",
+            avatarUrl: profileInfoOf(userId).avatarUrl || "",
+            bannerUrl: profileInfoOf(userId).bannerUrl || "",
+            websiteUrl: profileInfoOf(userId).websiteUrl || "",
+            socialLinks: profileInfoOf(userId).socialLinks || {}
           }}
           onSaved={(updated: EditableProfile) => {
             setUserDisplayName(updated.fullName);
@@ -9098,18 +9138,24 @@ export default function App() {
             setUserBannerUrl(updated.bannerUrl || "");
             setUserWebsiteUrl(updated.websiteUrl || "");
             setUserSocialLinks(updated.socialLinks || {});
-            setProfilesMap(prev => ({
-              ...prev,
-              [userId]: {
-                full_name: updated.fullName,
-                username: updated.username,
-                about: updated.about,
-                avatar_url: updated.avatarUrl,
-                banner_url: updated.bannerUrl || "",
-                website_url: updated.websiteUrl || "",
-                social_links: updated.socialLinks || {}
-              }
-            }));
+            setProfilesMap(prev => {
+              const next = {
+                ...prev,
+                [userId]: {
+                  full_name: updated.fullName,
+                  username: updated.username,
+                  about: updated.about,
+                  avatar_url: updated.avatarUrl,
+                  banner_url: updated.bannerUrl || "",
+                  website_url: updated.websiteUrl || "",
+                  social_links: updated.socialLinks || {}
+                }
+              };
+              try {
+                localStorage.setItem("mivo_profiles_cache_v1", JSON.stringify(next));
+              } catch {}
+              return next;
+            });
             setSelectedChannel(prev =>
               prev && prev.id === userId ? { ...prev, name: updated.fullName } : prev
             );
