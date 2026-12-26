@@ -17,6 +17,7 @@ import YTVideoPlayer, {
 } from "./components/VideoPlayer";
 import ChannelProfile from "./components/ChannelProfile";
 import CommunityPostModal from "./components/CommunityPostModal";
+import VideoRecorderModal, { type ShortsPublishPayload } from "./components/VideoRecorderModal";
 import SubscriptionBellButton from "./components/SubscriptionBellButton";
 import MonetizationDashboard from "./components/MonetizationDashboard";
 import AccountSwitcherSheet from "./components/AccountSwitcherSheet";
@@ -1953,6 +1954,7 @@ export default function App() {
   const [undoAction, setUndoAction] = useState<{ label: string; run: () => void } | null>(null);
 
   const [showCreateSheet, setShowCreateSheet] = useState(false);
+  const [showShortsStudio, setShowShortsStudio] = useState(false);
   const [showPostComposer, setShowPostComposer] = useState(false);
   const [showMonetization, setShowMonetization] = useState(false);
   const [showYouTab, setShowYouTab] = useState(false);
@@ -3191,6 +3193,19 @@ export default function App() {
     setShowCreateSheet(true);
   };
 
+  const openShortsStudio = () => {
+    const fromCreateSheet = showCreateSheet;
+    setShowCreateSheet(false);
+    if (!requireLogin()) return;
+    setPlaying(null);
+    setShortsOpen(false);
+    setShowComments(false);
+    setShowUpload(false);
+    setShowAuth(false);
+    pushNavState("shortsStudio", fromCreateSheet);
+    setShowShortsStudio(true);
+  };
+
   const openUploadWithKind = (kind: "long" | "short") => {
     const fromCreateSheet = showCreateSheet;
     setShowCreateSheet(false);
@@ -3588,6 +3603,106 @@ export default function App() {
       setUploadMsg("Upload error: " + msg);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const publishShortFromStudio = async (
+    payload: ShortsPublishPayload,
+    onProgress: (pct: number, msg?: string) => void
+  ): Promise<string | null> => {
+    if (!requireLogin()) return "Please sign in first.";
+    if (!supabase || !userId) return "Supabase is not configured.";
+
+    let uploadedVideoPath: string | null = null;
+    let uploadedThumbPath: string | null = null;
+
+    try {
+      const safeName = payload.videoFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const videoPath = `${userId}/shorts/${Date.now()}-${safeName}`;
+      onProgress(5, "Uploading Short...");
+
+      const { error: vErr } = await uploadToStorageWithProgress(
+        "videos",
+        videoPath,
+        payload.videoFile,
+        payload.videoFile.type || "video/webm",
+        pct => onProgress(Math.max(5, Math.round(pct * 0.78)), "Uploading Short...")
+      );
+      if (vErr) return "Video upload error: " + vErr.message;
+      uploadedVideoPath = videoPath;
+
+      const { data: pubVideo } = supabase.storage.from("videos").getPublicUrl(videoPath);
+      const finalVideoUrl = pubVideo.publicUrl;
+
+      let thumbnailUrl: string | null = null;
+      if (payload.thumbnailFile) {
+        onProgress(80, "Uploading thumbnail...");
+        const safeThumbName = payload.thumbnailFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const thumbPath = `${userId}/thumbnails/${Date.now()}-${safeThumbName}`;
+        const { error: tErr } = await uploadToStorageWithProgress(
+          "videos",
+          thumbPath,
+          payload.thumbnailFile,
+          payload.thumbnailFile.type || "image/jpeg",
+          pct => onProgress(80 + Math.round(pct * 0.14), "Uploading thumbnail...")
+        );
+        if (!tErr) {
+          uploadedThumbPath = thumbPath;
+          const { data: pubThumb } = supabase.storage.from("videos").getPublicUrl(thumbPath);
+          thumbnailUrl = pubThumb.publicUrl;
+        }
+      }
+
+      onProgress(95, "Saving Short...");
+      const basePayload = {
+        user_id: userId,
+        title: cleanVideoTitle(payload.title).trim(),
+        description: cleanVideoTitle(payload.description).trim() || null,
+        category: payload.category || "Entertainment",
+        is_short: true,
+        video_url: finalVideoUrl,
+        thumbnail_url: thumbnailUrl,
+        allow_download: false
+      };
+
+      const withOptional = {
+        ...basePayload,
+        visibility: payload.visibility,
+        ...(payload.durationSec > 0 ? { duration: payload.durationSec } : {})
+      };
+
+      let { error } = await supabase.from("videos").insert(withOptional);
+      if (error && isDurationColumnMissingError(error.message)) {
+        markDurationColumnMissing();
+        const retry = await supabase.from("videos").insert({
+          ...basePayload,
+          visibility: payload.visibility
+        });
+        error = retry.error;
+      }
+      if (
+        error &&
+        /visibility/i.test(error.message) &&
+        /(column|schema cache|does not exist)/i.test(error.message)
+      ) {
+        const retry = await supabase.from("videos").insert(basePayload);
+        error = retry.error;
+      }
+
+      if (error) {
+        const toRemove = [uploadedVideoPath, uploadedThumbPath].filter((p): p is string => Boolean(p));
+        if (toRemove.length > 0) {
+          await supabase.storage.from("videos").remove(toRemove).catch(() => {});
+        }
+        return "Save error: " + error.message;
+      }
+
+      onProgress(100, "Published!");
+      setActive("Home");
+      await loadVideos();
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : "Upload failed.";
     }
   };
 
@@ -4633,6 +4748,7 @@ export default function App() {
     if (analyticsVideo) { setAnalyticsVideo(null); return; }
     if (moreVideo) { setMoreVideo(null); return; }
     if (showComments) { setShowComments(false); return; }
+    if (showShortsStudio) { setShowShortsStudio(false); return; }
     if (showCreateSheet) { setShowCreateSheet(false); return; }
     if (showPostComposer) { setShowPostComposer(false); return; }
     if (showAccountSwitcher) { setShowAccountSwitcher(false); return; }
@@ -9589,6 +9705,23 @@ export default function App() {
             <button
               type="button"
               className="yt-sheet-row"
+              onClick={openShortsStudio}
+            >
+              <span className="yt-sheet-ico" style={{ background: "linear-gradient(135deg, #7C3AED, #EC4899)", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#FFFFFF" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M23 7l-7 5 7 5V7z" />
+                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                </svg>
+              </span>
+              <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+                <span style={{ fontWeight: 700 }}>Shorts Camera Studio</span>
+                <span style={{ fontSize: 12, color: "#6B7280" }}>16 filters, multi-clip, speed, text &amp; sound</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="yt-sheet-row"
               onClick={() => {
                 if (!requireLogin()) return;
                 cameraRef.current?.click();
@@ -9596,13 +9729,13 @@ export default function App() {
             >
               <span className="yt-sheet-ico" style={{ background: "#FEE2E2", borderRadius: "50%", width: 40, height: 40, display: "grid", placeItems: "center", color: "#DC2626" }}>
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M23 7l-7 5 7 5V7z" />
-                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="12" r="4" fill="currentColor" />
                 </svg>
               </span>
               <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-                <span style={{ fontWeight: 600 }}>Record with Camera</span>
-                <span style={{ fontSize: 12, color: "#6B7280" }}>Shoot a Short or video directly &amp; upload</span>
+                <span style={{ fontWeight: 600 }}>Quick Native Camera</span>
+                <span style={{ fontSize: 12, color: "#6B7280" }}>Shoot with phone camera &amp; upload</span>
               </span>
             </button>
 
@@ -9655,6 +9788,14 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {showShortsStudio && (
+        <VideoRecorderModal
+          categories={categories}
+          onPublishShort={publishShortFromStudio}
+          onClose={() => setShowShortsStudio(false)}
+        />
       )}
 
       {showPostComposer && userId && (
