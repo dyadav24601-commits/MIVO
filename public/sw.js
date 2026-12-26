@@ -1,4 +1,4 @@
-const CACHE_NAME = "mivo-static-v21";
+const CACHE_NAME = "mivo-static-v23";
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -35,9 +35,16 @@ self.addEventListener("fetch", event => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Only handle same-origin GET requests; never intercept API routes, Supabase, or video streams
+  // Only handle same-origin GET requests; never intercept API routes, Supabase, OAuth callbacks, or video streams
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
+  if (
+    url.searchParams.has("code") ||
+    url.searchParams.has("error") ||
+    url.searchParams.has("error_code") ||
+    url.searchParams.has("error_description") ||
+    url.searchParams.has("state")
+  ) return;
 
   // Network-first so web browsers and Android WebView always get the latest UI immediately
   event.respondWith(

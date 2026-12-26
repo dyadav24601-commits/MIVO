@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import { supabase, getChannelSubCount } from "../lib/supabase";
 import { SmartCardThumb } from "./VideoThumbFallback";
+import { extractYouTubeVideoId } from "../lib/youtube";
+import {
+  getCachedDuration,
+  saveCachedDuration,
+  fetchYouTubeDuration,
+  probeDirectVideoDuration,
+  persistDurationToSupabase
+} from "../lib/durations";
 import type { CommunityPost } from "./CommunityPostModal";
 import SubscriptionBellButton from "./SubscriptionBellButton";
 
@@ -19,6 +27,7 @@ export type ChannelVideo = {
   is_premium: boolean | null;
   price_inr: number | null;
   allow_download?: boolean | null;
+  duration?: number | null;
 };
 
 type Props = {
@@ -75,7 +84,37 @@ function ChannelVideoCard({
   onAction?: () => void;
   onAnalytics?: () => void;
 }) {
-  const [dur, setDur] = useState(0);
+  const ytId = extractYouTubeVideoId(video.video_url);
+  const initialDur = Number(video.duration || 0) > 0
+    ? Math.round(Number(video.duration))
+    : getCachedDuration(video.id, ytId);
+  const [dur, setDur] = useState(initialDur);
+
+  useEffect(() => {
+    const known = Number(video.duration || 0) > 0
+      ? Math.round(Number(video.duration))
+      : getCachedDuration(video.id, ytId);
+    if (known > 0) {
+      setDur(known);
+      return;
+    }
+    let cancelled = false;
+    const loader = ytId
+      ? fetchYouTubeDuration(ytId)
+      : probeDirectVideoDuration(video.video_url);
+    loader.then(secs => {
+      if (cancelled || secs <= 0) return;
+      setDur(secs);
+      saveCachedDuration(video.id, secs, ytId);
+      if (!(Number(video.duration || 0) > 0)) {
+        void persistDurationToSupabase(video.id, secs);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [video.id, video.video_url, video.duration, ytId]);
+
   return (
     <article className="ch-vcard">
       <div className="ch-vthumb" onClick={onOpen} style={{ overflow: "hidden" }}>
@@ -84,7 +123,13 @@ function ChannelVideoCard({
           videoUrl={video.video_url}
           thumbnailUrl={video.thumbnail_url}
           title={video.title}
-          onDuration={d => setDur(d)}
+          onDuration={d => {
+            if (d > 0) {
+              const secs = Math.round(d);
+              setDur(secs);
+              saveCachedDuration(video.id, secs, ytId);
+            }
+          }}
         />
         {dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
       </div>
@@ -833,8 +878,8 @@ export default function ChannelProfile({
                     title={v.title}
                   />
                   <div className="shelftitle">
-                    <div className="shelf-name">{v.title}</div>
-                    <div className="shelf-views">{fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}</div>
+                    <div className="shelf-name" style={{ color: "#ffffff", textShadow: "0 1px 2px rgba(0,0,0,0.55)" }}>{v.title}</div>
+                    <div className="shelf-views" style={{ color: "#e4e4e7" }}>{fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}</div>
                   </div>
                 </div>
             ))

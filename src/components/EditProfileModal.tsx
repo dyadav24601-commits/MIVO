@@ -255,13 +255,40 @@ export default function EditProfileModal({
         social_links: cleanLinks
       });
 
-      // Safe fallback if extended columns haven't been added to public.profiles yet
+      // Safe fallback if extended or newer columns haven't been added to public.profiles yet
       if (
         profErr &&
-        /(banner_url|website_url|social_links)/i.test(profErr.message) &&
+        /(banner_url|website_url|social_links|full_name|about|updated_at)/i.test(profErr.message) &&
         /(column|schema cache|does not exist)/i.test(profErr.message)
       ) {
-        const retry = await supabase.from("profiles").upsert(baseRow);
+        const hasFullName = !(/full_name/i.test(profErr.message));
+        const hasAbout = !(/about/i.test(profErr.message));
+        const hasUpdatedAt = !(/updated_at/i.test(profErr.message));
+        const retryRow: Record<string, unknown> = {
+          id: userId,
+          username: cleanUser || null,
+          avatar_url: finalAvatarUrl || null,
+          banner_url: finalBannerUrl || null,
+          website_url: cleanWebsite || null,
+          social_links: cleanLinks
+        };
+        if (hasFullName) retryRow.full_name = cleanName;
+        if (hasAbout) retryRow.about = cleanAbout || null;
+        else retryRow.bio = cleanAbout || null;
+        if (hasUpdatedAt) retryRow.updated_at = new Date().toISOString();
+
+        let retry = await supabase.from("profiles").upsert(retryRow);
+        if (
+          retry.error &&
+          /(column|schema cache|does not exist)/i.test(retry.error.message)
+        ) {
+          retry = await supabase.from("profiles").upsert({
+            id: userId,
+            username: cleanUser || null,
+            avatar_url: finalAvatarUrl || null,
+            bio: cleanAbout || null
+          });
+        }
         profErr = retry.error;
       }
 

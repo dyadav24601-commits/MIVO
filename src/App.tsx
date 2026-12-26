@@ -28,6 +28,15 @@ import VoiceSearchModal, {
   isVoiceSearchSupported
 } from "./components/VoiceSearchModal";
 import { MivoThumbFallback, SmartCardThumb } from "./components/VideoThumbFallback";
+import {
+  getCachedDuration,
+  saveCachedDuration,
+  persistDurationToSupabase,
+  fetchYouTubeDuration,
+  probeDirectVideoDuration,
+  markDurationColumnMissing,
+  isDurationColumnMissingError
+} from "./lib/durations";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -175,52 +184,6 @@ const fmtCount = (n: number | null | undefined, singular: string, plural: string
   return `${fmt(num)} ${num === 1 ? singular : plural}`;
 };
 
-const DURATION_CACHE_KEY = "mivo_video_durations_v1";
-const ytDurationRequested = new Set<string>();
-const dbDurationAttempted = new Set<string>();
-let durationDbColumnMissing = false;
-
-const loadCachedDurations = (): Record<string, number> => {
-  try {
-    const raw = localStorage.getItem(DURATION_CACHE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, number>) : {};
-  } catch {
-    return {};
-  }
-};
-
-const cachedDurations: Record<string, number> = loadCachedDurations();
-
-const saveCachedDuration = (videoId: string, seconds: number) => {
-  const rounded = Math.round(seconds);
-  if (!videoId || !Number.isFinite(rounded) || rounded <= 0) return;
-  if (cachedDurations[videoId] === rounded) return;
-  cachedDurations[videoId] = rounded;
-  try {
-    localStorage.setItem(DURATION_CACHE_KEY, JSON.stringify(cachedDurations));
-  } catch {}
-};
-
-const persistDurationToSupabase = async (videoId: string, seconds: number) => {
-  const rounded = Math.round(seconds);
-  if (!supabase || durationDbColumnMissing || !videoId || !Number.isFinite(rounded) || rounded <= 0) return;
-  if (dbDurationAttempted.has(videoId)) return;
-  dbDurationAttempted.add(videoId);
-  try {
-    const { error } = await supabase
-      .from("videos")
-      .update({ duration: rounded })
-      .eq("id", videoId);
-    if (error && /duration/i.test(error.message) && /(column|schema cache|does not exist)/i.test(error.message)) {
-      durationDbColumnMissing = true;
-    }
-  } catch {
-    // Ignore silently (e.g. RLS or offline)
-  }
-};
-
 const hash = (s: string) => {
   const str = String(s || "");
   let h = 0;
@@ -266,7 +229,28 @@ const formatAuthError = (msg: string) => {
     return "यह reset link पुराना (expire) हो गया है। कृपया 'Forgot password?' दबाकर नया link मँगाएँ।";
   }
   if (lower.includes("provider is not enabled") || lower.includes("unsupported provider")) {
-    return "Google Login अभी चालू नहीं है। कृपया अभी Email/Password से Login करें।";
+    return "Google Login अभी चालू नहीं है। Supabase → Authentication → Providers → Google को Enable करें या Email/Password से Login करें।";
+  }
+  if (lower.includes("access_denied")) {
+    return "Google Login रद्द (cancel) हो गया। कृपया दोबारा 'Continue with Google' दबाएँ।";
+  }
+  if (lower.includes("disallowed_useragent")) {
+    return "इस ऐप/इन-ऐप ब्राउज़र में Google Login ब्लॉक है। कृपया Chrome या Safari में खोलकर Login करें, या Email/Password का उपयोग करें।";
+  }
+  if (lower.includes("redirect_uri_mismatch")) {
+    return "Google OAuth Redirect URI सही नहीं है। Google Cloud Console में https://ujtxfkruyhcxnmygnlrs.supabase.co/auth/v1/callback जोड़ें।";
+  }
+  if (lower.includes("unauthorized_client") || lower.includes("invalid_client")) {
+    return "Google OAuth Client ID या Secret गलत है। Supabase में Google provider की सेटिंग जाँचें।";
+  }
+  if (lower.includes("redirect") && lower.includes("not allowed")) {
+    return "यह वेबसाइट डोमेन Supabase Redirect URLs में नहीं जुड़ा है। Supabase → Authentication → URL Configuration जाँचें।";
+  }
+  if (lower.includes("exchange") || lower.includes("code verifier") || lower.includes("bad_oauth_callback")) {
+    return "Google Login सत्र पूरा नहीं हो सका। कृपया दोबारा 'Continue with Google' दबाएँ।";
+  }
+  if (lower.includes("server_error") || lower.includes("temporarily_unavailable")) {
+    return "Google Login सर्वर में अस्थायी समस्या आई है। कृपया कुछ देर बाद दोबारा कोशिश करें।";
   }
   if (lower.includes("signups not allowed") || lower.includes("signup is disabled")) {
     return "अभी नए accounts बनाना बंद है। कृपया बाद में कोशिश करें या admin से संपर्क करें।";
@@ -277,6 +261,18 @@ const formatAuthError = (msg: string) => {
   return msg
     ? `समस्या आई: ${msg}। कृपया दोबारा कोशिश करें।`
     : "Login में समस्या आई। कृपया कुछ देर बाद दोबारा कोशिश करें।";
+};
+
+const isEmbeddedWebView = (): boolean => {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /\bwv\b|FBAN|FBAV|Instagram|Line\/|WhatsApp|Snapchat|Twitter|MicroMessenger/i.test(ua);
+};
+
+const getAuthMsgTone = (msg: string): "success" | "info" | "error" => {
+  if (msg.includes("Account बन गया") || msg.includes("भेज दिया")) return "success";
+  if (msg.includes("Google पेज खुल रहा है") || msg.includes("सुरक्षित करें")) return "info";
+  return "error";
 };
 
 const colorOf = (id: string) =>
@@ -396,58 +392,56 @@ function FeedCard({
   const boxRef = useRef<HTMLDivElement>(null);
   const impressedRef = useRef(false);
 
+  const ytId = extractYouTubeVideoId(video.video_url);
   const knownDur = Number(video.duration || 0) > 0
     ? Math.round(Number(video.duration))
-    : cachedDurations[video.id] || 0;
+    : getCachedDuration(video.id, ytId);
 
   const [dur, setDur] = useState<number>(knownDur);
   const [autoThumb, setAutoThumb] = useState<string>("");
   const [imgFailed, setImgFailed] = useState(false);
 
-  const ytId = extractYouTubeVideoId(video.video_url);
   const { src: cleanThumbSrc, fallback: cleanThumbFallback } = resolveCleanThumbnail(
     video.thumbnail_url,
     video.video_url
   );
   const resolvedThumb = cleanThumbSrc || autoThumb || null;
 
-  useEffect(() => {
-    setImgFailed(false);
-    const nextDur = Number(video.duration || 0) > 0
-      ? Math.round(Number(video.duration))
-      : cachedDurations[video.id] || 0;
-    if (nextDur > 0) setDur(nextDur);
-  }, [video.id, video.thumbnail_url, video.video_url, video.duration]);
-
   const recordDuration = (rawSeconds: number) => {
     const secs = Math.round(rawSeconds);
     if (!Number.isFinite(secs) || secs <= 0) return;
     setDur(secs);
-    saveCachedDuration(video.id, secs);
+    saveCachedDuration(video.id, secs, ytId);
     if (!(Number(video.duration || 0) > 0)) {
       void persistDurationToSupabase(video.id, secs);
     }
   };
 
-  // Backfill YouTube video duration automatically when missing
   useEffect(() => {
-    if (!ytId || dur > 0 || ytDurationRequested.has(ytId)) return;
-    ytDurationRequested.add(ytId);
+    setImgFailed(false);
+    const nextDur = Number(video.duration || 0) > 0
+      ? Math.round(Number(video.duration))
+      : getCachedDuration(video.id, ytId);
+    if (nextDur > 0) {
+      setDur(nextDur);
+      return;
+    }
     let cancelled = false;
-    fetch(`/api/video-duration?id=${encodeURIComponent(ytId)}`)
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (cancelled) return;
-        const secs = Number(data?.duration || 0);
-        if (Number.isFinite(secs) && secs > 0) {
-          recordDuration(secs);
-        }
-      })
-      .catch(() => {});
+    const loader = ytId
+      ? fetchYouTubeDuration(ytId)
+      : probeDirectVideoDuration(video.video_url);
+    loader.then(secs => {
+      if (cancelled || secs <= 0) return;
+      setDur(secs);
+      saveCachedDuration(video.id, secs, ytId);
+      if (!(Number(video.duration || 0) > 0)) {
+        void persistDurationToSupabase(video.id, secs);
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [ytId, dur, video.id]);
+  }, [video.id, video.thumbnail_url, video.video_url, video.duration, ytId]);
 
   const captureFirstFrame = (v: HTMLVideoElement) => {
     if (video.thumbnail_url || ytId || autoThumb) return;
@@ -500,40 +494,27 @@ function FeedCard({
         onClick={() => onOpen(video)}
       >
         {resolvedThumb && !imgFailed ? (
-          <>
-            <img
-              src={resolvedThumb}
-              alt={video.title}
-              loading={eager ? "eager" : "lazy"}
-              decoding={eager ? "sync" : "async"}
-              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-              onLoad={e => {
-                if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
-                  e.currentTarget.src = cleanThumbFallback;
-                } else if (e.currentTarget.naturalWidth === 120 && !cleanThumbFallback) {
-                  setImgFailed(true);
-                }
-              }}
-              onError={e => {
-                if (cleanThumbFallback && e.currentTarget.src !== cleanThumbFallback) {
-                  e.currentTarget.src = cleanThumbFallback;
-                } else {
-                  setImgFailed(true);
-                }
-              }}
-            />
-            {!ytId && dur <= 0 && (
-              <video
-                src={video.video_url}
-                preload="metadata"
-                muted
-                playsInline
-                aria-hidden="true"
-                style={{ display: "none" }}
-                onLoadedMetadata={e => recordDuration(e.currentTarget.duration || 0)}
-              />
-            )}
-          </>
+          <img
+            src={resolvedThumb}
+            alt={video.title}
+            loading={eager ? "eager" : "lazy"}
+            decoding={eager ? "sync" : "async"}
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            onLoad={e => {
+              if (cleanThumbFallback && e.currentTarget.naturalWidth === 120 && e.currentTarget.src !== cleanThumbFallback) {
+                e.currentTarget.src = cleanThumbFallback;
+              } else if (e.currentTarget.naturalWidth === 120 && !cleanThumbFallback) {
+                setImgFailed(true);
+              }
+            }}
+            onError={e => {
+              if (cleanThumbFallback && e.currentTarget.src !== cleanThumbFallback) {
+                e.currentTarget.src = cleanThumbFallback;
+              } else {
+                setImgFailed(true);
+              }
+            }}
+          />
         ) : !ytId && !imgFailed ? (
           <video
             src={`${video.video_url}#t=0.5`}
@@ -1797,6 +1778,8 @@ export default function App() {
   const [fullName, setFullName] = useState("");
   const [photoUrl, setPhotoUrl] = useState("");
   const [authMsg, setAuthMsg] = useState("");
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const googleRedirectTimerRef = useRef<number | null>(null);
   const [watchLater, setWatchLater] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("mivo_watch_later") || "[]");
@@ -2106,6 +2089,98 @@ export default function App() {
 
     let mounted = true;
 
+    type AuthMeta = {
+      full_name?: string;
+      name?: string;
+      username?: string;
+      about?: string;
+      avatar_url?: string;
+      picture?: string;
+      banner_url?: string;
+      website_url?: string;
+      social_links?: { instagram?: string; youtube?: string; twitter?: string };
+    };
+
+    const syncedAuthUsers = new Set<string>();
+    const syncOwnProfileFromAuth = async (user?: { id: string; user_metadata?: unknown } | null) => {
+      if (!supabase || !user?.id || syncedAuthUsers.has(user.id)) return;
+      const meta = (user.user_metadata || {}) as AuthMeta;
+      const authName = (meta.full_name || meta.name || "").trim();
+      const authAvatar = (meta.avatar_url || meta.picture || "").trim();
+      if (!authName && !authAvatar) return;
+      syncedAuthUsers.add(user.id);
+      try {
+        const { data: existingRaw } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", user.id)
+          .maybeSingle();
+        const existing = (existingRaw || null) as Record<string, unknown> | null;
+        const existingFullName = typeof existing?.full_name === "string" ? existing.full_name.trim() : "";
+        const existingAvatar = typeof existing?.avatar_url === "string" ? existing.avatar_url.trim() : "";
+
+        // Never overwrite a name or photo the user customized!
+        const nextName = existingFullName || authName;
+        const nextAvatar = existingAvatar || authAvatar;
+        const needsName = !existingFullName && Boolean(authName);
+        const needsAvatar = !existingAvatar && Boolean(authAvatar);
+
+        if (!existing || needsName || needsAvatar) {
+          const payload: Record<string, unknown> = { id: user.id };
+          if (needsName) payload.full_name = authName;
+          if (needsAvatar) payload.avatar_url = authAvatar;
+          let { error: upErr } = await supabase.from("profiles").upsert(payload);
+          if (
+            upErr &&
+            /full_name/i.test(upErr.message) &&
+            /(column|schema cache|does not exist)/i.test(upErr.message)
+          ) {
+            if (needsAvatar) {
+              const retry = await supabase.from("profiles").upsert({
+                id: user.id,
+                avatar_url: authAvatar
+              });
+              upErr = retry.error;
+            } else {
+              upErr = null;
+            }
+          }
+          if (upErr) {
+            console.warn("Profile auto-sync skipped:", upErr.message);
+          }
+        }
+
+        if (mounted && (nextName || nextAvatar)) {
+          setProfilesMap(prev => {
+            const prevRow = prev[user.id];
+            return {
+              ...prev,
+              [user.id]: {
+                ...prevRow,
+                full_name: prevRow?.full_name?.trim() || nextName || null,
+                avatar_url: prevRow?.avatar_url?.trim() || nextAvatar || null
+              }
+            };
+          });
+        }
+      } catch {
+        // Ignore silently (e.g. RLS or offline)
+      }
+    };
+
+    const applyAuthUserState = (user?: { id: string; email?: string | null; user_metadata?: unknown } | null) => {
+      const meta = (user?.user_metadata || undefined) as AuthMeta | undefined;
+      setUserId(user?.id ?? null);
+      setUserEmail(user?.email ?? "");
+      setUserDisplayName(meta?.full_name || meta?.name || "");
+      setUserAvatarUrl(meta?.avatar_url || meta?.picture || "");
+      setUserUsername(meta?.username || "");
+      setUserAbout(meta?.about || "");
+      setUserBannerUrl(meta?.banner_url || "");
+      setUserWebsiteUrl(meta?.website_url || "");
+      setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
+    };
+
     supabase.auth
       .getSession()
       .then(({ data, error }) => {
@@ -2114,22 +2189,64 @@ export default function App() {
           console.warn("Session restore warning:", error.message);
           return;
         }
-        const meta = data.session?.user.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
-          | undefined;
-        setUserId(data.session?.user.id ?? null);
-        setUserEmail(data.session?.user.email ?? "");
-        setUserDisplayName(meta?.full_name || meta?.name || "");
-        setUserAvatarUrl(meta?.avatar_url || "");
-        setUserUsername(meta?.username || "");
-        setUserAbout(meta?.about || "");
-        setUserBannerUrl(meta?.banner_url || "");
-        setUserWebsiteUrl(meta?.website_url || "");
-        setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
+        applyAuthUserState(data.session?.user);
+        if (data.session?.user) {
+          void syncOwnProfileFromAuth(data.session.user);
+        }
       })
       .catch(err => {
         console.warn("Session restore error:", err);
       });
+
+    const onPageShow = () => {
+      if (googleRedirectTimerRef.current !== null) {
+        window.clearTimeout(googleRedirectTimerRef.current);
+        googleRedirectTimerRef.current = null;
+      }
+      setGoogleBusy(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+
+    if (typeof window !== "undefined") {
+      const searchParams = new URLSearchParams(window.location.search);
+      const rawHash = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : window.location.hash;
+      const hashParams = new URLSearchParams(rawHash);
+      const oauthErr =
+        searchParams.get("error_description") ||
+        hashParams.get("error_description") ||
+        searchParams.get("error") ||
+        hashParams.get("error") ||
+        searchParams.get("error_code") ||
+        hashParams.get("error_code");
+      if (oauthErr) {
+        const readable = oauthErr.replace(/\+/g, " ");
+        console.warn("OAuth return error:", readable);
+        setAuthMode("login");
+        setAuthMsg(formatAuthError(readable));
+        setShowAuth(true);
+        setPlaying(null);
+        setShortsOpen(false);
+        setSelectedChannel(null);
+        // Clean stale error params from URL without reloading
+        ["error", "error_code", "error_description"].forEach(k => {
+          searchParams.delete(k);
+          hashParams.delete(k);
+        });
+        const cleanSearch = searchParams.toString();
+        const cleanHash = hashParams.toString();
+        const nextUrl =
+          window.location.pathname +
+          (cleanSearch ? `?${cleanSearch}` : "") +
+          (cleanHash ? `#${cleanHash}` : "");
+        try {
+          window.history.replaceState(null, "", nextUrl);
+        } catch {
+          // ignore history error
+        }
+      }
+    }
 
     const hasRecoveryInUrl =
       typeof window !== "undefined" &&
@@ -2144,18 +2261,10 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange(
       (event, session) => {
         if (!mounted) return;
-        const meta = session?.user.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
-          | undefined;
-        setUserId(session?.user.id ?? null);
-        setUserEmail(session?.user.email ?? "");
-        setUserDisplayName(meta?.full_name || meta?.name || "");
-        setUserAvatarUrl(meta?.avatar_url || "");
-        setUserUsername(meta?.username || "");
-        setUserAbout(meta?.about || "");
-        setUserBannerUrl(meta?.banner_url || "");
-        setUserWebsiteUrl(meta?.website_url || "");
-        setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
+        applyAuthUserState(session?.user);
+        if (session?.user && (event === "SIGNED_IN" || event === "INITIAL_SESSION" || event === "TOKEN_REFRESHED")) {
+          void syncOwnProfileFromAuth(session.user);
+        }
 
         if (event === "PASSWORD_RECOVERY") {
           setAuthMode("reset");
@@ -2180,20 +2289,32 @@ export default function App() {
         website_url?: string | null;
         social_links?: { instagram?: string; youtube?: string; twitter?: string } | null;
       };
-      let { data, error } = await supabase
-        .from("profiles")
-        .select("id, full_name, username, about, avatar_url, banner_url, website_url, social_links");
-      if (error && /(banner_url|website_url|social_links)/i.test(error.message)) {
-        const retry = await supabase
-          .from("profiles")
-          .select("id, full_name, username, about, avatar_url");
-        data = retry.data as typeof data;
-        error = retry.error;
-      }
+      // Use select("*") so live DBs using `bio` (without `full_name`/`about`) never 400.
+      // Strictly pick only public fields so emails are never stored or exposed.
+      const { data, error } = await supabase.from("profiles").select("*");
       if (error || !data || !mounted) return;
       const next: Record<string, Omit<ProfRow, "id">> = {};
-      for (const row of data as ProfRow[]) {
-        next[row.id] = row;
+      for (const raw of data as Array<Record<string, unknown>>) {
+        const id = typeof raw.id === "string" ? raw.id : "";
+        if (!id) continue;
+        const rawUser = typeof raw.username === "string" ? raw.username.trim() : null;
+        next[id] = {
+          full_name: typeof raw.full_name === "string" ? raw.full_name.trim() || null : null,
+          username: rawUser && !rawUser.includes("@") ? rawUser : null,
+          about:
+            typeof raw.about === "string"
+              ? raw.about
+              : typeof raw.bio === "string"
+                ? raw.bio
+                : null,
+          avatar_url: typeof raw.avatar_url === "string" ? raw.avatar_url.trim() || null : null,
+          banner_url: typeof raw.banner_url === "string" ? raw.banner_url.trim() || null : null,
+          website_url: typeof raw.website_url === "string" ? raw.website_url.trim() || null : null,
+          social_links:
+            raw.social_links && typeof raw.social_links === "object"
+              ? (raw.social_links as { instagram?: string; youtube?: string; twitter?: string })
+              : null
+        };
       }
       setProfilesMap(next);
     };
@@ -2203,6 +2324,11 @@ export default function App() {
 
     return () => {
       mounted = false;
+      window.removeEventListener("pageshow", onPageShow);
+      if (googleRedirectTimerRef.current !== null) {
+        window.clearTimeout(googleRedirectTimerRef.current);
+        googleRedirectTimerRef.current = null;
+      }
       listener.subscription.unsubscribe();
     };
   }, []);
@@ -2278,23 +2404,56 @@ export default function App() {
   };
 
   const loginWithGoogle = async () => {
-    if (!supabase) return;
-    setAuthMsg("");
-    setBusy(true);
+    if (!supabase) {
+      setAuthMsg(formatAuthError(supabaseConfigError || "Supabase configuration missing"));
+      return;
+    }
+    if (googleRedirectTimerRef.current !== null) {
+      window.clearTimeout(googleRedirectTimerRef.current);
+      googleRedirectTimerRef.current = null;
+    }
+    const inWebView = isEmbeddedWebView();
+    setAuthMsg(
+      inWebView
+        ? "Google पेज खुल रहा है... (नोट: इन-ऐप ब्राउज़र/WebView में Google Login ब्लॉक हो सकता है। न खुले तो Chrome/Safari में खोलें या Email/Password से Login करें।)"
+        : "Google पेज खुल रहा है..."
+    );
+    setGoogleBusy(true);
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
           redirectTo: window.location.origin,
-          queryParams: { prompt: "select_account" }
+          queryParams: { prompt: "select_account" },
+          skipBrowserRedirect: true
         }
       });
-      if (error) setAuthMsg(formatAuthError(error.message));
+      if (error) {
+        console.error("Google OAuth error:", error);
+        setAuthMsg(formatAuthError(error.message));
+        setGoogleBusy(false);
+        return;
+      }
+      if (!data?.url || !/^https?:\/\//i.test(data.url)) {
+        setAuthMsg("Google Login लिंक नहीं बन सका। कृपया दोबारा कोशिश करें या Email/Password से Login करें।");
+        setGoogleBusy(false);
+        return;
+      }
+      window.location.assign(data.url);
+      googleRedirectTimerRef.current = window.setTimeout(() => {
+        googleRedirectTimerRef.current = null;
+        setGoogleBusy(false);
+        setAuthMsg(
+          inWebView
+            ? "इस ऐप/इन-ऐप ब्राउज़र ने Google Login पेज को ब्लॉक कर दिया है। कृपया Chrome या Safari में https://mivo-nu.vercel.app खोलकर Login करें, या Email/Password का उपयोग करें।"
+            : "Google Login पेज नहीं खुल सका। कृपया popup/redirect blocker जाँचें और दोबारा कोशिश करें।"
+        );
+      }, 6000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
+      console.error("Google OAuth exception:", err);
       setAuthMsg(formatAuthError(msg));
-    } finally {
-      setBusy(false);
+      setGoogleBusy(false);
     }
   };
 
@@ -2954,12 +3113,8 @@ export default function App() {
       let { error } = await supabase.from("videos").insert(withOptionalFields);
 
       // Safe fallback if public.videos does not yet have a `duration` column
-      if (
-        error &&
-        /duration/i.test(error.message) &&
-        /(column|schema cache|does not exist)/i.test(error.message)
-      ) {
-        durationDbColumnMissing = true;
+      if (error && isDurationColumnMissingError(error.message)) {
+        markDurationColumnMissing();
         const retryNoDur = await supabase.from("videos").insert({
           ...basePayload,
           visibility: persistedVisibility,
@@ -3667,7 +3822,7 @@ export default function App() {
 
       if (dur > 0) {
         const roundedDur = Math.round(dur);
-        if (roundedDur > 0 && cachedDurations[vidId] !== roundedDur) {
+        if (roundedDur > 0 && getCachedDuration(vidId) !== roundedDur) {
           saveCachedDuration(vidId, roundedDur);
           void persistDurationToSupabase(vidId, roundedDur);
           setVideos(prev =>
@@ -3954,15 +4109,17 @@ export default function App() {
   const profileInfoOf = (uid: string, fallbackName?: string | null) => {
     const p = profilesMap[uid];
     const isMe = Boolean(userId && uid === userId);
+    const uname = (isMe ? userUsername : "") || p?.username?.trim() || "";
+    const safeUname = uname && !uname.includes("@") ? uname.replace(/^@+/, "") : "";
     const name =
-      (isMe ? userDisplayName : "") ||
+      (isMe ? userDisplayName.trim() : "") ||
       p?.full_name?.trim() ||
       fallbackName?.trim() ||
+      safeUname ||
       (isMe && userEmail ? userEmail.split("@")[0] : "") ||
       handleOf(uid);
-    const uname = (isMe ? userUsername : "") || p?.username?.trim() || "";
-    const handle = uname ? `@${uname.replace(/^@+/, "")}` : handleOf(uid);
-    const avatarUrl = (isMe ? userAvatarUrl : "") || p?.avatar_url?.trim() || "";
+    const handle = safeUname ? `@${safeUname}` : handleOf(uid);
+    const avatarUrl = (isMe ? userAvatarUrl.trim() : "") || p?.avatar_url?.trim() || "";
     const about = (isMe ? userAbout : "") || p?.about?.trim() || "";
     const bannerUrl = (isMe ? userBannerUrl : "") || p?.banner_url?.trim() || "";
     const websiteUrl = (isMe ? userWebsiteUrl : "") || p?.website_url?.trim() || "";
@@ -4496,19 +4653,23 @@ export default function App() {
         }
         .shelftitle {
           position:absolute; left:0; right:0; bottom:0;
-          padding:40px 10px 10px;
-          background:linear-gradient(transparent,rgba(0,0,0,.9));
+          padding:44px 10px 10px;
+          background:linear-gradient(transparent,rgba(0,0,0,.92));
+          color:#ffffff;
           pointer-events:none;
         }
         .shelftitle-text {
           font-size:13px; font-weight:600; line-height:1.3;
+          color:#ffffff !important;
+          text-shadow:0 1px 2px rgba(0,0,0,0.55);
           max-height:2.6em;
           display:-webkit-box; -webkit-line-clamp:2;
           -webkit-box-orient:vertical; overflow:hidden;
           text-overflow:ellipsis; word-break:break-word;
         }
         .shelftitle-views {
-          font-size:11px; color:#d4d4d8; margin-top:3px;
+          font-size:11px; color:#e4e4e7 !important; margin-top:3px;
+          text-shadow:0 1px 2px rgba(0,0,0,0.45);
         }
         .feedcard { min-width:0; width:100%; max-width:100%; overflow:hidden; }
         .feedrow {
@@ -5260,8 +5421,8 @@ export default function App() {
           .ch-shorts-grid { grid-template-columns:repeat(auto-fill, minmax(175px, 1fr)); gap:12px; }
         }
         .ch-empty { color:#9ca3af; font-size:14px; padding:24px 16px; }
-        .shelf-name { font-size:13px; font-weight:600; line-height:1.3; max-height:2.6em; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; text-overflow:ellipsis; word-break:break-word; }
-        .shelf-views { font-size:11px; color:#d4d4d8; margin-top:3px; }
+        .shelf-name { font-size:13px; font-weight:600; line-height:1.3; color:#ffffff !important; text-shadow:0 1px 2px rgba(0,0,0,0.55); max-height:2.6em; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; text-overflow:ellipsis; word-break:break-word; }
+        .shelf-views { font-size:11px; color:#e4e4e7 !important; margin-top:3px; text-shadow:0 1px 2px rgba(0,0,0,0.45); }
         .sheet {
           position:fixed; left:0; right:0; bottom:0;
           height:68vh; max-height:600px;
@@ -5481,15 +5642,49 @@ export default function App() {
         /* Auth Google button & password eye toggle */
         .auth-google-btn {
           width:100%; display:flex; align-items:center; justify-content:center; gap:10px;
-          background:#fff; color:#111; border:0; border-radius:10px;
-          padding:11px 14px; font-size:14px; font-weight:700; margin-bottom:12px;
+          background:#ffffff; color:#1f2937; border:1.5px solid #d1d5db; border-radius:12px;
+          padding:12px 14px; font-size:14.5px; font-weight:700; margin-bottom:12px;
+          cursor:pointer; position:relative; z-index:2;
+          box-shadow:0 1px 3px rgba(15,23,42,0.08);
+          transition:background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+        }
+        .auth-google-btn:hover:not(:disabled) {
+          background:#f9fafb; border-color:#a78bfa;
+        }
+        .auth-google-btn:active:not(:disabled) {
+          background:#f3e8ff; border-color:#7c3aed;
+        }
+        .auth-google-btn:disabled {
+          opacity:0.75; cursor:wait;
+        }
+        .auth-google-spin {
+          width:16px; height:16px; border-radius:50%;
+          border:2.5px solid #ddd6fe; border-top-color:#6d28d9;
+          animation:mivoAuthSpin 0.75s linear infinite; flex:none;
+        }
+        @keyframes mivoAuthSpin {
+          to { transform:rotate(360deg); }
+        }
+        .auth-msg-box {
+          margin:10px 0 6px; padding:10px 12px; border-radius:10px;
+          font-size:13px; line-height:1.5; font-weight:500;
+          word-break:break-word;
+        }
+        .auth-msg-box.is-error {
+          background:#fef2f2; color:#b91c1c; border:1px solid #fecaca;
+        }
+        .auth-msg-box.is-success {
+          background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0;
+        }
+        .auth-msg-box.is-info {
+          background:#f5f3ff; color:#5b21b6; border:1px solid #ddd6fe;
         }
         .auth-pwd-wrap { position:relative; margin-top:10px; }
         .auth-pwd-wrap input { margin-top:0 !important; padding-right:48px !important; }
         .auth-eye-btn {
           position:absolute; right:8px; top:50%; transform:translateY(-50%);
-          background:none; border:0; color:#c4b5fd; font-size:13px; font-weight:600;
-          padding:4px 6px;
+          background:none; border:0; color:#6d28d9; font-size:13px; font-weight:600;
+          padding:4px 6px; cursor:pointer;
         }
         /* Creator-only Analytics button & report modal */
         .card-analytics-btn {
@@ -6075,8 +6270,8 @@ export default function App() {
           )}
 
           {showAuth && (
-            <section className="pad">
-              <div style={{ maxWidth: 440, margin: "12px auto", background: "#FFFFFF", padding: 22, borderRadius: 16, border: "1px solid #E9D5FF", boxShadow: "0 6px 24px rgba(109,40,217,0.08)" }}>
+            <section className="pad" style={{ position: "relative", zIndex: 5 }}>
+              <div style={{ maxWidth: 440, margin: "12px auto", background: "#FFFFFF", padding: 22, borderRadius: 16, border: "1px solid #E9D5FF", boxShadow: "0 6px 24px rgba(109,40,217,0.08)", position: "relative", zIndex: 6 }}>
                 {/* Mode: RESET NEW PASSWORD */}
                 {authMode === "reset" && (
                   <form
@@ -6085,8 +6280,8 @@ export default function App() {
                       if (!busy) saveNewPassword();
                     }}
                   >
-                    <h2 style={{ margin: "0 0 6px", fontSize: 21 }}>नया password बनाओ</h2>
-                    <p style={{ margin: "0 0 14px", fontSize: 13, color: "#a1a1aa", lineHeight: 1.45 }}>
+                    <h2 style={{ margin: "0 0 6px", fontSize: 21, color: "#0f0f0f" }}>नया password बनाओ</h2>
+                    <p style={{ margin: "0 0 14px", fontSize: 13, color: "#6b7280", lineHeight: 1.45 }}>
                       अपना नया password लिखें। Save करते ही आप सीधे लॉग-इन हो जाएँगे।
                     </p>
 
@@ -6119,7 +6314,7 @@ export default function App() {
                     />
 
                     {authMsg && (
-                      <p style={{ fontSize: 13, lineHeight: 1.5, color: "#fbbf24", marginTop: 12 }}>
+                      <p role="alert" className={`auth-msg-box is-${getAuthMsgTone(authMsg)}`}>
                         {authMsg}
                       </p>
                     )}
@@ -6127,7 +6322,7 @@ export default function App() {
                     <button
                       type="submit"
                       style={{ ...button, width: "100%", margin: "16px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
-                      disabled={busy}
+                      disabled={busy || googleBusy}
                     >
                       {busy ? "Save हो रहा है..." : "Password save करें और Login करें"}
                     </button>
@@ -6138,7 +6333,7 @@ export default function App() {
                         setAuthMode("login");
                         setAuthMsg("");
                       }}
-                      style={{ width: "100%", background: "none", border: 0, color: "#a78bfa", fontSize: 13, marginTop: 12 }}
+                      style={{ width: "100%", background: "none", border: 0, color: "#6d28d9", fontSize: 13, fontWeight: 600, marginTop: 12, cursor: "pointer" }}
                     >
                       Login screen पर जाएँ
                     </button>
@@ -6153,8 +6348,8 @@ export default function App() {
                       if (!busy) forgotPassword();
                     }}
                   >
-                    <h2 style={{ margin: "0 0 6px", fontSize: 21 }}>Password reset करें</h2>
-                    <p style={{ margin: "0 0 12px", fontSize: 13, color: "#a1a1aa", lineHeight: 1.45 }}>
+                    <h2 style={{ margin: "0 0 6px", fontSize: 21, color: "#0f0f0f" }}>Password reset करें</h2>
+                    <p style={{ margin: "0 0 12px", fontSize: 13, color: "#6b7280", lineHeight: 1.45 }}>
                       अपना registered Email डालें — हम नया password बनाने का link भेजेंगे।
                     </p>
 
@@ -6172,14 +6367,7 @@ export default function App() {
                     />
 
                     {authMsg && (
-                      <p
-                        style={{
-                          fontSize: 13,
-                          lineHeight: 1.5,
-                          color: authMsg.includes("भेज दिया") ? "#4ade80" : "#fbbf24",
-                          marginTop: 12
-                        }}
-                      >
+                      <p role="alert" className={`auth-msg-box is-${getAuthMsgTone(authMsg)}`}>
                         {authMsg}
                       </p>
                     )}
@@ -6187,7 +6375,7 @@ export default function App() {
                     <button
                       type="submit"
                       style={{ ...button, width: "100%", margin: "16px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
-                      disabled={busy}
+                      disabled={busy || googleBusy}
                     >
                       {busy ? "भेजा जा रहा है..." : "Reset link भेजें"}
                     </button>
@@ -6198,7 +6386,7 @@ export default function App() {
                         setAuthMode("login");
                         setAuthMsg("");
                       }}
-                      style={{ width: "100%", background: "none", border: 0, color: "#a78bfa", fontSize: 13, marginTop: 12 }}
+                      style={{ width: "100%", background: "none", border: 0, color: "#6d28d9", fontSize: 13, fontWeight: 600, marginTop: 12, cursor: "pointer" }}
                     >
                       ‹ वापस Login पर जाएँ
                     </button>
@@ -6210,27 +6398,38 @@ export default function App() {
                   <form
                     onSubmit={e => {
                       e.preventDefault();
-                      if (!busy) logIn();
+                      if (!busy && !googleBusy) logIn();
                     }}
                   >
-                    <h2 style={{ margin: "0 0 14px", fontSize: 22 }}>Login</h2>
+                    <h2 style={{ margin: "0 0 14px", fontSize: 22, color: "#0f0f0f" }}>Login</h2>
 
                     <button
                       type="button"
                       className="auth-google-btn"
-                      disabled={busy}
+                      disabled={busy || googleBusy}
+                      aria-busy={googleBusy}
                       onClick={loginWithGoogle}
                     >
-                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.64v3h3.88c2.27-2.09 3.54-5.17 3.54-8.88z" />
-                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.1A12 12 0 0 0 12 24z" />
-                        <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l3.99-3.1z" />
-                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
-                      </svg>
-                      <span>Continue with Google</span>
+                      {googleBusy ? (
+                        <span className="auth-google-spin" aria-hidden="true" />
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.64v3h3.88c2.27-2.09 3.54-5.17 3.54-8.88z" />
+                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.1A12 12 0 0 0 12 24z" />
+                          <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l3.99-3.1z" />
+                          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
+                        </svg>
+                      )}
+                      <span>{googleBusy ? "Google पेज खुल रहा है..." : "Continue with Google"}</span>
                     </button>
 
-                    <div style={{ textAlign: "center", color: "#9ca3af", fontSize: 12, margin: "10px 0 4px" }}>
+                    {authMsg && (
+                      <p role="alert" className={`auth-msg-box is-${getAuthMsgTone(authMsg)}`}>
+                        {authMsg}
+                      </p>
+                    )}
+
+                    <div style={{ textAlign: "center", color: "#6b7280", fontSize: 12, margin: "10px 0 4px" }}>
                       — या Email और Password से —
                     </div>
 
@@ -6270,32 +6469,26 @@ export default function App() {
                     <div style={{ textAlign: "right", marginTop: 8 }}>
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || googleBusy}
                         onClick={() => {
                           setAuthMode("forgot");
                           setAuthMsg("");
                         }}
-                        style={{ background: "none", border: 0, color: "#a78bfa", fontSize: 12.5, padding: 0 }}
+                        style={{ background: "none", border: 0, color: "#6d28d9", fontSize: 12.5, fontWeight: 600, padding: 0, cursor: "pointer" }}
                       >
                         Forgot password?
                       </button>
                     </div>
 
-                    {authMsg && (
-                      <p style={{ fontSize: 13, lineHeight: 1.5, color: "#fbbf24", marginTop: 10 }}>
-                        {authMsg}
-                      </p>
-                    )}
-
                     <button
                       type="submit"
                       style={{ ...button, width: "100%", margin: "14px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
-                      disabled={busy}
+                      disabled={busy || googleBusy}
                     >
                       {busy ? "Login हो रहा है..." : "Login"}
                     </button>
 
-                    <div style={{ textAlign: "center", fontSize: 13, color: "#a1a1aa", marginTop: 14 }}>
+                    <div style={{ textAlign: "center", fontSize: 13, color: "#6b7280", marginTop: 14 }}>
                       नया account बनाना है?{" "}
                       <button
                         type="button"
@@ -6303,7 +6496,7 @@ export default function App() {
                           setAuthMode("signup");
                           setAuthMsg("");
                         }}
-                        style={{ background: "none", border: 0, color: "#a78bfa", fontWeight: 700, padding: 0 }}
+                        style={{ background: "none", border: 0, color: "#6d28d9", fontWeight: 700, padding: 0, cursor: "pointer" }}
                       >
                         Sign Up करें
                       </button>
@@ -6311,7 +6504,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      style={{ width: "100%", background: "none", border: 0, color: "#9ca3af", fontSize: 12.5, marginTop: 10 }}
+                      style={{ width: "100%", background: "none", border: 0, color: "#6b7280", fontSize: 12.5, marginTop: 10, cursor: "pointer" }}
                       onClick={() => {
                         setShowAuth(false);
                         setAuthMsg("");
@@ -6327,27 +6520,38 @@ export default function App() {
                   <form
                     onSubmit={e => {
                       e.preventDefault();
-                      if (!busy) signUp();
+                      if (!busy && !googleBusy) signUp();
                     }}
                   >
-                    <h2 style={{ margin: "0 0 14px", fontSize: 22 }}>नया account बनाएँ</h2>
+                    <h2 style={{ margin: "0 0 14px", fontSize: 22, color: "#0f0f0f" }}>नया account बनाएँ</h2>
 
                     <button
                       type="button"
                       className="auth-google-btn"
-                      disabled={busy}
+                      disabled={busy || googleBusy}
+                      aria-busy={googleBusy}
                       onClick={loginWithGoogle}
                     >
-                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.64v3h3.88c2.27-2.09 3.54-5.17 3.54-8.88z" />
-                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.1A12 12 0 0 0 12 24z" />
-                        <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l3.99-3.1z" />
-                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
-                      </svg>
-                      <span>Continue with Google</span>
+                      {googleBusy ? (
+                        <span className="auth-google-spin" aria-hidden="true" />
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.64v3h3.88c2.27-2.09 3.54-5.17 3.54-8.88z" />
+                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.1A12 12 0 0 0 12 24z" />
+                          <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l3.99-3.1z" />
+                          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.1C6.23 6.86 8.88 4.75 12 4.75z" />
+                        </svg>
+                      )}
+                      <span>{googleBusy ? "Google पेज खुल रहा है..." : "Continue with Google"}</span>
                     </button>
 
-                    <div style={{ textAlign: "center", color: "#9ca3af", fontSize: 12, margin: "10px 0 4px" }}>
+                    {authMsg && (
+                      <p role="alert" className={`auth-msg-box is-${getAuthMsgTone(authMsg)}`}>
+                        {authMsg}
+                      </p>
+                    )}
+
+                    <div style={{ textAlign: "center", color: "#6b7280", fontSize: 12, margin: "10px 0 4px" }}>
                       — या Email से नया account बनाएँ —
                     </div>
 
@@ -6403,28 +6607,15 @@ export default function App() {
                       onChange={e => setPhotoUrl(e.target.value)}
                     />
 
-                    {authMsg && (
-                      <p
-                        style={{
-                          fontSize: 13,
-                          lineHeight: 1.5,
-                          color: authMsg.includes("Account बन गया") ? "#4ade80" : "#fbbf24",
-                          marginTop: 12
-                        }}
-                      >
-                        {authMsg}
-                      </p>
-                    )}
-
                     <button
                       type="submit"
                       style={{ ...button, width: "100%", margin: "14px 0 0", padding: "12px 16px", fontWeight: 700, borderRadius: 22 }}
-                      disabled={busy}
+                      disabled={busy || googleBusy}
                     >
                       {busy ? "Account बन रहा है..." : "Sign Up"}
                     </button>
 
-                    <div style={{ textAlign: "center", fontSize: 13, color: "#a1a1aa", marginTop: 14 }}>
+                    <div style={{ textAlign: "center", fontSize: 13, color: "#6b7280", marginTop: 14 }}>
                       पहले से account है?{" "}
                       <button
                         type="button"
@@ -6432,7 +6623,7 @@ export default function App() {
                           setAuthMode("login");
                           setAuthMsg("");
                         }}
-                        style={{ background: "none", border: 0, color: "#a78bfa", fontWeight: 700, padding: 0 }}
+                        style={{ background: "none", border: 0, color: "#6d28d9", fontWeight: 700, padding: 0, cursor: "pointer" }}
                       >
                         Login करें
                       </button>
@@ -6440,7 +6631,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      style={{ width: "100%", background: "none", border: 0, color: "#9ca3af", fontSize: 12.5, marginTop: 10 }}
+                      style={{ width: "100%", background: "none", border: 0, color: "#6b7280", fontSize: 12.5, marginTop: 10, cursor: "pointer" }}
                       onClick={() => {
                         setShowAuth(false);
                         setAuthMsg("");
