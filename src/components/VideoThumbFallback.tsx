@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { resolveCleanThumbnail } from "../lib/youtube";
+import { extractYouTubeVideoId, resolveCleanThumbnail } from "../lib/youtube";
 
 export function MivoThumbFallback({
   title,
@@ -81,7 +81,7 @@ export function SmartCardThumb({
   aspectRatio,
   eager = false,
   compact = false,
-  onDuration: _onDuration
+  onDuration
 }: {
   videoId?: string;
   videoUrl: string;
@@ -93,10 +93,13 @@ export function SmartCardThumb({
   onDuration?: (dur: number) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const isYt = Boolean(extractYouTubeVideoId(videoUrl));
   const { src: thumb, fallback: thumbFallback } = resolveCleanThumbnail(thumbnailUrl, videoUrl);
 
   useEffect(() => {
     setFailed(false);
+    setVideoFailed(false);
   }, [videoId, videoUrl, thumbnailUrl]);
 
   if (thumb && !failed) {
@@ -123,6 +126,25 @@ export function SmartCardThumb({
             setFailed(true);
           }
         }}
+        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
+      />
+    );
+  }
+
+  if (!isYt && videoUrl && !videoFailed) {
+    const frameSrc = videoUrl.includes("#") ? videoUrl : `${videoUrl}#t=0.5`;
+    return (
+      <video
+        src={frameSrc}
+        preload="metadata"
+        muted
+        playsInline
+        className="w-full h-full object-cover"
+        onLoadedMetadata={e => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) onDuration?.(d);
+        }}
+        onError={() => setVideoFailed(true)}
         style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
       />
     );

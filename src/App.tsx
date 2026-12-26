@@ -32,9 +32,11 @@ import {
   saveCachedDuration,
   persistDurationToSupabase,
   fetchYouTubeDuration,
+  probeDirectVideoDuration,
   markDurationColumnMissing,
   isDurationColumnMissingError
 } from "./lib/durations";
+import { captureVideoThumbnailBlob } from "./lib/thumbnails";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -424,6 +426,7 @@ function FeedCard({
 
   const [dur, setDur] = useState<number>(knownDur);
   const [imgFailed, setImgFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
 
   const { src: cleanThumbSrc, fallback: cleanThumbFallback } = resolveCleanThumbnail(
     video.thumbnail_url,
@@ -433,6 +436,7 @@ function FeedCard({
 
   useEffect(() => {
     setImgFailed(false);
+    setVideoFailed(false);
     const nextDur = Number(video.duration || 0) > 0
       ? Math.round(Number(video.duration))
       : getCachedDuration(video.id, ytId);
@@ -510,6 +514,26 @@ function FeedCard({
                 setImgFailed(true);
               }
             }}
+          />
+        ) : !ytId && video.video_url && !videoFailed ? (
+          <video
+            src={video.video_url.includes("#") ? video.video_url : `${video.video_url}#t=0.5`}
+            preload="metadata"
+            muted
+            playsInline
+            className="w-full h-full object-cover"
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            onLoadedMetadata={e => {
+              const secs = Math.round(e.currentTarget.duration || 0);
+              if (Number.isFinite(secs) && secs > 0) {
+                setDur(secs);
+                saveCachedDuration(video.id, secs, ytId);
+                if (!(Number(video.duration || 0) > 0)) {
+                  void persistDurationToSupabase(video.id, secs);
+                }
+              }
+            }}
+            onError={() => setVideoFailed(true)}
           />
         ) : (
           <MivoThumbFallback title={video.title} />
@@ -1099,9 +1123,13 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
         ) : (
           <video
             ref={vid}
-            src={video.video_url}
+            src={
+              !video.thumbnail_url && video.video_url && !video.video_url.includes("#")
+                ? `${video.video_url}#t=0.5`
+                : video.video_url
+            }
             poster={video.thumbnail_url || undefined}
-            loop playsInline preload={preloadMode}
+            loop playsInline preload={video.thumbnail_url ? preloadMode : "metadata"}
             onClick={tap}
             onLoadedMetadata={e => {
               const d = e.currentTarget.duration;
@@ -1836,6 +1864,10 @@ export default function App() {
   const [videoPreview, setVideoPreview] = useState("");
   const [thumbFile, setThumbFile] = useState<File | null>(null);
   const [thumbPreview, setThumbPreview] = useState("");
+  const [autoThumbFile, setAutoThumbFile] = useState<File | null>(null);
+  const [autoThumbPreview, setAutoThumbPreview] = useState("");
+  const autoThumbReqRef = useRef(0);
+  const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   const [title, setTitle] = useState("");
   const [uploadDescription, setUploadDescription] = useState("");
   const [uploadVisibility, setUploadVisibility] = useState<"public" | "unlisted" | "private" | "schedule">("public");
@@ -2926,12 +2958,70 @@ export default function App() {
   };
 
   const clearVideo = () => {
+    autoThumbReqRef.current += 1;
     if (videoPreview) {
       try { URL.revokeObjectURL(videoPreview); } catch {}
     }
+    if (autoThumbPreview) {
+      try { URL.revokeObjectURL(autoThumbPreview); } catch {}
+    }
     setFile(null);
     setVideoPreview("");
+    setAutoThumbFile(null);
+    setAutoThumbPreview("");
     if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const onPickVideo = (selected: File | null) => {
+    clearVideo();
+    if (!selected) return;
+    if (!selected.type.startsWith("video/")) {
+      setUploadMsg("सही वीडियो फाइल चुनें (MP4 / WebM / MOV)।");
+      return;
+    }
+    if (selected.size > MAX_UPLOAD_BYTES) {
+      setUploadMsg("Direct upload max 20 MB allowed. For larger videos, paste a YouTube link instead.");
+      return;
+    }
+    setUploadMsg("");
+    setFile(selected);
+    const reqId = ++autoThumbReqRef.current;
+    try {
+      const objectUrl = URL.createObjectURL(selected);
+      setVideoPreview(objectUrl);
+      // Auto-detect vertical (9:16) vs horizontal (16:9) video orientation
+      const probe = document.createElement("video");
+      probe.preload = "metadata";
+      probe.muted = true;
+      probe.playsInline = true;
+      probe.onloadedmetadata = () => {
+        if (probe.videoWidth > 0 && probe.videoHeight > 0) {
+          setUploadKind(probe.videoHeight > probe.videoWidth ? "short" : "long");
+        }
+        probe.src = "";
+      };
+      probe.onerror = () => {
+        probe.src = "";
+      };
+      probe.src = objectUrl;
+    } catch {}
+
+    // Auto-capture a thumbnail frame at 1.0s for instant preview and upload
+    void captureVideoThumbnailBlob(selected, 1.0).then(captured => {
+      if (!captured || autoThumbReqRef.current !== reqId) return;
+      try {
+        const previewUrl = URL.createObjectURL(captured);
+        setAutoThumbFile(captured);
+        setAutoThumbPreview(prev => {
+          if (prev) {
+            try { URL.revokeObjectURL(prev); } catch {}
+          }
+          return previewUrl;
+        });
+      } catch {
+        setAutoThumbFile(captured);
+      }
+    });
   };
 
   const onChangeYoutubeUrl = (val: string) => {
@@ -3056,16 +3146,31 @@ export default function App() {
     if (!requireLogin()) return;
     if (!supabase) return;
 
-    const isYoutubeMode = true;
+    const isYoutubeMode = uploadSource === "youtube";
 
     if (!title.trim()) {
       setUploadMsg("पहले वीडियो का title लिखें।");
       return;
     }
 
-    if (!youtubeVideoId) {
-      setUploadMsg("नए वीडियो केवल YouTube या YouTube Shorts लिंक से publish किए जा सकते हैं। कृपया सही YouTube लिंक paste करें।");
-      return;
+    if (isYoutubeMode) {
+      if (!youtubeVideoId) {
+        setUploadMsg("कृपया सही YouTube या YouTube Shorts लिंक paste करें।");
+        return;
+      }
+    } else {
+      if (!file) {
+        setUploadMsg("पहले कोई वीडियो फाइल चुनें।");
+        return;
+      }
+      if (!file.type.startsWith("video/")) {
+        setUploadMsg("सही वीडियो फाइल चुनें (MP4 / WebM / MOV)।");
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setUploadMsg("Direct upload max 20 MB allowed. For larger videos, paste a YouTube link instead.");
+        return;
+      }
     }
 
     if (thumbFile) {
@@ -3080,58 +3185,126 @@ export default function App() {
     }
 
     setBusy(true);
-    setUploadProgress(30);
-    setUploadMsg("Publishing YouTube link...");
+    setUploadProgress(isYoutubeMode ? 30 : 2);
+    setUploadMsg(isYoutubeMode ? "Publishing YouTube link..." : "Uploading video...");
 
     let uploadedVideoPath: string | null = null;
     let uploadedThumbPath: string | null = null;
 
     try {
+      let finalVideoUrl = "";
       const isShortYt = uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl);
-      const finalVideoUrl = getYouTubeWatchUrl(youtubeVideoId, isShortYt);
-      let thumbnailUrl: string | null = getYouTubeThumbnailUrl(youtubeVideoId);
+      let thumbnailUrl: string | null = isYoutubeMode && youtubeVideoId ? getYouTubeThumbnailUrl(youtubeVideoId) : null;
 
-      if (thumbFile) {
-        setUploadMsg("Uploading thumbnail...");
-        const safeThumbName = thumbFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      if (isYoutubeMode && youtubeVideoId) {
+        finalVideoUrl = getYouTubeWatchUrl(youtubeVideoId, isShortYt);
+      } else if (file) {
+        const folder = uploadKind === "short" ? "shorts" : "long";
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const videoPath = `${userId}/${folder}/${Date.now()}-${safeName}`;
+
+        const { error: uploadError } = await uploadToStorageWithProgress(
+          "videos",
+          videoPath,
+          file,
+          file.type || "video/mp4",
+          pct => setUploadProgress(Math.max(2, Math.round(pct * 0.78)))
+        );
+
+        if (uploadError) {
+          setUploadProgress(0);
+          setUploadMsg("Video upload error: " + uploadError.message);
+          return;
+        }
+        uploadedVideoPath = videoPath;
+
+        const { data: videoPublicData } = supabase.storage
+          .from("videos")
+          .getPublicUrl(videoPath);
+        finalVideoUrl = videoPublicData.publicUrl;
+      }
+
+      // Use custom thumbnail if selected; otherwise auto-capture a frame at 1.0s for direct uploads
+      let thumbToUpload: File | null = thumbFile;
+      let isAutoThumb = false;
+      if (!thumbToUpload && !isYoutubeMode && file) {
+        setUploadMsg("Generating thumbnail...");
+        thumbToUpload = autoThumbFile || (await captureVideoThumbnailBlob(file, 1.0));
+        isAutoThumb = Boolean(thumbToUpload);
+      }
+
+      if (thumbToUpload) {
+        setUploadMsg(isAutoThumb ? "Uploading auto thumbnail..." : "Uploading thumbnail...");
+        const safeThumbName = thumbToUpload.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const thumbPath = `${userId}/thumbnails/${Date.now()}-${safeThumbName}`;
 
         const { error: thumbError } = await uploadToStorageWithProgress(
           "videos",
           thumbPath,
-          thumbFile,
-          thumbFile.type || "image/jpeg",
-          pct => setUploadProgress(60 + Math.round(pct * 0.34))
+          thumbToUpload,
+          thumbToUpload.type || "image/jpeg",
+          pct => setUploadProgress((isYoutubeMode ? 60 : 78) + Math.round(pct * (isYoutubeMode ? 0.34 : 0.16)))
         );
 
         if (thumbError) {
-          setUploadProgress(0);
-          setUploadMsg("Thumbnail upload error: " + thumbError.message);
-          return;
-        }
-        uploadedThumbPath = thumbPath;
+          if (!isAutoThumb) {
+            if (uploadedVideoPath) {
+              await supabase.storage.from("videos").remove([uploadedVideoPath]).catch(() => {});
+            }
+            setUploadProgress(0);
+            setUploadMsg("Thumbnail upload error: " + thumbError.message);
+            return;
+          }
+          // If auto-generated thumbnail upload fails transiently, still publish video (#t=0.5 fallback renders a frame)
+        } else {
+          uploadedThumbPath = thumbPath;
 
-        const { data: thumbPublicData } = supabase.storage
-          .from("videos")
-          .getPublicUrl(thumbPath);
-        thumbnailUrl = thumbPublicData.publicUrl;
+          const { data: thumbPublicData } = supabase.storage
+            .from("videos")
+            .getPublicUrl(thumbPath);
+          thumbnailUrl = thumbPublicData.publicUrl;
+        }
       }
 
       setUploadProgress(96);
       setUploadMsg("Saving video...");
 
-      const isShortUpload = isShortYt;
+      let isShortUpload = isYoutubeMode ? isShortYt : uploadKind === "short";
       let detectedDurationSec = 0;
-      const ytIdForDur = extractYouTubeVideoId(finalVideoUrl);
-      if (ytIdForDur) {
+      if (!isYoutubeMode && file) {
         try {
-          const secs = await fetchYouTubeDuration(ytIdForDur);
-          if (Number.isFinite(secs) && secs > 0) {
-            detectedDurationSec = Math.round(secs);
-            saveCachedDuration("", detectedDurationSec, ytIdForDur);
+          const dur = await readDuration(file);
+          if (Number.isFinite(dur) && dur > 0) {
+            detectedDurationSec = Math.round(dur);
+          }
+          if (isShortUpload && dur > 60) {
+            isShortUpload = false;
           }
         } catch {
-          // Optional metadata lookup; continue publishing even if unavailable
+          // If local file metadata could not be read, try probing the uploaded URL below
+        }
+        if (detectedDurationSec <= 0 && finalVideoUrl) {
+          try {
+            const probed = await probeDirectVideoDuration(finalVideoUrl);
+            if (Number.isFinite(probed) && probed > 0) {
+              detectedDurationSec = Math.round(probed);
+            }
+          } catch {
+            // Optional fallback; continue publishing cleanly
+          }
+        }
+      } else {
+        const ytIdForDur = extractYouTubeVideoId(finalVideoUrl);
+        if (ytIdForDur) {
+          try {
+            const secs = await fetchYouTubeDuration(ytIdForDur);
+            if (Number.isFinite(secs) && secs > 0) {
+              detectedDurationSec = Math.round(secs);
+              saveCachedDuration("", detectedDurationSec, ytIdForDur);
+            }
+          } catch {
+            // Optional metadata lookup; continue publishing even if unavailable
+          }
         }
       }
 
@@ -6912,21 +7085,59 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* YouTube-link-only publishing notice */}
+                {/* Source mode switcher */}
                 <div
                   style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 8,
                     marginBottom: 14,
                     background: "#F5F3FF",
-                    padding: "9px 12px",
+                    padding: 4,
                     borderRadius: 12,
-                    border: "1px solid #DDD6FE",
-                    color: "#4C1D95",
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    lineHeight: 1.45
+                    border: "1px solid #DDD6FE"
                   }}
                 >
-                  YouTube Link Only — नए वीडियो केवल YouTube या YouTube Shorts लिंक से publish किए जाते हैं।
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setUploadSource("youtube");
+                      setUploadMsg("");
+                    }}
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: 9,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      border: 0,
+                      cursor: "pointer",
+                      background: uploadSource === "youtube" ? "#6D28D9" : "transparent",
+                      color: uploadSource === "youtube" ? "#ffffff" : "#5B21B6"
+                    }}
+                  >
+                    Import Video Link
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setUploadSource("file");
+                      setUploadMsg("");
+                    }}
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: 9,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      border: 0,
+                      cursor: "pointer",
+                      background: uploadSource === "file" ? "#6D28D9" : "transparent",
+                      color: uploadSource === "file" ? "#ffffff" : "#5B21B6"
+                    }}
+                  >
+                    Upload File (Max 20 MB)
+                  </button>
                 </div>
 
                 {/* Hidden gallery picker for Change Thumbnail button */}
@@ -6943,7 +7154,9 @@ export default function App() {
                 {(() => {
                   const isShortPreview = uploadKind === "short";
                   const previewImg =
-                    thumbPreview || (uploadSource === "youtube" && youtubeVideoId ? youtubeAutoThumb : "");
+                    thumbPreview ||
+                    (uploadSource === "file" ? autoThumbPreview : "") ||
+                    (uploadSource === "youtube" && youtubeVideoId ? youtubeAutoThumb : "");
                   const showFileFrame =
                     !previewImg && uploadSource === "file" && Boolean(videoPreview);
                   const creatorInfo = userId ? profileInfoOf(userId) : null;
@@ -7223,27 +7436,62 @@ export default function App() {
                   );
                 })()}
 
-                <div style={{ marginBottom: 14 }}>
-                  <label style={{ display: "block", fontSize: 13, color: "#4C1D95", fontWeight: 600, marginBottom: 6 }}>
-                    YouTube Video / Shorts Link
-                  </label>
-                  <input
-                    type="url"
-                    disabled={busy}
-                    style={{ ...input, marginTop: 0 }}
-                    placeholder="https://youtube.com/watch?v=... or https://youtube.com/shorts/..."
-                    value={youtubeUrl}
-                    onChange={e => onChangeYoutubeUrl(e.target.value)}
-                  />
-                  <p style={{ color: "#6B7280", fontSize: 11.5, margin: "6px 0 0" }}>
-                    YouTube या YouTube Shorts लिंक paste करके तुरंत preview और publish करें।
-                  </p>
-                  {youtubeUrl.trim() && !youtubeVideoId && (
-                    <p style={{ color: "#B91C1C", fontSize: 12, margin: "6px 0 0" }}>
-                      Could not detect a valid video ID from this link.
+                {uploadSource === "youtube" ? (
+                  <div style={{ marginBottom: 14 }}>
+                    <label style={{ display: "block", fontSize: 13, color: "#4C1D95", fontWeight: 600, marginBottom: 6 }}>
+                      YouTube Video / Shorts Link
+                    </label>
+                    <input
+                      type="url"
+                      disabled={busy}
+                      style={{ ...input, marginTop: 0 }}
+                      placeholder="https://youtube.com/watch?v=... or https://youtube.com/shorts/..."
+                      value={youtubeUrl}
+                      onChange={e => onChangeYoutubeUrl(e.target.value)}
+                    />
+                    <p style={{ color: "#6B7280", fontSize: 11.5, margin: "6px 0 0" }}>
+                      YouTube या YouTube Shorts लिंक paste करके तुरंत preview और publish करें।
                     </p>
-                  )}
-                </div>
+                    {youtubeUrl.trim() && !youtubeVideoId && (
+                      <p style={{ color: "#B91C1C", fontSize: 12, margin: "6px 0 0" }}>
+                        Could not detect a valid video ID from this link.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ marginBottom: 14 }}>
+                    <label style={{ display: "block", fontSize: 13, color: "#4C1D95", fontWeight: 600, marginBottom: 6 }}>
+                      Video File (MP4 / WebM / MOV, max 20 MB)
+                    </label>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="video/*"
+                      disabled={busy}
+                      style={{ width: "100%", color: "#0F0F0F", fontSize: 13 }}
+                      onChange={e => onPickVideo(e.target.files?.[0] || null)}
+                    />
+                    <p style={{ color: "#6B7280", fontSize: 11.5, margin: "6px 0 0" }}>
+                      A thumbnail is automatically captured at 1.0s. Tap &quot;Change Thumbnail&quot; above to pick a custom cover.
+                    </p>
+                    {file && (
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
+                        <p style={{ color: "#5B21B6", fontSize: 12, fontWeight: 600, margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)
+                        </p>
+                        {!busy && (
+                          <button
+                            type="button"
+                            onClick={clearVideo}
+                            style={{ background: "none", border: 0, color: "#B91C1C", fontSize: 12, fontWeight: 600, cursor: "pointer", flex: "none" }}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
                   <input
@@ -8708,8 +8956,8 @@ export default function App() {
                 <ShortsIcon size={20} />
               </span>
               <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-                <span style={{ fontWeight: 600 }}>Add a Short</span>
-                <span style={{ fontSize: 12, color: "#6B7280" }}>YouTube Shorts link (9:16)</span>
+                <span style={{ fontWeight: 600 }}>Create a Short</span>
+                <span style={{ fontSize: 12, color: "#6B7280" }}>9:16 video upload or YouTube Shorts link</span>
               </span>
             </button>
 
@@ -8725,8 +8973,8 @@ export default function App() {
                 </svg>
               </span>
               <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-                <span style={{ fontWeight: 600 }}>Add a Video</span>
-                <span style={{ fontSize: 12, color: "#6B7280" }}>YouTube video link (16:9)</span>
+                <span style={{ fontWeight: 600 }}>Upload a Video</span>
+                <span style={{ fontSize: 12, color: "#6B7280" }}>16:9 video upload or YouTube link</span>
               </span>
             </button>
 

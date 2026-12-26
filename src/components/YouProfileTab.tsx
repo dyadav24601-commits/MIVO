@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import type { ChannelVideo } from "./ChannelProfile";
-import { resolveCleanThumbnail } from "../lib/youtube";
 import { MicIcon } from "./VoiceSearchModal";
 import { SmartCardThumb } from "./VideoThumbFallback";
 
@@ -43,11 +42,6 @@ type Props = {
 function cleanInitial(name: string): string {
   const s = (name || "").trim().replace(/^@+/, "");
   return s ? s.charAt(0).toUpperCase() : "U";
-}
-
-function resolveThumb(v: ChannelVideo | undefined): string | null {
-  if (!v) return null;
-  return resolveCleanThumbnail(v.thumbnail_url, v.video_url).src;
 }
 
 function VideoThumb({
@@ -170,10 +164,6 @@ export default function YouProfileTab({
       onOpenVideo(v);
     }
   };
-
-  const firstLikedShortThumb = resolveThumb(likedShorts[0]);
-  const firstWatchLaterThumb = resolveThumb(watchLaterVideos[0]);
-  const firstUploadThumb = resolveThumb(myUploads[0]);
 
   const safeSubs = Math.max(0, Math.floor(subscriberCount || 0));
   const levelLabel = safeSubs >= 100 ? "Level 2 • Partner Ready" : `Level 1 • ${fmt(safeSubs)}/100 Subs`;
@@ -660,8 +650,8 @@ export default function YouProfileTab({
               border: "1px solid rgba(124, 58, 237, 0.3)"
             }}
           >
-            {firstWatchLaterThumb ? (
-              <img src={firstWatchLaterThumb} alt="Saved Videos" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            {watchLaterVideos[0] ? (
+              <VideoThumb video={watchLaterVideos[0]} alt="Saved Videos" compact />
             ) : (
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
@@ -705,8 +695,8 @@ export default function YouProfileTab({
               border: "1px solid rgba(124, 58, 237, 0.3)"
             }}
           >
-            {firstLikedShortThumb ? (
-              <img src={firstLikedShortThumb} alt="Liked Shorts" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            {likedShorts[0] ? (
+              <VideoThumb video={likedShorts[0]} alt="Liked Shorts" compact />
             ) : (
               <svg viewBox="0 0 24 24" width="20" height="20" fill="#a78bfa">
                 <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
@@ -778,8 +768,8 @@ export default function YouProfileTab({
               border: "1px solid rgba(124, 58, 237, 0.3)"
             }}
           >
-            {firstUploadThumb ? (
-              <img src={firstUploadThumb} alt="My Uploads" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            {myUploads[0] ? (
+              <VideoThumb video={myUploads[0]} alt="My Uploads" compact />
             ) : (
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#5B21B6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
