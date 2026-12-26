@@ -7691,12 +7691,26 @@ export default function App() {
                               style={{
                                 fontSize: 12,
                                 color: "#6B7280",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis"
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 4,
+                                minWidth: 0
                               }}
                             >
-                              {creator.handle} · {fmtCount(channelSubCount, "subscriber", "subscribers")}
+                              <span
+                                style={{
+                                  minWidth: 0,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                {creator.handle}
+                              </span>
+                              <span style={{ flex: "none" }}>·</span>
+                              <span style={{ flex: "none", whiteSpace: "nowrap" }}>
+                                {fmtCount(channelSubCount, "subscriber", "subscribers")}
+                              </span>
                             </div>
                           </div>
                         </button>

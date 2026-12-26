@@ -1060,7 +1060,6 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               src={src}
               poster={resolvedPoster || poster}
               playsInline
-              controls
               autoPlay={autoPlay}
               loop={loopVideo}
               preload="auto"
