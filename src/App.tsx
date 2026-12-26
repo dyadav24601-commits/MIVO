@@ -88,6 +88,7 @@ type Video = {
   allow_download?: boolean | null;
   visibility?: string | null;
   scheduled_at?: string | null;
+  duration?: number | null;
 };
 
 type Comment = {
@@ -167,6 +168,57 @@ const fmtTime = (s: number) => {
   const m = Math.floor(s / 60);
   const sec = Math.floor(s % 60);
   return m + ":" + (sec < 10 ? "0" : "") + sec;
+};
+
+const fmtCount = (n: number | null | undefined, singular: string, plural: string) => {
+  const num = Number(n || 0);
+  return `${fmt(num)} ${num === 1 ? singular : plural}`;
+};
+
+const DURATION_CACHE_KEY = "mivo_video_durations_v1";
+const ytDurationRequested = new Set<string>();
+const dbDurationAttempted = new Set<string>();
+let durationDbColumnMissing = false;
+
+const loadCachedDurations = (): Record<string, number> => {
+  try {
+    const raw = localStorage.getItem(DURATION_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+};
+
+const cachedDurations: Record<string, number> = loadCachedDurations();
+
+const saveCachedDuration = (videoId: string, seconds: number) => {
+  const rounded = Math.round(seconds);
+  if (!videoId || !Number.isFinite(rounded) || rounded <= 0) return;
+  if (cachedDurations[videoId] === rounded) return;
+  cachedDurations[videoId] = rounded;
+  try {
+    localStorage.setItem(DURATION_CACHE_KEY, JSON.stringify(cachedDurations));
+  } catch {}
+};
+
+const persistDurationToSupabase = async (videoId: string, seconds: number) => {
+  const rounded = Math.round(seconds);
+  if (!supabase || durationDbColumnMissing || !videoId || !Number.isFinite(rounded) || rounded <= 0) return;
+  if (dbDurationAttempted.has(videoId)) return;
+  dbDurationAttempted.add(videoId);
+  try {
+    const { error } = await supabase
+      .from("videos")
+      .update({ duration: rounded })
+      .eq("id", videoId);
+    if (error && /duration/i.test(error.message) && /(column|schema cache|does not exist)/i.test(error.message)) {
+      durationDbColumnMissing = true;
+    }
+  } catch {
+    // Ignore silently (e.g. RLS or offline)
+  }
 };
 
 const hash = (s: string) => {
@@ -290,12 +342,17 @@ const initialOf = (name?: string | null, id = "u") => {
 
 const Avatar = ({ id, name, avatarUrl, size = 36 }:
   { id: string; name?: string | null; avatarUrl?: string | null; size?: number }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
   const label = initialOf(name, id);
-  if (avatarUrl) {
+  if (avatarUrl && !imgFailed) {
     return (
       <img
         src={avatarUrl}
         alt={name || label}
+        onError={() => setImgFailed(true)}
         style={{
           width: size, height: size, borderRadius: "50%",
           objectFit: "cover", flex: "none", display: "block"
@@ -322,7 +379,6 @@ function FeedCard({
   onChannel,
   onMore,
   onAnalytics,
-  alwaysReadDuration,
   displayName,
   avatarUrl,
   eager
@@ -340,7 +396,11 @@ function FeedCard({
   const boxRef = useRef<HTMLDivElement>(null);
   const impressedRef = useRef(false);
 
-  const [dur, setDur] = useState(0);
+  const knownDur = Number(video.duration || 0) > 0
+    ? Math.round(Number(video.duration))
+    : cachedDurations[video.id] || 0;
+
+  const [dur, setDur] = useState<number>(knownDur);
   const [autoThumb, setAutoThumb] = useState<string>("");
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -353,7 +413,41 @@ function FeedCard({
 
   useEffect(() => {
     setImgFailed(false);
-  }, [video.id, video.thumbnail_url, video.video_url]);
+    const nextDur = Number(video.duration || 0) > 0
+      ? Math.round(Number(video.duration))
+      : cachedDurations[video.id] || 0;
+    if (nextDur > 0) setDur(nextDur);
+  }, [video.id, video.thumbnail_url, video.video_url, video.duration]);
+
+  const recordDuration = (rawSeconds: number) => {
+    const secs = Math.round(rawSeconds);
+    if (!Number.isFinite(secs) || secs <= 0) return;
+    setDur(secs);
+    saveCachedDuration(video.id, secs);
+    if (!(Number(video.duration || 0) > 0)) {
+      void persistDurationToSupabase(video.id, secs);
+    }
+  };
+
+  // Backfill YouTube video duration automatically when missing
+  useEffect(() => {
+    if (!ytId || dur > 0 || ytDurationRequested.has(ytId)) return;
+    ytDurationRequested.add(ytId);
+    let cancelled = false;
+    fetch(`/api/video-duration?id=${encodeURIComponent(ytId)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (cancelled) return;
+        const secs = Number(data?.duration || 0);
+        if (Number.isFinite(secs) && secs > 0) {
+          recordDuration(secs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [ytId, dur, video.id]);
 
   const captureFirstFrame = (v: HTMLVideoElement) => {
     if (video.thumbnail_url || ytId || autoThumb) return;
@@ -428,7 +522,7 @@ function FeedCard({
                 }
               }}
             />
-            {alwaysReadDuration && !ytId && (
+            {!ytId && dur <= 0 && (
               <video
                 src={video.video_url}
                 preload="metadata"
@@ -436,7 +530,7 @@ function FeedCard({
                 playsInline
                 aria-hidden="true"
                 style={{ display: "none" }}
-                onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
+                onLoadedMetadata={e => recordDuration(e.currentTarget.duration || 0)}
               />
             )}
           </>
@@ -448,7 +542,7 @@ function FeedCard({
             playsInline
             muted
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-            onLoadedMetadata={e => setDur(e.currentTarget.duration || 0)}
+            onLoadedMetadata={e => recordDuration(e.currentTarget.duration || 0)}
             onLoadedData={e => captureFirstFrame(e.currentTarget)}
             onSeeked={e => captureFirstFrame(e.currentTarget)}
             onError={() => setImgFailed(true)}
@@ -456,7 +550,7 @@ function FeedCard({
         ) : (
           <MivoThumbFallback title={video.title} />
         )}
-        {!ytId && dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
+        {dur > 0 && <span className="dur">{fmtTime(dur)}</span>}
       </div>
       <div className="feedrow">
         <button
@@ -481,7 +575,7 @@ function FeedCard({
             >
               {displayName || channelNameOf(video)}
             </span>
-            {" · "}{fmt(video.views || 0)} views · {timeAgo(video.created_at)}
+            {" · "}{fmtCount(video.views, "view", "views")} · {timeAgo(video.created_at)}
           </div>
         </div>
         {onMore && (
@@ -648,7 +742,7 @@ function Shelf({ shorts, onOpen, onViewAll, onMore, title = "MIVO Shorts" }: {
             <div className="shelftitle">
               <div className="shelftitle-text">{v.title}</div>
               <div className="shelftitle-views">
-                {fmt(v.views || 0)} views
+                {fmtCount(v.views, "view", "views")}
               </div>
             </div>
           </div>
@@ -734,7 +828,7 @@ function HomeCommunityPostCard({
         </div>
       )}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5, color: "#5B21B6", fontWeight: 600 }}>
-        <span>♥ {fmt(post.likes_count || 0)} likes</span>
+        <span>♥ {fmtCount(post.likes_count, "like", "likes")}</span>
         <button
           type="button"
           onClick={onOpenChannel}
@@ -1555,7 +1649,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
                   {activeVideo.title}
                 </div>
                 <div style={{ fontSize: 12.5, color: "#a1a1aa", marginTop: 4 }}>
-                  {channelNameOf(activeVideo)} · {fmt(activeVideo.views || 0)} views · {timeAgo(activeVideo.created_at)}
+                  {channelNameOf(activeVideo)} · {fmtCount(activeVideo.views, "view", "views")} · {timeAgo(activeVideo.created_at)}
                   {activeVideo.category ? ` · ${activeVideo.category}` : ""}
                 </div>
                 <p style={{ fontSize: 14, color: "#e4e4e7", lineHeight: 1.55, marginTop: 12 }}>
@@ -2793,14 +2887,34 @@ export default function App() {
       let isShortUpload = isYoutubeMode
         ? uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl)
         : uploadKind === "short";
-      if (!isYoutubeMode && isShortUpload && file) {
+      let detectedDurationSec = 0;
+      if (!isYoutubeMode && file) {
         try {
           const dur = await readDuration(file);
-          if (dur > 60) {
+          if (Number.isFinite(dur) && dur > 0) {
+            detectedDurationSec = Math.round(dur);
+          }
+          if (isShortUpload && dur > 60) {
             isShortUpload = false;
           }
         } catch {
           // If metadata cannot be read, keep user's selected format
+        }
+      } else if (isYoutubeMode) {
+        const ytIdForDur = extractYouTubeVideoId(finalVideoUrl);
+        if (ytIdForDur) {
+          try {
+            const durRes = await fetch(`/api/video-duration?id=${encodeURIComponent(ytIdForDur)}`);
+            if (durRes.ok) {
+              const durJson = await durRes.json();
+              const secs = Number(durJson?.duration || 0);
+              if (Number.isFinite(secs) && secs > 0) {
+                detectedDurationSec = Math.round(secs);
+              }
+            }
+          } catch {
+            // Optional metadata lookup; continue publishing even if unavailable
+          }
         }
       }
 
@@ -2830,13 +2944,29 @@ export default function App() {
       };
 
       const persistedVisibility = uploadVisibility === "schedule" ? "scheduled" : uploadVisibility;
-      const fullPayload = {
+      const withOptionalFields = {
         ...basePayload,
         visibility: persistedVisibility,
-        ...(scheduledIso ? { scheduled_at: scheduledIso } : {})
+        ...(scheduledIso ? { scheduled_at: scheduledIso } : {}),
+        ...(detectedDurationSec > 0 ? { duration: detectedDurationSec } : {})
       };
 
-      let { error } = await supabase.from("videos").insert(fullPayload);
+      let { error } = await supabase.from("videos").insert(withOptionalFields);
+
+      // Safe fallback if public.videos does not yet have a `duration` column
+      if (
+        error &&
+        /duration/i.test(error.message) &&
+        /(column|schema cache|does not exist)/i.test(error.message)
+      ) {
+        durationDbColumnMissing = true;
+        const retryNoDur = await supabase.from("videos").insert({
+          ...basePayload,
+          visibility: persistedVisibility,
+          ...(scheduledIso ? { scheduled_at: scheduledIso } : {})
+        });
+        error = retryNoDur.error;
+      }
 
       // Safe fallback if public.videos does not yet have a `scheduled_at` column
       if (
@@ -3536,6 +3666,14 @@ export default function App() {
       }
 
       if (dur > 0) {
+        const roundedDur = Math.round(dur);
+        if (roundedDur > 0 && cachedDurations[vidId] !== roundedDur) {
+          saveCachedDuration(vidId, roundedDur);
+          void persistDurationToSupabase(vidId, roundedDur);
+          setVideos(prev =>
+            prev.map(v => (v.id === vidId && !(Number(v.duration || 0) > 0) ? { ...v, duration: roundedDur } : v))
+          );
+        }
         const b = Math.min(9, Math.max(0, Math.floor((cur / dur) * 10)));
         if (!seenBuckets.has(b)) {
           seenBuckets.add(b);
@@ -4626,7 +4764,7 @@ export default function App() {
         }
         .sheet {
           position:fixed; left:0; right:0; bottom:0;
-          height:65vh; background:#1c1c1c; z-index:40;
+          height:65vh; background:#1c1c1c; color:#ffffff; z-index:40;
           border-radius:16px 16px 0 0; padding:14px;
           display:flex; flex-direction:column;
         }
@@ -5127,12 +5265,14 @@ export default function App() {
         .sheet {
           position:fixed; left:0; right:0; bottom:0;
           height:68vh; max-height:600px;
-          background:#1c1c24; z-index:50;
+          background:#1c1c24; color:#ffffff; z-index:50;
           border-radius:18px 18px 0 0;
           padding:8px 14px calc(14px + env(safe-area-inset-bottom, 0px));
           display:flex; flex-direction:column;
           border-top:1px solid #303042;
         }
+        .sheet .ch-link { color:#e4e4e7; }
+        .sheet .ch-link:hover { color:#c4b5fd; }
         /* Settings sheet never clipped on small screens */
         .yt-sheet {
           max-height:82dvh;
@@ -7161,8 +7301,8 @@ export default function App() {
                     <>
                       <div className="watch-meta-line">
                         <span className="watch-meta-text">
-                          {fmt(playing.views || 0)} views
-                          {" · "}{fmt(likeCount)} likes
+                          {fmtCount(playing.views, "view", "views")}
+                          {" · "}{fmtCount(likeCount, "like", "likes")}
                           {" · "}{timeAgo(playing.created_at)}
                         </span>
                         <button
@@ -7194,7 +7334,7 @@ export default function App() {
                             background: "none",
                             border: 0,
                             padding: 0,
-                            color: "#fff",
+                            color: "#0f0f0f",
                             cursor: "pointer",
                             minWidth: 0,
                             flex: 1,
@@ -7213,7 +7353,7 @@ export default function App() {
                               style={{
                                 fontSize: 15,
                                 fontWeight: 700,
-                                color: "#fff",
+                                color: "#0f0f0f",
                                 whiteSpace: "nowrap",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis"
@@ -7224,13 +7364,13 @@ export default function App() {
                             <div
                               style={{
                                 fontSize: 12,
-                                color: "#a1a1aa",
+                                color: "#6B7280",
                                 whiteSpace: "nowrap",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis"
                               }}
                             >
-                              {creator.handle} · {fmt(channelSubCount)} subscribers
+                              {creator.handle} · {fmtCount(channelSubCount, "subscriber", "subscribers")}
                             </div>
                           </div>
                         </button>
@@ -7253,9 +7393,9 @@ export default function App() {
                 {watchMoreOpen && (
                   <div className="watch-desc-box">
                     <div className="watch-desc-stats">
-                      <span>{fmt(playing.views || 0)} views</span>
-                      <span>{fmt(likeCount)} likes</span>
-                      <span>{fmt(channelSubCount)} subscribers</span>
+                      <span>{fmtCount(playing.views, "view", "views")}</span>
+                      <span>{fmtCount(likeCount, "like", "likes")}</span>
+                      <span>{fmtCount(channelSubCount, "subscriber", "subscribers")}</span>
                       {playing.category && <span>#{playing.category}</span>}
                     </div>
                     {playing.description ? (
@@ -7390,19 +7530,35 @@ export default function App() {
                     <span style={{ color: "#606060", fontSize: 13 }}>Tap to open ›</span>
                   </div>
                   <div className="comments-preview-body">
-                    {comments.length > 0 ? (
-                      <>
-                        <Avatar id={comments[0].user_id} size={24} />
-                        <span className="comments-preview-text">{comments[0].content}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Avatar id={userId || "guest"} size={24} />
-                        <span className="comments-preview-text" style={{ color: "#606060" }}>
-                          Add a comment...
-                        </span>
-                      </>
-                    )}
+                    {comments.length > 0 ? (() => {
+                      const firstCommenter = profileInfoOf(comments[0].user_id);
+                      return (
+                        <>
+                          <Avatar
+                            id={comments[0].user_id}
+                            name={firstCommenter.name}
+                            avatarUrl={firstCommenter.avatarUrl || undefined}
+                            size={24}
+                          />
+                          <span className="comments-preview-text">{comments[0].content}</span>
+                        </>
+                      );
+                    })() : (() => {
+                      const me = userId ? profileInfoOf(userId) : null;
+                      return (
+                        <>
+                          <Avatar
+                            id={userId || "guest"}
+                            name={me ? me.name : "Guest"}
+                            avatarUrl={me?.avatarUrl || undefined}
+                            size={24}
+                          />
+                          <span className="comments-preview-text" style={{ color: "#606060" }}>
+                            Add a comment...
+                          </span>
+                        </>
+                      );
+                    })()}
                   </div>
                 </button>
               </div>
@@ -7532,7 +7688,7 @@ export default function App() {
                                     {v.title}
                                   </div>
                                   <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
-                                    {v.is_short ? "Short" : "Video"} · {fmt(v.views || 0)} views
+                                    {v.is_short ? "Short" : "Video"} · {fmtCount(v.views, "view", "views")}
                                   </div>
                                 </div>
                                 <button
@@ -7970,18 +8126,18 @@ export default function App() {
 
       {showComments && (playing || shortsOpen) && (
         <div className="sheet-backdrop" onClick={() => setShowComments(false)}>
-          <div className="sheet" onClick={e => e.stopPropagation()}>
-            <div className="sheet-handle" />
+          <div className="sheet" style={{ background: "#1c1c24", color: "#FFFFFF" }} onClick={e => e.stopPropagation()}>
+            <div className="sheet-handle" style={{ background: "#52526B" }} />
             <div style={{
               display: "flex", justifyContent: "space-between",
               alignItems: "center", paddingBottom: 10,
-              borderBottom: "1px solid #2b2b38"
+              borderBottom: "1px solid #303042"
             }}>
-              <strong style={{ fontSize: 16 }}>
-                Comments <span style={{ color: "#a78bfa", fontSize: 14 }}>{comments.length}</span>
+              <strong style={{ fontSize: 16, color: "#FFFFFF" }}>
+                Comments <span style={{ color: "#C4B5FD", fontSize: 14 }}>{comments.length}</span>
               </strong>
               <button
-                style={{ background: "none", border: 0, color: "#4C1D95", fontSize: 22 }}
+                style={{ background: "none", border: 0, color: "#FFFFFF", fontSize: 22 }}
                 onClick={() => setShowComments(false)}>
                 ✕
               </button>
@@ -7989,59 +8145,63 @@ export default function App() {
 
             <div style={{ flex: 1, overflowY: "auto", paddingTop: 6 }}>
               {comments.length === 0 && (
-                <p style={{ color: "#9ca3af", fontSize: 14, textAlign: "center", paddingTop: 24 }}>
+                <p style={{ color: "#D1D5DB", fontSize: 14, textAlign: "center", paddingTop: 24 }}>
                   अभी कोई Comment नहीं है। पहला Comment लिखें!
                 </p>
               )}
-              {comments.map(comment => (
-                <div key={comment.id} style={{
-                  display: "flex", gap: 10, padding: "10px 0",
-                  borderBottom: "1px solid #252532"
-                }}>
-                  <button
-                    type="button"
-                    className="avatar-btn"
-                    style={{ alignSelf: "flex-start", marginTop: 2 }}
-                    onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
-                  >
-                    <Avatar
-                      id={comment.user_id}
-                      name={profileInfoOf(comment.user_id).name}
-                      avatarUrl={profileInfoOf(comment.user_id).avatarUrl}
-                      size={32}
-                    />
-                  </button>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12, color: "#a1a1aa" }}>
-                      <span
-                        className="ch-link"
-                        onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
-                      >
-                        {profileInfoOf(comment.user_id).name}
-                      </span>
-                      {" · "}{timeAgo(comment.created_at)}
+              {comments.map(comment => {
+                const cProfile = profileInfoOf(comment.user_id);
+                return (
+                  <div key={comment.id} style={{
+                    display: "flex", gap: 10, padding: "10px 0",
+                    borderBottom: "1px solid #2E2E3E"
+                  }}>
+                    <button
+                      type="button"
+                      className="avatar-btn"
+                      style={{ alignSelf: "flex-start", marginTop: 2 }}
+                      onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
+                    >
+                      <Avatar
+                        id={comment.user_id}
+                        name={cProfile.name}
+                        avatarUrl={cProfile.avatarUrl || undefined}
+                        size={32}
+                      />
+                    </button>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12, color: "#A1A1AA" }}>
+                        <span
+                          className="ch-link"
+                          style={{ color: "#E4E4E7", fontWeight: 600 }}
+                          onClick={() => openChannel({ user_id: comment.user_id, channel_name: null })}
+                        >
+                          {cProfile.name}
+                        </span>
+                        {" · "}{timeAgo(comment.created_at)}
+                      </div>
+                      <div style={{ margin: "4px 0", fontSize: 14, lineHeight: 1.45, color: "#FFFFFF", wordBreak: "break-word" }}>
+                        {comment.content}
+                      </div>
+                      {comment.user_id === userId && (
+                        <button
+                          style={{ background: "none", border: 0, color: "#FCA5A5", padding: 0, fontSize: 12.5 }}
+                          onClick={() => deleteComment(comment.id)}>
+                          Delete
+                        </button>
+                      )}
                     </div>
-                    <div style={{ margin: "4px 0", fontSize: 14, lineHeight: 1.4 }}>
-                      {comment.content}
-                    </div>
-                    {comment.user_id === userId && (
-                      <button
-                        style={{ background: "none", border: 0, color: "#f87171", padding: 0, fontSize: 12.5 }}
-                        onClick={() => deleteComment(comment.id)}>
-                        Delete
-                      </button>
-                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div style={{
               display: "flex", gap: 8, paddingTop: 10,
-              borderTop: "1px solid #2b2b38"
+              borderTop: "1px solid #303042"
             }}>
               <input
-                style={{ ...input, marginTop: 0, background: "#F5F3FF", border: "1px solid #DDD6FE", color: "#0F0F0F", borderRadius: 22, padding: "10px 14px" }}
+                style={{ ...input, marginTop: 0, background: "#2A2A36", border: "1px solid #4B4B62", color: "#FFFFFF", borderRadius: 22, padding: "10px 14px" }}
                 placeholder="Add a comment..."
                 value={commentText}
                 onChange={e => setCommentText(e.target.value)}

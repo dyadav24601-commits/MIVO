@@ -92,7 +92,7 @@ function ChannelVideoCard({
         <div className="ch-vtext" onClick={onOpen}>
           <div className="ch-vtitle">{video.title}</div>
           <div className="ch-vsub">
-            {fmt(video.views || 0)} views · {timeAgo(video.created_at)}
+            {fmt(video.views || 0)} {Number(video.views || 0) === 1 ? "view" : "views"} · {timeAgo(video.created_at)}
           </div>
         </div>
         {actionLabel && onAction && (
@@ -618,7 +618,7 @@ export default function ChannelProfile({
           <div className="ch-meta">
             <span>{handle}</span>
             <span>·</span>
-            <span>{fmt(subCount)} subscribers</span>
+            <span>{fmt(subCount)} {Number(subCount) === 1 ? "subscriber" : "subscribers"}</span>
             <span>·</span>
             <span>{channelVideos.length} videos</span>
           </div>
@@ -834,7 +834,7 @@ export default function ChannelProfile({
                   />
                   <div className="shelftitle">
                     <div className="shelf-name">{v.title}</div>
-                    <div className="shelf-views">{fmt(v.views || 0)} views</div>
+                    <div className="shelf-views">{fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}</div>
                   </div>
                 </div>
             ))
@@ -1226,7 +1226,7 @@ export default function ChannelProfile({
                       {v.title}
                     </div>
                     <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
-                      {isEffectiveShort(v) ? "Short" : "Long video"} · {fmt(v.views || 0)} views · {timeAgo(v.created_at)}
+                      {isEffectiveShort(v) ? "Short" : "Long video"} · {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"} · {timeAgo(v.created_at)}
                     </div>
                   </div>
                   {onAnalytics && (

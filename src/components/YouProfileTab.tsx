@@ -408,7 +408,7 @@ export default function YouProfileTab({
             {displayHandle}
           </div>
           <div style={{ fontSize: 12.5, color: "#6B7280", marginTop: 3 }}>
-            {fmt(safeSubs)} {safeSubs === 1 ? "Subscriber" : "Subscribers"} · {myUploads.length} {myUploads.length === 1 ? "Upload" : "Uploads"}
+            {fmt(safeSubs)} {safeSubs === 1 ? "subscriber" : "subscribers"} · {myUploads.length} {myUploads.length === 1 ? "Upload" : "Uploads"}
           </div>
         </div>
       </div>
@@ -715,7 +715,7 @@ export default function YouProfileTab({
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14.5, fontWeight: 700 }}>Liked Shorts</div>
             <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
-              {likedShorts.length} {likedShorts.length === 1 ? "Short" : "Shorts"} · {likedVideos.length} total likes
+              {likedShorts.length} {likedShorts.length === 1 ? "Short" : "Shorts"} · {likedVideos.length} total {likedVideos.length === 1 ? "like" : "likes"}
             </div>
           </div>
           <span style={{ color: "#5B21B6", fontSize: 18 }}>
@@ -817,7 +817,7 @@ export default function YouProfileTab({
                       {v.title}
                     </div>
                     <div style={{ fontSize: 11, color: "#6B7280" }}>
-                      {v.is_short ? "Short" : "Video"} · {fmt(v.views || 0)} views
+                      {v.is_short ? "Short" : "Video"} · {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}
                     </div>
                   </div>
                 </div>
