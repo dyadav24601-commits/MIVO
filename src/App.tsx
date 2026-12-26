@@ -5240,6 +5240,17 @@ export default function App() {
           z-index:4; pointer-events:none;
           text-shadow:0 1px 4px rgba(0,0,0,.95);
         }
+        @media(orientation:landscape) and (max-height:540px) {
+          .rail {
+            flex-direction:row;
+            right:12px;
+            bottom:22px;
+            gap:10px;
+          }
+          .rail button { min-width:38px; font-size:9.5px; }
+          .rail-ico { width:30px; height:30px; }
+          .shortinfo { padding-right:250px; bottom:22px; }
+        }
         .short-ch-row {
           display:flex; align-items:center; gap:8px;
           flex-wrap:nowrap; min-width:0;
