@@ -195,7 +195,21 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [swipeDragY, setSwipeDragY] = useState(0);
     const [isScrubbing, setIsScrubbing] = useState(false);
     const effectiveFullscreen = isFullscreen || autoLandscapeFs || manualFs;
+    const [fillScreen, setFillScreen] = useState(false);
+    const [pinchScale, setPinchScale] = useState<number | null>(null);
+    const pinchStartDistRef = useRef<number | null>(null);
+    const pinchStartScaleRef = useRef(1);
+    const pinchingRef = useRef(false);
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
+
+    useEffect(() => {
+      if (!effectiveFullscreen) {
+        setFillScreen(false);
+        setPinchScale(null);
+        pinchingRef.current = false;
+        pinchStartDistRef.current = null;
+      }
+    }, [effectiveFullscreen]);
     const [ytState, setYtState] = useState<number>(-1);
     const [curtainVisible, setCurtainVisible] = useState<boolean>(Boolean(youtubeId));
     const [isStarted, setIsStarted] = useState<boolean>(false);
@@ -835,6 +849,18 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     );
 
     const handlePlayerTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (effectiveFullscreen && !minimized && !locked && !settingsOpen && e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 10) {
+          pinchStartDistRef.current = dist;
+          pinchStartScaleRef.current = pinchScale ?? (fillScreen ? (youtubeId ? 1.25 : 1.2) : 1);
+          pinchingRef.current = true;
+          swipeStartRef.current = null;
+        }
+        return;
+      }
       if (minimized || locked || settingsOpen || effectiveFullscreen || !onMinimize) {
         swipeStartRef.current = null;
         return;
@@ -854,6 +880,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     };
 
     const handlePlayerTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      if (pinchingRef.current && e.touches.length === 2 && pinchStartDistRef.current) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const raw = pinchStartScaleRef.current * (dist / pinchStartDistRef.current);
+        const clamped = Math.max(1.0, Math.min(2.2, raw));
+        setPinchScale(clamped);
+        return;
+      }
       const start = swipeStartRef.current;
       if (!start || e.touches.length !== 1) return;
       const t = e.touches[0];
@@ -875,6 +910,26 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     };
 
     const handlePlayerTouchEnd = () => {
+      if (pinchingRef.current) {
+        pinchingRef.current = false;
+        pinchStartDistRef.current = null;
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 320);
+        setPinchScale(prev => {
+          const val = prev ?? 1;
+          if (val > 1.12) {
+            setFillScreen(true);
+            showToast(val > 1.3 ? `Zoom ${val.toFixed(1)}×` : "Zoomed to fill");
+            return val > 1.25 ? val : null;
+          }
+          setFillScreen(false);
+          showToast("Original fit");
+          return null;
+        });
+        return;
+      }
       const start = swipeStartRef.current;
       swipeStartRef.current = null;
       if (!start || !swipingRef.current) {
@@ -1294,7 +1349,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 display: "block",
                 background: "#000",
                 pointerEvents: "none",
-                zIndex: 1
+                zIndex: 1,
+                transformOrigin: "center center",
+                transform:
+                  effectiveFullscreen && (pinchScale !== null || fillScreen)
+                    ? `scale(${pinchScale ?? 1.25})`
+                    : undefined,
+                transition: pinchingRef.current ? "none" : "transform 0.2s ease"
               }}
             />
           ) : (
@@ -1315,7 +1376,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 height: "100%",
                 display: "block",
                 background: "#000",
-                objectFit: "contain"
+                objectFit: effectiveFullscreen && fillScreen ? "cover" : "contain",
+                transformOrigin: "center center",
+                transform:
+                  effectiveFullscreen && pinchScale !== null
+                    ? `scale(${pinchScale})`
+                    : undefined,
+                transition: pinchingRef.current ? "none" : "transform 0.2s ease"
               }}
               onLoadStart={() => setBuffering(true)}
               onLoadedData={() => setBuffering(false)}
@@ -1907,6 +1974,53 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                     </svg>
                   )}
                 </button>
+
+                {effectiveFullscreen && (
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      const next = !(fillScreen || pinchScale !== null);
+                      setFillScreen(next);
+                      setPinchScale(null);
+                      showToast(next ? "Zoomed to fill" : "Original fit");
+                      if (isCurrentlyPlaying() && !settingsOpenRef.current) scheduleHide();
+                    }}
+                    aria-label={fillScreen || pinchScale !== null ? "Fit to screen" : "Zoom to fill screen"}
+                    style={{
+                      ...bareBtn,
+                      ...iconShadow,
+                      padding: "4px 8px",
+                      borderRadius: 999,
+                      background: fillScreen || pinchScale !== null ? "rgba(124, 58, 237, 0.78)" : "rgba(255,255,255,0.16)",
+                      border: "1px solid rgba(255,255,255,0.28)",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      {fillScreen || pinchScale !== null ? (
+                        <>
+                          <polyline points="4 14 10 14 10 20" />
+                          <polyline points="20 10 14 10 14 4" />
+                          <line x1="14" y1="10" x2="21" y2="3" />
+                          <line x1="3" y1="21" x2="10" y2="14" />
+                        </>
+                      ) : (
+                        <>
+                          <polyline points="15 3 21 3 21 9" />
+                          <polyline points="9 21 3 21 3 15" />
+                          <line x1="21" y1="3" x2="14" y2="10" />
+                          <line x1="3" y1="21" x2="10" y2="14" />
+                        </>
+                      )}
+                    </svg>
+                    <span>{fillScreen || pinchScale !== null ? "Fit" : "Fill"}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

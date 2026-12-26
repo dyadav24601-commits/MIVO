@@ -426,7 +426,6 @@ function FeedCard({
 
   const [dur, setDur] = useState<number>(knownDur);
   const [imgFailed, setImgFailed] = useState(false);
-  const [videoFailed, setVideoFailed] = useState(false);
 
   const { src: cleanThumbSrc, fallback: cleanThumbFallback } = resolveCleanThumbnail(
     video.thumbnail_url,
@@ -436,7 +435,6 @@ function FeedCard({
 
   useEffect(() => {
     setImgFailed(false);
-    setVideoFailed(false);
     const nextDur = Number(video.duration || 0) > 0
       ? Math.round(Number(video.duration))
       : getCachedDuration(video.id, ytId);
@@ -514,26 +512,6 @@ function FeedCard({
                 setImgFailed(true);
               }
             }}
-          />
-        ) : !ytId && video.video_url && !videoFailed ? (
-          <video
-            src={video.video_url.includes("#") ? video.video_url : `${video.video_url}#t=0.5`}
-            preload="metadata"
-            muted
-            playsInline
-            className="w-full h-full object-cover"
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-            onLoadedMetadata={e => {
-              const secs = Math.round(e.currentTarget.duration || 0);
-              if (Number.isFinite(secs) && secs > 0) {
-                setDur(secs);
-                saveCachedDuration(video.id, secs, ytId);
-                if (!(Number(video.duration || 0) > 0)) {
-                  void persistDurationToSupabase(video.id, secs);
-                }
-              }
-            }}
-            onError={() => setVideoFailed(true)}
           />
         ) : (
           <MivoThumbFallback title={video.title} />
@@ -899,7 +877,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const scrubbingRef = useRef(false);
   const pulseTimer = useRef<number | null>(null);
   const [curTime, setCurTime] = useState(0);
-  const [dur, setDur] = useState(0);
+  const [dur, setDur] = useState<number>(() => {
+    const raw = Number(video.duration || 0);
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+  });
   const [pulseIcon, setPulseIcon] = useState<"play" | "pause" | null>(null);
   const [thumbFailed, setThumbFailed] = useState(false);
 
@@ -908,7 +889,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
 
   useEffect(() => {
     setCurTime(0);
-    setDur(0);
+    const raw = Number(video.duration || 0);
+    setDur(Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0);
     setThumbFailed(false);
     ytPlayingRef.current = true;
     const v = vid.current;
@@ -924,7 +906,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     } else {
       v.pause();
     }
-  }, [active]);
+  }, [active, video.duration]);
 
   useEffect(() => {
     if (vid.current) vid.current.muted = muted;
@@ -1046,13 +1028,44 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     ? (cleanVideoTitle(video.description || "").trim() || "No caption track available for this Short")
     : "";
 
+  const renderPosterFallback = () =>
+    ytThumb && !thumbFailed ? (
+      <img
+        src={ytThumb}
+        alt={video.title}
+        onLoad={e => {
+          const nw = e.currentTarget.naturalWidth;
+          if (ytThumbFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== ytThumbFallback) {
+            e.currentTarget.src = ytThumbFallback;
+          } else if ((nw === 0 || nw === 120) && !ytThumbFallback) {
+            setThumbFailed(true);
+          }
+        }}
+        onError={e => {
+          if (ytThumbFallback && e.currentTarget.src !== ytThumbFallback) {
+            e.currentTarget.src = ytThumbFallback;
+          } else {
+            setThumbFailed(true);
+          }
+        }}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          background: "#000",
+          display: "block"
+        }}
+      />
+    ) : (
+      <MivoThumbFallback title={video.title} />
+    );
+
   return (
     <div className="shortitem">
       <div className="shortbox">
         {ytId ? (
           active ? (
             <div
-              onClick={tap}
               style={{
                 width: "100%",
                 height: "100%",
@@ -1078,11 +1091,11 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 referrerPolicy="strict-origin-when-cross-origin"
                 style={{
                   position: "absolute",
-                  inset: 0,
+                  top: "-12%",
+                  left: 0,
                   width: "100%",
-                  height: "100%",
+                  height: "124%",
                   maxWidth: "100%",
-                  maxHeight: "100%",
                   border: 0,
                   background: "#000",
                   display: "block",
@@ -1090,47 +1103,24 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 }}
               />
             </div>
-          ) : ytThumb && !thumbFailed ? (
-            <img
-              src={ytThumb}
-              alt={video.title}
-              onLoad={e => {
-                const nw = e.currentTarget.naturalWidth;
-                if (ytThumbFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== ytThumbFallback) {
-                  e.currentTarget.src = ytThumbFallback;
-                } else if ((nw === 0 || nw === 120) && !ytThumbFallback) {
-                  setThumbFailed(true);
-                }
-              }}
-              onError={e => {
-                if (ytThumbFallback && e.currentTarget.src !== ytThumbFallback) {
-                  e.currentTarget.src = ytThumbFallback;
-                } else {
-                  setThumbFailed(true);
-                }
-              }}
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                background: "#000",
-                display: "block"
-              }}
-            />
           ) : (
-            <MivoThumbFallback title={video.title} />
+            renderPosterFallback()
           )
-        ) : (
+        ) : active ? (
           <video
             ref={vid}
-            src={
-              !video.thumbnail_url && video.video_url && !video.video_url.includes("#")
-                ? `${video.video_url}#t=0.5`
-                : video.video_url
-            }
+            src={video.video_url}
             poster={video.thumbnail_url || undefined}
-            loop playsInline preload={video.thumbnail_url ? preloadMode : "metadata"}
-            onClick={tap}
+            loop
+            playsInline
+            preload={preloadMode}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "contain",
+              background: "#000",
+              display: "block"
+            }}
             onLoadedMetadata={e => {
               const d = e.currentTarget.duration;
               if (Number.isFinite(d) && d > 0) setDur(d);
@@ -1141,7 +1131,26 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
             }}
           />
+        ) : (
+          renderPosterFallback()
         )}
+
+        {/* Transparent touch-capture overlay: vertical swipes pass straight to scroll-snap container, tap toggles Play/Pause */}
+        {active && !clearScreen && (
+          <div
+            aria-label="Toggle Play or Pause"
+            onClick={tap}
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 3,
+              background: "transparent",
+              touchAction: "pan-y",
+              cursor: "pointer"
+            }}
+          />
+        )}
+
         {!clearScreen && <div className="short-scrim" />}
 
         {clearScreen && (
@@ -1178,34 +1187,29 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
         {!clearScreen && (
           <>
             <div className="rail">
-              <button onClick={actions.onLike} aria-label="Like">
+              <button type="button" onClick={e => { e.stopPropagation(); actions.onLike(); }} aria-label="Like">
                 <span className={`rail-ico${ui.liked ? " active" : ""}`}>
-                  <Ic d={P.like} size={20} fill={ui.liked ? "#a78bfa" : "none"} />
+                  <Ic d={P.like} size={22} fill={ui.liked ? "#a78bfa" : "none"} />
                 </span>
                 <span>{fmt(ui.likeCount)}</span>
               </button>
-              <button onClick={actions.onComment} aria-label="Comments">
+              <button type="button" onClick={e => { e.stopPropagation(); actions.onComment(); }} aria-label="Comments">
                 <span className="rail-ico">
-                  <Ic d={P.comment} size={20} />
+                  <Ic d={P.comment} size={22} />
                 </span>
                 <span>{ui.commentCount > 0 ? fmt(ui.commentCount) : "Comment"}</span>
               </button>
-              <button onClick={actions.onSave} aria-label="Save">
+              <button type="button" onClick={e => { e.stopPropagation(); actions.onSave(); }} aria-label="Save">
                 <span className="rail-ico">
-                  <Ic d={P.save} size={20} />
+                  <Ic d={P.save} size={22} />
                 </span>
                 <span>Save</span>
               </button>
-              <button onClick={actions.onShare} aria-label="Share">
+              <button type="button" onClick={e => { e.stopPropagation(); actions.onShare(); }} aria-label="Share">
                 <span className="rail-ico">
-                  <Ic d={P.share} size={20} />
+                  <Ic d={P.share} size={22} />
                 </span>
                 <span>Share</span>
-              </button>
-              <button onClick={actions.onMenu} aria-label="More options">
-                <span className="rail-ico">
-                  <span style={{ fontSize: 20, lineHeight: 1 }}>⋮</span>
-                </span>
               </button>
             </div>
 
@@ -1236,51 +1240,9 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 />
               </div>
 
-              {(() => {
-                const rawTitle = (video.title || "").trim();
-                const rawDesc = cleanVideoTitle(video.description || "").trim();
-                const tagMatches = `${rawTitle} ${rawDesc}`.match(/#[\p{L}\p{N}_]+/gu) || [];
-                const uniqueTags = Array.from(new Set(tagMatches.map(t => t.trim()))).slice(0, 4);
-                const cleanTitle = rawTitle.replace(/#[\p{L}\p{N}_]+/gu, "").replace(/\s{2,}/g, " ").trim() || rawTitle;
-                const cleanDesc = rawDesc.replace(/#[\p{L}\p{N}_]+/gu, "").replace(/\s{2,}/g, " ").trim();
-                const displayTags = uniqueTags.length > 0
-                  ? uniqueTags.join(" ")
-                  : `${video.category ? `#${video.category.toLowerCase()} ` : ""}#shorts`;
-                return (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
-                    <div className="shorttitle" style={{ marginTop: 0 }}>
-                      {cleanTitle}
-                    </div>
-                    {cleanDesc && (
-                      <div
-                        style={{
-                          fontSize: 12,
-                          lineHeight: 1.35,
-                          color: "rgba(255,255,255,0.82)",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis"
-                        }}
-                      >
-                        {cleanDesc}
-                      </div>
-                    )}
-                    <div
-                      style={{
-                        fontSize: 12,
-                        lineHeight: 1.3,
-                        color: "#c4b5fd",
-                        fontWeight: 500,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis"
-                      }}
-                    >
-                      {displayTags}
-                    </div>
-                  </div>
-                );
-              })()}
+              <div className="shorttitle">
+                {((video.title || "").replace(/#[\p{L}\p{N}_]+/gu, "").replace(/\s{2,}/g, " ").trim()) || video.title}
+              </div>
             </div>
 
             <div
@@ -1288,25 +1250,49 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               style={{
                 position: "absolute",
                 left: 12,
-                bottom: 6,
+                bottom: 10,
                 zIndex: 6,
-                fontSize: 11,
-                fontWeight: 500,
-                color: "rgba(255,255,255,0.92)",
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: "rgba(255,255,255,0.95)",
                 fontVariantNumeric: "tabular-nums",
                 textShadow: "0 1px 3px rgba(0,0,0,0.9)",
                 pointerEvents: "none"
               }}
             >
               {fmtShortTime(curTime)}
-              <span style={{ color: "rgba(255,255,255,0.65)", fontWeight: 400 }}>
+              <span style={{ color: "rgba(255,255,255,0.68)", fontWeight: 400 }}>
                 {" / "}
                 {fmtShortTime(dur)}
               </span>
             </div>
 
-            <div className="shortbar-track">
-              <div className="shortbar" style={{ width: pct + "%" }} />
+            <div
+              className="shortbar-track"
+              style={{
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 3.5,
+                background: "rgba(255,255,255,0.28)"
+              }}
+            >
+              <div className="shortbar" style={{ width: pct + "%", position: "relative" }}>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    right: -5,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    width: 10,
+                    height: 10,
+                    borderRadius: "50%",
+                    background: "#a78bfa",
+                    boxShadow: "0 0 0 2px rgba(255,255,255,0.88)"
+                  }}
+                />
+              </div>
             </div>
             {dur > 0 && (
               <input
@@ -1317,9 +1303,31 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 value={Math.min(curTime, dur)}
                 aria-label="Seek Short"
                 onClick={e => e.stopPropagation()}
-                onPointerDown={() => { scrubbingRef.current = true; }}
-                onPointerUp={() => { scrubbingRef.current = false; }}
-                onPointerCancel={() => { scrubbingRef.current = false; }}
+                onTouchStart={e => {
+                  e.stopPropagation();
+                  scrubbingRef.current = true;
+                }}
+                onTouchMove={e => e.stopPropagation()}
+                onTouchEnd={e => {
+                  e.stopPropagation();
+                  scrubbingRef.current = false;
+                }}
+                onTouchCancel={e => {
+                  e.stopPropagation();
+                  scrubbingRef.current = false;
+                }}
+                onPointerDown={e => {
+                  e.stopPropagation();
+                  scrubbingRef.current = true;
+                }}
+                onPointerUp={e => {
+                  e.stopPropagation();
+                  scrubbingRef.current = false;
+                }}
+                onPointerCancel={e => {
+                  e.stopPropagation();
+                  scrubbingRef.current = false;
+                }}
                 onChange={handleShortSeek}
                 style={{
                   position: "absolute",
@@ -1327,11 +1335,12 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   right: 0,
                   bottom: 0,
                   width: "100%",
-                  height: 18,
+                  height: 28,
                   margin: 0,
                   opacity: 0,
                   cursor: "pointer",
-                  zIndex: 7
+                  touchAction: "none",
+                  zIndex: 8
                 }}
               />
             )}
@@ -3184,7 +3193,7 @@ export default function App() {
             xhr.setRequestHeader("Authorization", `Bearer ${token}`);
             xhr.setRequestHeader("apikey", sbKey);
             xhr.setRequestHeader("x-upsert", "false");
-            xhr.setRequestHeader("cache-control", "max-age=31536000");
+            xhr.setRequestHeader("cache-control", "public, max-age=31536000, immutable");
             xhr.setRequestHeader("Content-Type", contentType);
             xhr.upload.onprogress = evt => {
               if (evt.lengthComputable && evt.total > 0) {
