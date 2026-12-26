@@ -648,6 +648,7 @@ export default function ChannelProfile({
             <img
               src={avatarUrl}
               alt={channelName}
+              referrerPolicy="no-referrer"
               className="ch-avatar"
               style={{ objectFit: "cover" }}
             />
@@ -930,6 +931,7 @@ export default function ChannelProfile({
                       <img
                         src={avatarUrl}
                         alt={channelName}
+                        referrerPolicy="no-referrer"
                         style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", flex: "none" }}
                       />
                     ) : (

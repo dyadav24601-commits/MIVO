@@ -85,6 +85,7 @@ export default function AccountSwitcherSheet({
               <img
                 src={activeUser.avatarUrl}
                 alt={activeUser.name}
+                referrerPolicy="no-referrer"
                 style={{ width: 42, height: 42, borderRadius: "50%", objectFit: "cover", flex: "none" }}
               />
             ) : (
@@ -130,6 +131,7 @@ export default function AccountSwitcherSheet({
                 <img
                   src={acc.avatarUrl}
                   alt={acc.name}
+                  referrerPolicy="no-referrer"
                   style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover" }}
                 />
               ) : (

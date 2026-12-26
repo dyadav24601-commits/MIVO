@@ -348,6 +348,7 @@ const Avatar = ({ id, name, avatarUrl, size = 36 }:
       <img
         src={avatarUrl}
         alt={name || label}
+        referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         style={{
           width: size, height: size, borderRadius: "50%",
@@ -2100,13 +2101,40 @@ export default function App() {
       website_url?: string;
       social_links?: { instagram?: string; youtube?: string; twitter?: string };
     };
+    type AuthUserLike = {
+      id: string;
+      email?: string | null;
+      user_metadata?: unknown;
+      identities?: Array<{ provider?: string; identity_data?: unknown }> | null;
+    };
+
+    const getAuthProfileData = (user?: AuthUserLike | null) => {
+      const meta = (user?.user_metadata || {}) as AuthMeta;
+      const identities = Array.isArray(user?.identities) ? user!.identities : [];
+      const googleId = identities.find(i => i?.provider === "google") || identities[0];
+      const idData = (googleId?.identity_data || {}) as AuthMeta;
+      const authName = (
+        meta.full_name ||
+        meta.name ||
+        idData.full_name ||
+        idData.name ||
+        ""
+      ).trim();
+      const authAvatar = (
+        meta.avatar_url ||
+        meta.picture ||
+        idData.avatar_url ||
+        idData.picture ||
+        ""
+      ).trim();
+      const authUsername = (meta.username || "").trim();
+      return { meta, authName, authAvatar, authUsername };
+    };
 
     const syncedAuthUsers = new Set<string>();
-    const syncOwnProfileFromAuth = async (user?: { id: string; user_metadata?: unknown } | null) => {
+    const syncOwnProfileFromAuth = async (user?: AuthUserLike | null) => {
       if (!supabase || !user?.id || syncedAuthUsers.has(user.id)) return;
-      const meta = (user.user_metadata || {}) as AuthMeta;
-      const authName = (meta.full_name || meta.name || "").trim();
-      const authAvatar = (meta.avatar_url || meta.picture || "").trim();
+      const { authName, authAvatar } = getAuthProfileData(user);
       if (!authName && !authAvatar) return;
       syncedAuthUsers.add(user.id);
       try {
@@ -2118,6 +2146,7 @@ export default function App() {
         const existing = (existingRaw || null) as Record<string, unknown> | null;
         const existingFullName = typeof existing?.full_name === "string" ? existing.full_name.trim() : "";
         const existingAvatar = typeof existing?.avatar_url === "string" ? existing.avatar_url.trim() : "";
+        const existingUsername = typeof existing?.username === "string" ? existing.username.trim() : "";
 
         // Never overwrite a name or photo the user customized!
         const nextName = existingFullName || authName;
@@ -2150,31 +2179,39 @@ export default function App() {
           }
         }
 
-        if (mounted && (nextName || nextAvatar)) {
-          setProfilesMap(prev => {
-            const prevRow = prev[user.id];
-            return {
-              ...prev,
-              [user.id]: {
-                ...prevRow,
-                full_name: prevRow?.full_name?.trim() || nextName || null,
-                avatar_url: prevRow?.avatar_url?.trim() || nextAvatar || null
-              }
-            };
-          });
+        if (mounted) {
+          if (nextName) setUserDisplayName(prev => prev || nextName);
+          if (nextAvatar) setUserAvatarUrl(prev => prev || nextAvatar);
+          if (existingUsername && !existingUsername.includes("@")) {
+            setUserUsername(prev => prev || existingUsername);
+          }
+          if (nextName || nextAvatar) {
+            setProfilesMap(prev => {
+              const prevRow = prev[user.id];
+              return {
+                ...prev,
+                [user.id]: {
+                  ...prevRow,
+                  full_name: prevRow?.full_name?.trim() || nextName || null,
+                  avatar_url: prevRow?.avatar_url?.trim() || nextAvatar || null,
+                  username: prevRow?.username?.trim() || (existingUsername && !existingUsername.includes("@") ? existingUsername : null)
+                }
+              };
+            });
+          }
         }
       } catch {
         // Ignore silently (e.g. RLS or offline)
       }
     };
 
-    const applyAuthUserState = (user?: { id: string; email?: string | null; user_metadata?: unknown } | null) => {
-      const meta = (user?.user_metadata || undefined) as AuthMeta | undefined;
+    const applyAuthUserState = (user?: AuthUserLike | null) => {
+      const { meta, authName, authAvatar, authUsername } = getAuthProfileData(user);
       setUserId(user?.id ?? null);
       setUserEmail(user?.email ?? "");
-      setUserDisplayName(meta?.full_name || meta?.name || "");
-      setUserAvatarUrl(meta?.avatar_url || meta?.picture || "");
-      setUserUsername(meta?.username || "");
+      setUserDisplayName(authName);
+      setUserAvatarUrl(authAvatar);
+      setUserUsername(authUsername);
       setUserAbout(meta?.about || "");
       setUserBannerUrl(meta?.banner_url || "");
       setUserWebsiteUrl(meta?.website_url || "");
@@ -2293,30 +2330,46 @@ export default function App() {
       // Strictly pick only public fields so emails are never stored or exposed.
       const { data, error } = await supabase.from("profiles").select("*");
       if (error || !data || !mounted) return;
-      const next: Record<string, Omit<ProfRow, "id">> = {};
-      for (const raw of data as Array<Record<string, unknown>>) {
-        const id = typeof raw.id === "string" ? raw.id : "";
-        if (!id) continue;
-        const rawUser = typeof raw.username === "string" ? raw.username.trim() : null;
-        next[id] = {
-          full_name: typeof raw.full_name === "string" ? raw.full_name.trim() || null : null,
-          username: rawUser && !rawUser.includes("@") ? rawUser : null,
-          about:
-            typeof raw.about === "string"
-              ? raw.about
-              : typeof raw.bio === "string"
-                ? raw.bio
-                : null,
-          avatar_url: typeof raw.avatar_url === "string" ? raw.avatar_url.trim() || null : null,
-          banner_url: typeof raw.banner_url === "string" ? raw.banner_url.trim() || null : null,
-          website_url: typeof raw.website_url === "string" ? raw.website_url.trim() || null : null,
-          social_links:
-            raw.social_links && typeof raw.social_links === "object"
-              ? (raw.social_links as { instagram?: string; youtube?: string; twitter?: string })
-              : null
-        };
-      }
-      setProfilesMap(next);
+      setProfilesMap(prev => {
+        const next: Record<string, Omit<ProfRow, "id">> = { ...prev };
+        for (const raw of data as Array<Record<string, unknown>>) {
+          const id = typeof raw.id === "string" ? raw.id : "";
+          if (!id) continue;
+          const rawUser = typeof raw.username === "string" ? raw.username.trim() : null;
+          const safeUser = rawUser && !rawUser.includes("@") ? rawUser : null;
+          const prevRow = prev[id];
+          next[id] = {
+            full_name:
+              (typeof raw.full_name === "string" ? raw.full_name.trim() : "") ||
+              prevRow?.full_name?.trim() ||
+              null,
+            username: safeUser || prevRow?.username?.trim() || null,
+            about:
+              typeof raw.about === "string"
+                ? raw.about
+                : typeof raw.bio === "string"
+                  ? raw.bio
+                  : prevRow?.about ?? null,
+            avatar_url:
+              (typeof raw.avatar_url === "string" ? raw.avatar_url.trim() : "") ||
+              prevRow?.avatar_url?.trim() ||
+              null,
+            banner_url:
+              (typeof raw.banner_url === "string" ? raw.banner_url.trim() : "") ||
+              prevRow?.banner_url?.trim() ||
+              null,
+            website_url:
+              (typeof raw.website_url === "string" ? raw.website_url.trim() : "") ||
+              prevRow?.website_url?.trim() ||
+              null,
+            social_links:
+              raw.social_links && typeof raw.social_links === "object"
+                ? (raw.social_links as { instagram?: string; youtube?: string; twitter?: string })
+                : prevRow?.social_links ?? null
+          };
+        }
+        return next;
+      });
     };
 
     loadVideos();
@@ -2518,14 +2571,14 @@ export default function App() {
       const u = data.user;
       if (u) {
         const meta = u.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; picture?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
           | undefined;
         const displayName =
           meta?.full_name || meta?.name || (u.email ? u.email.split("@")[0] : handleOf(u.id));
         setUserId(u.id);
         setUserEmail(u.email ?? "");
         setUserDisplayName(meta?.full_name || meta?.name || "");
-        setUserAvatarUrl(meta?.avatar_url || "");
+        setUserAvatarUrl(meta?.avatar_url || meta?.picture || "");
         setUserUsername(meta?.username || "");
         setUserAbout(meta?.about || "");
         setUserBannerUrl(meta?.banner_url || "");
@@ -2688,13 +2741,13 @@ export default function App() {
       if (data.session?.user) {
         const u = data.session.user;
         const meta = u.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string }
+          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; picture?: string }
           | undefined;
         const displayName = meta?.full_name || meta?.name || (u.email ? u.email.split("@")[0] : handleOf(u.id));
         setUserId(u.id);
         setUserEmail(u.email ?? cleanEmail);
         setUserDisplayName(meta?.full_name || meta?.name || "");
-        setUserAvatarUrl(meta?.avatar_url || "");
+        setUserAvatarUrl(meta?.avatar_url || meta?.picture || "");
         setUserUsername(meta?.username || "");
         setUserAbout(meta?.about || "");
         setActive("Your Channel");
@@ -6667,7 +6720,7 @@ export default function App() {
                       {uploadKind === "short" ? "Create a Short" : "Upload a Video"}
                     </h2>
                     <p style={{ color: "#a1a1aa", fontSize: 12.5, margin: "3px 0 0" }}>
-                      {uploadKind === "short" ? "9:16 Vertical Short" : "16:9 Long Video"} · {userId ? handleOf(userId) : "@creator"}
+                      {uploadKind === "short" ? "9:16 Vertical Short" : "16:9 Long Video"} · {userId ? profileInfoOf(userId).handle : "@creator"}
                     </p>
                   </div>
                   <button
@@ -6837,9 +6890,9 @@ export default function App() {
                     thumbPreview || (uploadSource === "youtube" && youtubeVideoId ? youtubeAutoThumb : "");
                   const showFileFrame =
                     !previewImg && uploadSource === "file" && Boolean(videoPreview);
-                  const creatorHandle = userId ? handleOf(userId) : "@creator";
-                  const creatorDisplayName =
-                    userDisplayName || (userId ? creatorHandle : "Your Channel");
+                  const creatorInfo = userId ? profileInfoOf(userId) : null;
+                  const creatorHandle = creatorInfo ? creatorInfo.handle : "@creator";
+                  const creatorDisplayName = creatorInfo ? creatorInfo.name : "Your Channel";
 
                   return (
                     <div
@@ -8003,13 +8056,18 @@ export default function App() {
                     {userId ? (
                       <>
                         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                          <Avatar id={userId} size={56} />
+                          <Avatar
+                            id={userId}
+                            name={profileInfoOf(userId).name}
+                            avatarUrl={profileInfoOf(userId).avatarUrl || undefined}
+                            size={56}
+                          />
                           <div style={{ flex: "1 1 180px", minWidth: 0 }}>
                             <div style={{ fontWeight: 700, fontSize: 17, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {userEmail || handleOf(userId)}
+                              {profileInfoOf(userId).name}
                             </div>
-                            <div style={{ fontSize: 13, color: "#a1a1aa", marginTop: 2 }}>
-                              {handleOf(userId)}
+                            <div style={{ fontSize: 13, color: "#6b7280", marginTop: 2 }}>
+                              {profileInfoOf(userId).handle}
                             </div>
                           </div>
                           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -8706,9 +8764,9 @@ export default function App() {
           <YouProfileTab
             userId={userId}
             userEmail={userEmail}
-            displayName={userDisplayName || (userEmail ? userEmail.split("@")[0] : handleOf(userId))}
-            handle={handleOf(userId)}
-            avatarUrl={userAvatarUrl || undefined}
+            displayName={profileInfoOf(userId).name}
+            handle={profileInfoOf(userId).handle}
+            avatarUrl={profileInfoOf(userId).avatarUrl || undefined}
             color={colorOf(userId)}
             videos={videos}
             historyIds={history}

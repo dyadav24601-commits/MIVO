@@ -348,6 +348,7 @@ export default function YouProfileTab({
             <img
               src={avatarUrl}
               alt={displayName}
+              referrerPolicy="no-referrer"
               style={{
                 width: "100%",
                 height: "100%",
