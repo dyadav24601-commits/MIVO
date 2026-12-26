@@ -79,6 +79,194 @@ export async function persistDurationToSupabase(videoId: string, seconds: number
   }
 }
 
+let ytApiLoadingPromise: Promise<boolean> | null = null;
+let ytProbeQueue: Promise<unknown> = Promise.resolve();
+const ytProbeFailedAt = new Map<string, number>();
+
+type YTIframePlayer = {
+  getDuration?: () => number;
+  destroy?: () => void;
+};
+
+type YTIframeNamespace = {
+  Player: new (
+    el: HTMLElement,
+    opts: {
+      width?: string | number;
+      height?: string | number;
+      videoId: string;
+      playerVars?: Record<string, string | number>;
+      events?: {
+        onReady?: (e: { target: YTIframePlayer }) => void;
+        onError?: () => void;
+      };
+    }
+  ) => YTIframePlayer;
+};
+
+function ensureYouTubeIframeApi(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  const w = window as unknown as {
+    YT?: YTIframeNamespace;
+    onYouTubeIframeAPIReady?: () => void;
+  };
+  if (w.YT?.Player) return Promise.resolve(true);
+  if (ytApiLoadingPromise) return ytApiLoadingPromise;
+
+  ytApiLoadingPromise = new Promise<boolean>(resolve => {
+    const existingScript = document.querySelector('script[src*="youtube.com/iframe_api"]');
+    const prevReady = w.onYouTubeIframeAPIReady;
+    const timer = window.setTimeout(() => resolve(Boolean(w.YT?.Player)), 8000);
+
+    const checkReady = () => {
+      if (w.YT?.Player) {
+        window.clearTimeout(timer);
+        resolve(true);
+      }
+    };
+
+    w.onYouTubeIframeAPIReady = () => {
+      if (typeof prevReady === "function") prevReady();
+      checkReady();
+    };
+
+    if (!existingScript) {
+      const s = document.createElement("script");
+      s.src = "https://www.youtube.com/iframe_api";
+      s.async = true;
+      s.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      };
+      document.head.appendChild(s);
+    } else {
+      const poll = window.setInterval(() => {
+        if (w.YT?.Player) {
+          window.clearInterval(poll);
+          checkReady();
+        }
+      }, 200);
+      window.setTimeout(() => window.clearInterval(poll), 8000);
+    }
+  }).finally(() => {
+    if (!(window as unknown as { YT?: YTIframeNamespace }).YT?.Player) {
+      ytApiLoadingPromise = null;
+    }
+  });
+
+  return ytApiLoadingPromise;
+}
+
+/**
+ * Silent, serialized client-side fallback that reads getDuration() directly from
+ * YouTube's IFrame Player API using the viewer's own browser (never blocked by
+ * datacenter IPs). Never plays audio or autoplays video.
+ */
+function probeYouTubeDurationClient(ytId: string): Promise<number> {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return Promise.resolve(0);
+  }
+  const failedTs = ytProbeFailedAt.get(ytId) || 0;
+  if (failedTs && Date.now() - failedTs < 5 * 60_000) {
+    return Promise.resolve(0);
+  }
+
+  const run = async (): Promise<number> => {
+    const cached = getCachedDuration("", ytId);
+    if (cached > 0) return cached;
+
+    const apiReady = await ensureYouTubeIframeApi();
+    const w = window as unknown as { YT?: YTIframeNamespace };
+    if (!apiReady || !w.YT?.Player) return 0;
+
+    return new Promise<number>(resolve => {
+      const host = document.createElement("div");
+      host.setAttribute("aria-hidden", "true");
+      host.style.cssText =
+        "position:fixed;left:-9999px;top:-9999px;width:16px;height:16px;opacity:0;pointer-events:none;overflow:hidden;";
+      const inner = document.createElement("div");
+      host.appendChild(inner);
+      document.body.appendChild(host);
+
+      let player: YTIframePlayer | null = null;
+      let done = false;
+      let pollId: number | null = null;
+
+      const finish = (secs: number) => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        if (pollId !== null) window.clearInterval(pollId);
+        try {
+          player?.destroy?.();
+        } catch {
+          // ignore
+        }
+        host.remove();
+        const rounded = Number.isFinite(secs) && secs > 0 ? Math.round(secs) : 0;
+        if (rounded > 0) {
+          saveCachedDuration("", rounded, ytId);
+        } else {
+          ytProbeFailedAt.set(ytId, Date.now());
+        }
+        resolve(rounded);
+      };
+
+      const timer = window.setTimeout(() => finish(0), 9000);
+
+      try {
+        player = new w.YT!.Player(inner, {
+          width: 16,
+          height: 16,
+          videoId: ytId,
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            mute: 1,
+            playsinline: 1,
+            modestbranding: 1,
+            rel: 0,
+            origin: window.location.origin
+          },
+          events: {
+            onReady: ev => {
+              const readNow = () => {
+                try {
+                  return Number(ev.target.getDuration?.() || 0);
+                } catch {
+                  return 0;
+                }
+              };
+              const d0 = readNow();
+              if (d0 > 0) {
+                finish(d0);
+                return;
+              }
+              let tries = 0;
+              pollId = window.setInterval(() => {
+                tries += 1;
+                const d = readNow();
+                if (d > 0) {
+                  finish(d);
+                } else if (tries >= 10) {
+                  finish(0);
+                }
+              }, 350);
+            },
+            onError: () => finish(0)
+          }
+        });
+      } catch {
+        finish(0);
+      }
+    });
+  };
+
+  const next = ytProbeQueue.then(run, run);
+  ytProbeQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
+
 export function fetchYouTubeDuration(ytId: string): Promise<number> {
   if (!ytId) return Promise.resolve(0);
   const existing = getCachedDuration("", ytId);
@@ -89,15 +277,16 @@ export function fetchYouTubeDuration(ytId: string): Promise<number> {
 
   const p = fetch(`/api/video-duration?id=${encodeURIComponent(ytId)}`)
     .then(r => (r.ok ? r.json() : null))
-    .then(data => {
+    .then(async data => {
       const secs = Math.round(Number(data?.duration || 0));
       if (Number.isFinite(secs) && secs > 0) {
         saveCachedDuration("", secs, ytId);
         return secs;
       }
-      return 0;
+      // Fallback when Vercel serverless IP is blocked by YouTube
+      return probeYouTubeDurationClient(ytId);
     })
-    .catch(() => 0)
+    .catch(() => probeYouTubeDurationClient(ytId))
     .finally(() => {
       inFlightYt.delete(ytId);
     });

@@ -90,5 +90,16 @@ CREATE POLICY "Users can update own profile"
   USING (auth.uid() = id)
   WITH CHECK (auth.uid() = id);
 
--- 6) Refresh PostgREST schema cache so new columns work immediately
+-- 6) Backfill exact durations (seconds) for existing YouTube videos
+--    (Only fills missing durations; never modifies existing positive values!)
+UPDATE public.videos SET duration = 2554 WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%YJ6MBae2ODE%';
+UPDATE public.videos SET duration = 1118 WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%4XgUxzUPInE%';
+UPDATE public.videos SET duration = 75   WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%CES-KD2NRVo%';
+UPDATE public.videos SET duration = 1736 WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%tVor3m595Oo%';
+UPDATE public.videos SET duration = 927  WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%4mRhCIxVL3s%';
+UPDATE public.videos SET duration = 21   WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%yZCcf7wG_S4%';
+UPDATE public.videos SET duration = 41   WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%LtNZC4Z6HA8%';
+UPDATE public.videos SET duration = 31   WHERE (duration IS NULL OR duration = 0) AND video_url LIKE '%915_5dY8ePM%';
+
+-- 7) Refresh PostgREST schema cache so new columns work immediately
 NOTIFY pgrst, 'reload schema';
