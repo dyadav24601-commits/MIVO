@@ -339,17 +339,42 @@ const initialOf = (name?: string | null, id = "u") => {
 const Avatar = ({ id, name, avatarUrl, size = 36 }:
   { id: string; name?: string | null; avatarUrl?: string | null; size?: number }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const retryTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     setImgFailed(false);
+    setRetryCount(0);
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
   }, [avatarUrl]);
+
+  const handleImgError = () => {
+    if (retryCount < 1 && avatarUrl) {
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = window.setTimeout(() => {
+        retryTimerRef.current = null;
+        setRetryCount(c => c + 1);
+      }, 1500);
+      return;
+    }
+    setImgFailed(true);
+  };
+
   const label = initialOf(name, id);
   if (avatarUrl && !imgFailed) {
     return (
       <img
+        key={retryCount}
         src={avatarUrl}
         alt={name || label}
         referrerPolicy="no-referrer"
-        onError={() => setImgFailed(true)}
+        decoding="async"
+        onError={handleImgError}
         style={{
           width: size, height: size, borderRadius: "50%",
           objectFit: "cover", flex: "none", display: "block"
@@ -2082,9 +2107,12 @@ export default function App() {
     }
   };
 
+  const loadProfilesRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     const onOnline = () => {
       loadVideos(videosCountRef.current > 0);
+      loadProfilesRef.current?.();
     };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
@@ -2410,11 +2438,15 @@ export default function App() {
       });
     };
 
+    loadProfilesRef.current = () => {
+      void loadProfiles();
+    };
     loadVideos();
     loadProfiles();
 
     return () => {
       mounted = false;
+      loadProfilesRef.current = null;
       window.removeEventListener("pageshow", onPageShow);
       if (googleRedirectTimerRef.current !== null) {
         window.clearTimeout(googleRedirectTimerRef.current);
@@ -3282,15 +3314,17 @@ export default function App() {
 
   useEffect(() => {
     if (!userId || !userEmail) return;
-    const name = userDisplayName || userEmail.split("@")[0] || "User";
+    const p = profilesMap[userId];
+    const name = userDisplayName.trim() || p?.full_name?.trim() || userEmail.split("@")[0] || "User";
+    const avatar = userAvatarUrl.trim() || p?.avatar_url?.trim() || undefined;
     setSavedAccounts(upsertSavedAccount({
       id: userId,
       email: userEmail,
       name,
-      avatarUrl: userAvatarUrl || undefined,
+      avatarUrl: avatar,
       lastUsedAt: Date.now()
     }));
-  }, [userId, userEmail, userDisplayName, userAvatarUrl]);
+  }, [userId, userEmail, userDisplayName, userAvatarUrl, profilesMap]);
 
   const registerView = async (video: Video) => {
     if (!settings.incognitoMode && !settings.watchHistoryPaused) {
@@ -7129,7 +7163,7 @@ export default function App() {
                                 <Avatar
                                   id={userId || "preview"}
                                   name={creatorDisplayName}
-                                  avatarUrl={userAvatarUrl || undefined}
+                                  avatarUrl={creatorInfo?.avatarUrl || undefined}
                                   size={24}
                                 />
                                 <span
@@ -7178,7 +7212,7 @@ export default function App() {
                             <Avatar
                               id={userId || "preview"}
                               name={creatorDisplayName}
-                              avatarUrl={userAvatarUrl || undefined}
+                              avatarUrl={creatorInfo?.avatarUrl || undefined}
                               size={34}
                             />
                             <div style={{ minWidth: 0, flex: 1 }}>

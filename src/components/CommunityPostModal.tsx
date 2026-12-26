@@ -192,6 +192,7 @@ export default function CommunityPostModal({
             <img
               src={avatarUrl}
               alt={displayName}
+              referrerPolicy="no-referrer"
               style={{
                 width: 38,
                 height: 38,
