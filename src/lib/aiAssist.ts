@@ -18,15 +18,73 @@ export const readDuration = (file: File): Promise<number> =>
     const url = URL.createObjectURL(file);
     const v = document.createElement("video");
     v.preload = "metadata";
+    v.muted = true;
+    v.playsInline = true;
+    let settled = false;
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      v.onloadedmetadata = null;
+      v.ondurationchange = null;
+      v.ontimeupdate = null;
+      v.onerror = null;
+      try {
+        v.removeAttribute("src");
+        v.load();
+      } catch {
+        // ignore cleanup error
+      }
+      URL.revokeObjectURL(url);
+    };
+
+    const finishOk = (seconds: number) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Number.isFinite(seconds) && seconds > 0 ? seconds : 0);
+    };
+
+    const finishErr = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const timer = window.setTimeout(() => {
+      if (Number.isFinite(v.duration) && v.duration > 0) {
+        finishOk(v.duration);
+      } else {
+        finishErr(new Error("metadata read timeout"));
+      }
+    }, 10000);
+
     v.onloadedmetadata = () => {
-      const d = v.duration;
-      URL.revokeObjectURL(url);
-      resolve(Number.isFinite(d) ? d : 0);
+      if (Number.isFinite(v.duration) && v.duration > 0) {
+        finishOk(v.duration);
+        return;
+      }
+      // Some mobile/WebM recordings report Infinity until seeking triggers durationchange
+      if (v.duration === Infinity) {
+        v.ondurationchange = () => {
+          if (Number.isFinite(v.duration) && v.duration > 0) {
+            finishOk(v.duration);
+          }
+        };
+        v.ontimeupdate = () => {
+          if (Number.isFinite(v.duration) && v.duration > 0) {
+            finishOk(v.duration);
+          }
+        };
+        try {
+          v.currentTime = 1e101;
+        } catch {
+          // wait for timeout
+        }
+      }
     };
-    v.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("metadata read failed"));
-    };
+
+    v.onerror = () => finishErr(new Error("metadata read failed"));
     v.src = url;
   });
 

@@ -3148,19 +3148,26 @@ export default function App() {
             isShortUpload = false;
           }
         } catch {
-          // If metadata cannot be read, keep user's selected format
+          // If local file metadata could not be read, try probing the uploaded URL below
+        }
+        if (detectedDurationSec <= 0 && finalVideoUrl) {
+          try {
+            const probed = await probeDirectVideoDuration(finalVideoUrl);
+            if (Number.isFinite(probed) && probed > 0) {
+              detectedDurationSec = Math.round(probed);
+            }
+          } catch {
+            // Optional fallback; continue publishing cleanly
+          }
         }
       } else if (isYoutubeMode) {
         const ytIdForDur = extractYouTubeVideoId(finalVideoUrl);
         if (ytIdForDur) {
           try {
-            const durRes = await fetch(`/api/video-duration?id=${encodeURIComponent(ytIdForDur)}`);
-            if (durRes.ok) {
-              const durJson = await durRes.json();
-              const secs = Number(durJson?.duration || 0);
-              if (Number.isFinite(secs) && secs > 0) {
-                detectedDurationSec = Math.round(secs);
-              }
+            const secs = await fetchYouTubeDuration(ytIdForDur);
+            if (Number.isFinite(secs) && secs > 0) {
+              detectedDurationSec = Math.round(secs);
+              saveCachedDuration("", detectedDurationSec, ytIdForDur);
             }
           } catch {
             // Optional metadata lookup; continue publishing even if unavailable
@@ -5974,6 +5981,9 @@ export default function App() {
         .dur {
           background:rgba(15,10,30,0.82) !important;
           color:#ffffff !important;
+          z-index:2;
+          pointer-events:none;
+          line-height:1.2;
         }
         .watch-meta-ch { color:#0f0f0f !important; }
         .watch-more-btn { color:#6D28D9 !important; }
