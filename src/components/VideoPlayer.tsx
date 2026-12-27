@@ -1743,7 +1743,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           {!minimized && effectiveAudioMode && (
             <div
               className="yt-audio-overlay"
-              style={{ zIndex: 14 }}
+              style={{ zIndex: 22, padding: "10px 14px", gap: 5 }}
               onClick={e => e.stopPropagation()}
             >
               {resolvedPoster && !posterFailed ? (
@@ -2192,8 +2192,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
-              opacity: overlayShown && !(youtubeId && curtainVisible && playing) ? 1 : 0,
-              pointerEvents: overlayShown && !(youtubeId && curtainVisible && playing) ? "auto" : "none",
+              opacity: !effectiveAudioMode && overlayShown && !(youtubeId && curtainVisible && playing) ? 1 : 0,
+              pointerEvents: !effectiveAudioMode && overlayShown && !(youtubeId && curtainVisible && playing) ? "auto" : "none",
               transition: "opacity 0.22s ease",
               zIndex: 18
             }}
