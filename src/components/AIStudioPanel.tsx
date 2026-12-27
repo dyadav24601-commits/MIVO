@@ -240,7 +240,7 @@ export default function AIStudioPanel({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 15 }}>✨ AI Key Moments</strong>
+          <strong style={{ fontSize: 15, color: "#FFFFFF" }}>✨ AI Key Moments</strong>
           <span
             style={{
               fontSize: 11,
@@ -256,7 +256,7 @@ export default function AIStudioPanel({
         </div>
         <button
           type="button"
-          style={{ background: "none", border: 0, color: "#0F0F0F", fontSize: 18 }}
+          style={{ background: "none", border: 0, color: "#FFFFFF", fontSize: 18 }}
           onClick={onClose}
           aria-label="Close AI Key Moments"
         >

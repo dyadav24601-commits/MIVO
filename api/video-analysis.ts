@@ -215,7 +215,8 @@ function extractMostReplayedPeaks(html: string, maxDurationSec: number): KeyMome
 
 function extractVideoField(html: string, videoId: string, fieldName: string): string {
   const vdIdx = html.indexOf(`"videoDetails":{"videoId":"${videoId}"`);
-  const slice = vdIdx !== -1 ? html.slice(vdIdx, vdIdx + 12000) : html;
+  if (vdIdx === -1) return "";
+  const slice = html.slice(vdIdx, vdIdx + 12000);
   const re = new RegExp(`"${fieldName}":"((?:\\\\.|[^"\\\\])*)"`);
   const match = slice.match(re);
   return match ? decodeJsonStringLiteral(match[1]) : "";
