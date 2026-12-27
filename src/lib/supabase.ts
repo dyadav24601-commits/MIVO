@@ -16,36 +16,86 @@ const isValidHttpUrl = (val: string): boolean => {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+const safeAbort = (controller: AbortController, reason: unknown) => {
+  try {
+    controller.abort(reason);
+  } catch {
+    controller.abort();
+  }
+};
+
+const getRequestUrl = (input: RequestInfo | URL): string => {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url || "";
+};
+
+const getTimeoutMs = (method: string, url: string): number => {
+  if (/\/storage\/v1\/object\//i.test(url)) return 60000;
+  if (method === "GET" || method === "HEAD") return 20000;
+  return 30000;
+};
+
+export const isAbortLikeError = (err: unknown): boolean => {
+  if (err instanceof DOMException && (err.name === "AbortError" || err.name === "TimeoutError")) {
+    return true;
+  }
+  const msg =
+    err instanceof Error
+      ? `${err.name} ${err.message}`
+      : typeof err === "string"
+        ? err
+        : err && typeof err === "object" && "message" in err
+          ? String((err as { message?: unknown }).message || "")
+          : "";
+  return /aborterror|signal is aborted|aborted without reason|timed?\s*out|timeouterror/i.test(msg);
+};
+
 const isRetryableError = (err: unknown): boolean => {
   if (err instanceof DOMException && err.name === "AbortError") return false;
   if (err instanceof TypeError) return true;
   const msg = err instanceof Error ? err.message : String(err || "");
-  return /failed to fetch|networkerror|load failed|network request failed|timed out/i.test(msg);
+  return /failed to fetch|networkerror|load failed|network request failed|timed?\s*out/i.test(msg);
 };
 
 /**
  * Resilient fetch wrapper for mobile browsers and Android WebView/APK builds:
  * - Enforces CORS mode and client headers
- * - Adds a 15s request timeout without overriding caller AbortSignals
- * - Retries transient network errors and 502/503/504 responses on idempotent GET/HEAD requests
+ * - Uses operation-appropriate timeouts (20s reads, 30s DB/auth writes, 60s storage uploads)
+ * - Always passes an explicit abort reason and reads caller AbortSignal from both init and Request
+ * - Retries transient network errors, read timeouts, and 502/503/504 on idempotent GET/HEAD requests
  */
 const fetchWithRetry: typeof fetch = async (input, init) => {
   const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const reqUrl = getRequestUrl(input);
   const canRetry = method === "GET" || method === "HEAD";
   const maxAttempts = canRetry ? 3 : 1;
+  const timeoutMs = getTimeoutMs(method, reqUrl);
+  const callerSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController();
-    const callerSignal = init?.signal;
-    const onCallerAbort = () => controller.abort();
-    if (callerSignal) {
-      if (callerSignal.aborted) {
-        controller.abort();
-      } else {
-        callerSignal.addEventListener("abort", onCallerAbort, { once: true });
-      }
+    if (callerSignal?.aborted) {
+      throw callerSignal.reason ?? new DOMException("Request was cancelled.", "AbortError");
     }
-    const timeoutId = globalThis.setTimeout(() => controller.abort(), 15000);
+
+    const controller = new AbortController();
+    let timedOut = false;
+
+    const onCallerAbort = () => {
+      safeAbort(
+        controller,
+        callerSignal?.reason ?? new DOMException("Request was cancelled.", "AbortError")
+      );
+    };
+
+    if (callerSignal) {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+
+    const timeoutId = globalThis.setTimeout(() => {
+      timedOut = true;
+      safeAbort(controller, new Error("Request timed out. Please check your internet connection and try again."));
+    }, timeoutMs);
 
     try {
       const response = await fetch(input, {
@@ -54,8 +104,6 @@ const fetchWithRetry: typeof fetch = async (input, init) => {
         cache: canRetry ? "no-cache" : init?.cache,
         signal: controller.signal
       });
-      globalThis.clearTimeout(timeoutId);
-      if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
 
       if (canRetry && attempt < maxAttempts && (response.status === 502 || response.status === 503 || response.status === 504)) {
         await sleep(500 * attempt);
@@ -63,19 +111,69 @@ const fetchWithRetry: typeof fetch = async (input, init) => {
       }
       return response;
     } catch (err) {
-      globalThis.clearTimeout(timeoutId);
-      if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
+      if (callerSignal?.aborted) {
+        throw err;
+      }
 
-      if (canRetry && attempt < maxAttempts && !callerSignal?.aborted && isRetryableError(err)) {
+      if (timedOut) {
+        if (canRetry && attempt < maxAttempts) {
+          await sleep(500 * attempt);
+          continue;
+        }
+        throw new Error("Request timed out. Please check your internet connection and try again.");
+      }
+
+      if (isAbortLikeError(err)) {
+        throw new Error("Request was interrupted before completing. Please check your internet connection and try again.");
+      }
+
+      if (canRetry && attempt < maxAttempts && isRetryableError(err)) {
         await sleep(500 * attempt);
         continue;
       }
       throw err;
+    } finally {
+      globalThis.clearTimeout(timeoutId);
+      if (callerSignal) {
+        callerSignal.removeEventListener("abort", onCallerAbort);
+      }
     }
   }
 
   throw new TypeError("Failed to fetch");
 };
+
+export function formatPublishError(err: unknown): string {
+  const errObj = err && typeof err === "object"
+    ? (err as { message?: unknown; details?: unknown; error_description?: unknown; code?: unknown })
+    : null;
+  const msg =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : typeof errObj?.message === "string" && errObj.message.trim()
+          ? errObj.message
+          : typeof errObj?.error_description === "string" && errObj.error_description.trim()
+            ? errObj.error_description
+            : typeof errObj?.details === "string" && errObj.details.trim()
+              ? errObj.details
+              : "";
+
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return "No internet connection. Please reconnect and try again.";
+  }
+  if (isAbortLikeError(err) || isAbortLikeError(msg)) {
+    return "Request timed out while saving. Please check your internet connection and try again.";
+  }
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+    return "Network error while saving. Please check your internet connection and try again.";
+  }
+  if (/jwt|token.*expired|invalid.*jwt|row-level security|permission denied|not authorized|401|403/i.test(msg)) {
+    return "Your login session expired or lacks permission. Please sign in again and retry.";
+  }
+  return msg || "Could not save your video. Please try again.";
+}
 
 export function formatSupabaseError(err: unknown): string {
   const errObj = err && typeof err === "object"
@@ -99,7 +197,7 @@ export function formatSupabaseError(err: unknown): string {
   if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
     return "No connection";
   }
-  if (/abort|timed out/i.test(msg)) {
+  if (/abort|timed?\s*out/i.test(msg)) {
     return "No connection";
   }
   return msg || "No connection";

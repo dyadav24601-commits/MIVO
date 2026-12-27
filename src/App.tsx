@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { supabase, supabaseConfigError, formatSupabaseError, getChannelSubCount } from "./lib/supabase";
+import { supabase, supabaseConfigError, formatSupabaseError, formatPublishError, isAbortLikeError, getChannelSubCount } from "./lib/supabase";
 import {
   generateChapters,
   generateHashtags,
@@ -56,6 +56,7 @@ import {
   extractYouTubeVideoId,
   isYouTubeShortsUrl,
   getYouTubeThumbnailUrl,
+  getYouTubeFallbackThumbnailUrl,
   resolveCleanThumbnail,
   getYouTubeEmbedUrl,
   getYouTubeWatchUrl,
@@ -1983,6 +1984,8 @@ export default function App() {
   const [autoThumbFile, setAutoThumbFile] = useState<File | null>(null);
   const [autoThumbPreview, setAutoThumbPreview] = useState("");
   const autoThumbReqRef = useRef(0);
+  const uploadInFlightRef = useRef(false);
+  const studioPublishInFlightRef = useRef(false);
   const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   const [title, setTitle] = useState("");
   const [uploadDescription, setUploadDescription] = useState("");
@@ -3287,8 +3290,6 @@ export default function App() {
     setUploadMsg("");
     if (isYouTubeShortsUrl(val)) {
       setUploadKind("short");
-    } else if (extractYouTubeVideoId(val)) {
-      setUploadKind("long");
     }
   };
 
@@ -3448,7 +3449,10 @@ export default function App() {
                 resolve({ ok: false, status: xhr.status, message: msg });
               }
             };
+            xhr.timeout = 90000;
             xhr.onerror = () => resolve({ ok: false, status: 0, message: "Network error during upload." });
+            xhr.ontimeout = () => resolve({ ok: false, status: 0, message: "Upload timed out. Please check your internet connection and try again." });
+            xhr.onabort = () => resolve({ ok: false, status: 0, message: "Upload was cancelled or interrupted. Please try again." });
             xhr.send(blob);
           });
           if (xhrResult.ok) return { error: null };
@@ -3466,32 +3470,61 @@ export default function App() {
     return { error: error ? { message: error.message } : null };
   };
 
+  const wasRecentlySavedVideo = async (
+    uid: string,
+    videoUrl: string,
+    cleanTitle: string
+  ): Promise<boolean> => {
+    if (!supabase || !uid || !videoUrl || !cleanTitle) return false;
+    try {
+      const sinceIso = new Date(Date.now() - 60_000).toISOString();
+      const { data, error } = await supabase
+        .from("videos")
+        .select("id")
+        .eq("user_id", uid)
+        .eq("video_url", videoUrl)
+        .eq("title", cleanTitle)
+        .gte("created_at", sinceIso)
+        .limit(1);
+      return !error && Array.isArray(data) && data.length > 0;
+    } catch {
+      return false;
+    }
+  };
+
   const uploadVideo = async () => {
+    if (uploadInFlightRef.current) return;
     if (!requireLogin()) return;
     if (!supabase) return;
 
     const isYoutubeMode = uploadSource === "youtube";
+    const cleanTitle = cleanVideoTitle(title).trim();
 
-    if (!title.trim()) {
+    if (!cleanTitle) {
+      setUploadProgress(0);
       setUploadMsg("पहले वीडियो का title लिखें।");
       return;
     }
 
     if (isYoutubeMode) {
       if (!youtubeVideoId) {
+        setUploadProgress(0);
         setUploadMsg("कृपया सही YouTube या YouTube Shorts लिंक paste करें।");
         return;
       }
     } else {
       if (!file) {
+        setUploadProgress(0);
         setUploadMsg("पहले कोई वीडियो फाइल चुनें।");
         return;
       }
       if (!file.type.startsWith("video/")) {
+        setUploadProgress(0);
         setUploadMsg("सही वीडियो फाइल चुनें (MP4 / WebM / MOV)।");
         return;
       }
       if (file.size > MAX_UPLOAD_BYTES) {
+        setUploadProgress(0);
         setUploadMsg("Direct upload max 20 MB allowed. For larger videos, paste a YouTube link instead.");
         return;
       }
@@ -3499,23 +3532,51 @@ export default function App() {
 
     if (thumbFile) {
       if (!thumbFile.type.startsWith("image/")) {
+        setUploadProgress(0);
         setUploadMsg("Thumbnail के लिए सही image फाइल चुनें।");
         return;
       }
       if (thumbFile.size > 5 * 1024 * 1024) {
+        setUploadProgress(0);
         setUploadMsg("Thumbnail 5 MB से छोटा होना चाहिए।");
         return;
       }
     }
 
+    let scheduledIso: string | null = null;
+    if (uploadVisibility === "schedule") {
+      if (!scheduledAt) {
+        setUploadProgress(0);
+        setUploadMsg("Please choose a publish date and time for your scheduled video.");
+        return;
+      }
+      const parsedTs = new Date(scheduledAt).getTime();
+      if (!Number.isFinite(parsedTs) || parsedTs <= Date.now()) {
+        setUploadProgress(0);
+        setUploadMsg("Scheduled publish time must be in the future.");
+        return;
+      }
+      scheduledIso = new Date(parsedTs).toISOString();
+    }
+
+    uploadInFlightRef.current = true;
     setBusy(true);
-    setUploadProgress(isYoutubeMode ? 30 : 2);
-    setUploadMsg(isYoutubeMode ? "Publishing YouTube link..." : "Uploading video...");
+    setUploadProgress(isYoutubeMode ? 25 : 2);
+    setUploadMsg(isYoutubeMode ? "Preparing YouTube link..." : "Uploading video...");
 
     let uploadedVideoPath: string | null = null;
     let uploadedThumbPath: string | null = null;
 
     try {
+      // Ensure we have an active, non-expired auth session before writing
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      const activeUid = sessionData?.session?.user?.id || userId;
+      if (sessionErr || !sessionData?.session?.access_token || !activeUid) {
+        setUploadProgress(0);
+        setUploadMsg("Save error: Your login session expired. Please sign in again and retry.");
+        return;
+      }
+
       let finalVideoUrl = "";
       const isShortYt = uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl);
       let thumbnailUrl: string | null = isYoutubeMode && youtubeVideoId ? getYouTubeThumbnailUrl(youtubeVideoId) : null;
@@ -3525,7 +3586,7 @@ export default function App() {
       } else if (file) {
         const folder = uploadKind === "short" ? "shorts" : "long";
         const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const videoPath = `${userId}/${folder}/${Date.now()}-${safeName}`;
+        const videoPath = `${activeUid}/${folder}/${Date.now()}-${safeName}`;
 
         const { error: uploadError } = await uploadToStorageWithProgress(
           "videos",
@@ -3560,14 +3621,14 @@ export default function App() {
       if (thumbToUpload) {
         setUploadMsg(isAutoThumb ? "Uploading auto thumbnail..." : "Uploading thumbnail...");
         const safeThumbName = thumbToUpload.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const thumbPath = `${userId}/thumbnails/${Date.now()}-${safeThumbName}`;
+        const thumbPath = `${activeUid}/thumbnails/${Date.now()}-${safeThumbName}`;
 
         const { error: thumbError } = await uploadToStorageWithProgress(
           "videos",
           thumbPath,
           thumbToUpload,
           thumbToUpload.type || "image/jpeg",
-          pct => setUploadProgress((isYoutubeMode ? 60 : 78) + Math.round(pct * (isYoutubeMode ? 0.34 : 0.16)))
+          pct => setUploadProgress((isYoutubeMode ? 55 : 78) + Math.round(pct * (isYoutubeMode ? 0.3 : 0.16)))
         );
 
         if (thumbError) {
@@ -3579,7 +3640,7 @@ export default function App() {
             setUploadMsg("Thumbnail upload error: " + thumbError.message);
             return;
           }
-          // If auto-generated thumbnail upload fails transiently, still publish video (#t=0.5 fallback renders a frame)
+          // If auto-generated thumbnail upload fails transiently, still publish video
         } else {
           uploadedThumbPath = thumbPath;
 
@@ -3590,8 +3651,8 @@ export default function App() {
         }
       }
 
-      setUploadProgress(96);
-      setUploadMsg("Saving video...");
+      setUploadProgress(isYoutubeMode ? 75 : 92);
+      setUploadMsg("Reading video details...");
 
       let isShortUpload = isYoutubeMode ? isShortYt : uploadKind === "short";
       let detectedDurationSec = 0;
@@ -3609,7 +3670,10 @@ export default function App() {
         }
         if (detectedDurationSec <= 0 && finalVideoUrl) {
           try {
-            const probed = await probeDirectVideoDuration(finalVideoUrl);
+            const probed = await Promise.race([
+              probeDirectVideoDuration(finalVideoUrl),
+              new Promise<number>(resolve => window.setTimeout(() => resolve(0), 4000))
+            ]);
             if (Number.isFinite(probed) && probed > 0) {
               detectedDurationSec = Math.round(probed);
             }
@@ -3621,7 +3685,11 @@ export default function App() {
         const ytIdForDur = extractYouTubeVideoId(finalVideoUrl);
         if (ytIdForDur) {
           try {
-            const secs = await fetchYouTubeDuration(ytIdForDur);
+            // Cap optional duration lookup so slow/blocked metadata calls never stall publishing
+            const secs = await Promise.race([
+              fetchYouTubeDuration(ytIdForDur),
+              new Promise<number>(resolve => window.setTimeout(() => resolve(0), 3500))
+            ]);
             if (Number.isFinite(secs) && secs > 0) {
               detectedDurationSec = Math.round(secs);
               saveCachedDuration("", detectedDurationSec, ytIdForDur);
@@ -3632,23 +3700,12 @@ export default function App() {
         }
       }
 
-      let scheduledIso: string | null = null;
-      if (uploadVisibility === "schedule") {
-        if (!scheduledAt) {
-          setUploadMsg("Please choose a publish date and time for your scheduled video.");
-          return;
-        }
-        const parsedTs = new Date(scheduledAt).getTime();
-        if (!Number.isFinite(parsedTs) || parsedTs <= Date.now()) {
-          setUploadMsg("Scheduled publish time must be in the future.");
-          return;
-        }
-        scheduledIso = new Date(parsedTs).toISOString();
-      }
+      setUploadProgress(96);
+      setUploadMsg(isShortUpload ? "Saving Short..." : "Saving video...");
 
       const basePayload = {
-        user_id: userId,
-        title: cleanVideoTitle(title).trim(),
+        user_id: activeUid,
+        title: cleanTitle,
         description: cleanVideoTitle(uploadDescription).trim() || null,
         category: uploadCategory,
         is_short: isShortUpload,
@@ -3702,12 +3759,24 @@ export default function App() {
       }
 
       if (error) {
+        if (isAbortLikeError(error)) {
+          const alreadySaved = await wasRecentlySavedVideo(activeUid, finalVideoUrl, cleanTitle);
+          if (alreadySaved) {
+            setUploadProgress(100);
+            resetUploadForm();
+            setShowUpload(false);
+            setActive("Home");
+            setMessage(isShortUpload ? "Short published successfully!" : "Video published successfully!");
+            await loadVideos();
+            return;
+          }
+        }
         const toRemove = [uploadedVideoPath, uploadedThumbPath].filter((p): p is string => Boolean(p));
         if (toRemove.length > 0) {
           await supabase.storage.from("videos").remove(toRemove).catch(() => {});
         }
         setUploadProgress(0);
-        setUploadMsg("Save error: " + error.message);
+        setUploadMsg("Save error: " + formatPublishError(error));
         return;
       }
 
@@ -3715,13 +3784,14 @@ export default function App() {
       resetUploadForm();
       setShowUpload(false);
       setActive("Home");
+      setMessage(isShortUpload ? "Short published successfully!" : "Video published successfully!");
 
       await loadVideos();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Upload failed.";
       setUploadProgress(0);
-      setUploadMsg("Upload error: " + msg);
+      setUploadMsg("Save error: " + formatPublishError(err));
     } finally {
+      uploadInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -3730,15 +3800,23 @@ export default function App() {
     payload: ShortsPublishPayload,
     onProgress: (pct: number, msg?: string) => void
   ): Promise<string | null> => {
+    if (studioPublishInFlightRef.current) return "Upload already in progress.";
     if (!requireLogin()) return "Please sign in first.";
     if (!supabase || !userId) return "Supabase is not configured.";
 
+    studioPublishInFlightRef.current = true;
     let uploadedVideoPath: string | null = null;
     let uploadedThumbPath: string | null = null;
 
     try {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      const activeUid = sessionData?.session?.user?.id || userId;
+      if (sessionErr || !sessionData?.session?.access_token || !activeUid) {
+        return "Save error: Your login session expired. Please sign in again and retry.";
+      }
+
       const safeName = payload.videoFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const videoPath = `${userId}/shorts/${Date.now()}-${safeName}`;
+      const videoPath = `${activeUid}/shorts/${Date.now()}-${safeName}`;
       onProgress(5, "Uploading Short...");
 
       const { error: vErr } = await uploadToStorageWithProgress(
@@ -3758,7 +3836,7 @@ export default function App() {
       if (payload.thumbnailFile) {
         onProgress(80, "Uploading thumbnail...");
         const safeThumbName = payload.thumbnailFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const thumbPath = `${userId}/thumbnails/${Date.now()}-${safeThumbName}`;
+        const thumbPath = `${activeUid}/thumbnails/${Date.now()}-${safeThumbName}`;
         const { error: tErr } = await uploadToStorageWithProgress(
           "videos",
           thumbPath,
@@ -3774,9 +3852,10 @@ export default function App() {
       }
 
       onProgress(95, "Saving Short...");
+      const cleanTitle = cleanVideoTitle(payload.title).trim();
       const basePayload = {
-        user_id: userId,
-        title: cleanVideoTitle(payload.title).trim(),
+        user_id: activeUid,
+        title: cleanTitle,
         description: cleanVideoTitle(payload.description).trim() || null,
         category: payload.category || "Entertainment",
         is_short: true,
@@ -3810,19 +3889,32 @@ export default function App() {
       }
 
       if (error) {
+        if (isAbortLikeError(error)) {
+          const alreadySaved = await wasRecentlySavedVideo(activeUid, finalVideoUrl, cleanTitle);
+          if (alreadySaved) {
+            onProgress(100, "Published!");
+            setActive("Home");
+            setMessage("Short published successfully!");
+            await loadVideos();
+            return null;
+          }
+        }
         const toRemove = [uploadedVideoPath, uploadedThumbPath].filter((p): p is string => Boolean(p));
         if (toRemove.length > 0) {
           await supabase.storage.from("videos").remove(toRemove).catch(() => {});
         }
-        return "Save error: " + error.message;
+        return "Save error: " + formatPublishError(error);
       }
 
       onProgress(100, "Published!");
       setActive("Home");
+      setMessage("Short published successfully!");
       await loadVideos();
       return null;
     } catch (err) {
-      return err instanceof Error ? err.message : "Upload failed.";
+      return "Save error: " + formatPublishError(err);
+    } finally {
+      studioPublishInFlightRef.current = false;
     }
   };
 
@@ -7614,7 +7706,7 @@ export default function App() {
               <form
                 onSubmit={e => {
                   e.preventDefault();
-                  if (!busy) uploadVideo();
+                  if (!busy && !uploadInFlightRef.current) uploadVideo();
                 }}
                 style={{
                   maxWidth: 560,
@@ -7844,6 +7936,33 @@ export default function App() {
                             <img
                               src={previewImg}
                               alt="Thumbnail preview"
+                              onLoad={e => {
+                                if (
+                                  !thumbPreview &&
+                                  uploadSource === "youtube" &&
+                                  youtubeVideoId
+                                ) {
+                                  const fb = getYouTubeFallbackThumbnailUrl(youtubeVideoId);
+                                  if (
+                                    (e.currentTarget.naturalWidth === 0 || e.currentTarget.naturalWidth === 120) &&
+                                    e.currentTarget.src !== fb
+                                  ) {
+                                    e.currentTarget.src = fb;
+                                  }
+                                }
+                              }}
+                              onError={e => {
+                                if (
+                                  !thumbPreview &&
+                                  uploadSource === "youtube" &&
+                                  youtubeVideoId
+                                ) {
+                                  const fb = getYouTubeFallbackThumbnailUrl(youtubeVideoId);
+                                  if (e.currentTarget.src !== fb) {
+                                    e.currentTarget.src = fb;
+                                  }
+                                }
+                              }}
                               style={{
                                 width: "100%",
                                 height: "100%",
@@ -8337,7 +8456,7 @@ export default function App() {
                 {/* Real Upload Progress Bar */}
                 {(busy || uploadProgress > 0) && (
                   <div style={{ marginTop: 14 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: "#c4b5fd", marginBottom: 6 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: "#5B21B6", fontWeight: 600, marginBottom: 6 }}>
                       <span>{uploadMsg || "Uploading..."}</span>
                       <strong>{uploadProgress}%</strong>
                     </div>
@@ -8359,12 +8478,32 @@ export default function App() {
                   </div>
                 )}
 
-                {!busy && uploadMsg && uploadProgress === 0 && (
-                  <p style={{
-                    fontSize: 13,
-                    marginTop: 10,
-                    color: uploadMsg.toLowerCase().includes("error") ? "#f87171" : "#c4b5fd"
-                  }}>
+                {!busy && uploadMsg && (
+                  <p
+                    role="alert"
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      marginTop: 10,
+                      padding: "8px 12px",
+                      borderRadius: 10,
+                      color: /error|fail|timed out|expired|invalid|missing|पहले|कृपया/i.test(uploadMsg)
+                        ? "#B91C1C"
+                        : /success|published/i.test(uploadMsg)
+                          ? "#15803D"
+                          : "#5B21B6",
+                      background: /error|fail|timed out|expired|invalid|missing|पहले|कृपया/i.test(uploadMsg)
+                        ? "#FEF2F2"
+                        : /success|published/i.test(uploadMsg)
+                          ? "#F0FDF4"
+                          : "#F5F3FF",
+                      border: /error|fail|timed out|expired|invalid|missing|पहले|कृपया/i.test(uploadMsg)
+                        ? "1px solid #FECACA"
+                        : /success|published/i.test(uploadMsg)
+                          ? "1px solid #BBF7D0"
+                          : "1px solid #DDD6FE"
+                    }}
+                  >
                     {uploadMsg}
                   </p>
                 )}

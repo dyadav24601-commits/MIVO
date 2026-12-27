@@ -1,4 +1,4 @@
-const CACHE_NAME = "mivo-static-v45";
+const CACHE_NAME = "mivo-static-v46";
 const CORE_ASSETS = [
   "/",
   "/index.html",

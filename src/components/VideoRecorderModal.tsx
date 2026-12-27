@@ -132,6 +132,7 @@ export default function VideoRecorderModal({ categories, onPublishShort, onClose
     categories.find(c => c !== "All" && c !== "Trending") || "Entertainment"
   );
   const [uploading, setUploading] = useState(false);
+  const publishLockRef = useRef(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadMsg, setUploadMsg] = useState("");
 
@@ -694,36 +695,41 @@ export default function VideoRecorderModal({ categories, onPublishShort, onClose
   };
 
   const handleUploadShort = async () => {
-    if (!finalVideoFile || uploading) return;
+    if (!finalVideoFile || uploading || publishLockRef.current) return;
     if (!caption.trim()) {
       setUploadMsg("Add a caption or title for your Short.");
       return;
     }
+    publishLockRef.current = true;
     setUploading(true);
     setUploadPct(2);
     setUploadMsg("Uploading Short...");
-    const err = await onPublishShort(
-      {
-        videoFile: finalVideoFile,
-        thumbnailFile: customThumbFile || autoThumbFile,
-        title: caption.trim(),
-        description: description.trim(),
-        visibility,
-        category,
-        durationSec: Math.round(totalRecordedSec)
-      },
-      (pct, msg) => {
-        setUploadPct(pct);
-        if (msg) setUploadMsg(msg);
+    try {
+      const err = await onPublishShort(
+        {
+          videoFile: finalVideoFile,
+          thumbnailFile: customThumbFile || autoThumbFile,
+          title: caption.trim(),
+          description: description.trim(),
+          visibility,
+          category,
+          durationSec: Math.round(totalRecordedSec)
+        },
+        (pct, msg) => {
+          setUploadPct(pct);
+          if (msg) setUploadMsg(msg);
+        }
+      );
+      if (err) {
+        setUploadMsg(err);
+        setUploadPct(0);
+        return;
       }
-    );
-    if (err) {
-      setUploadMsg(err);
+      onClose();
+    } finally {
+      publishLockRef.current = false;
       setUploading(false);
-      return;
     }
-    setUploading(false);
-    onClose();
   };
 
   const activeSegment = segments[previewIdx] || segments[0];
