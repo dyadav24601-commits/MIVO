@@ -553,8 +553,19 @@ export default function ChannelProfile({
     };
 
     load();
+    const onSync = () => {
+      if (document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      void load();
+    };
+    window.addEventListener("online", onSync);
+    document.addEventListener("visibilitychange", onSync);
+    const timer = window.setInterval(onSync, 25000);
     return () => {
       cancelled = true;
+      window.removeEventListener("online", onSync);
+      document.removeEventListener("visibilitychange", onSync);
+      window.clearInterval(timer);
     };
   }, [channelId, currentUserId]);
 
@@ -626,6 +637,7 @@ export default function ChannelProfile({
           <img
             src={bannerUrl}
             alt={`${channelName} banner`}
+            onError={e => { e.currentTarget.style.display = "none"; }}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
         ) : (
@@ -1035,7 +1047,8 @@ export default function ChannelProfile({
                         src={avatarUrl}
                         alt={channelName}
                         referrerPolicy="no-referrer"
-                        style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", flex: "none" }}
+                        onError={e => { e.currentTarget.style.display = "none"; }}
+                        style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", flex: "none", background: "#F3E8FF" }}
                       />
                     ) : (
                       <div
@@ -1139,12 +1152,14 @@ export default function ChannelProfile({
                       src={post.image_url}
                       alt="Community post"
                       loading="lazy"
+                      onError={e => { e.currentTarget.style.display = "none"; }}
                       style={{
                         width: "100%",
                         maxHeight: 420,
                         objectFit: "cover",
                         borderRadius: 12,
                         border: "1px solid #E9D5FF",
+                        background: "#F5F3FF",
                         display: "block",
                         marginBottom: 10
                       }}

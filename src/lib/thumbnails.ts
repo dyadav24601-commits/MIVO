@@ -353,6 +353,9 @@ export function autoHealVideoThumbnail(opts: {
   if (extractYouTubeVideoId(videoUrl)) return Promise.resolve(null);
 
   const existing = getHealedThumbnailUrl(videoId);
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return Promise.resolve(existing || null);
+  }
   // If we already have a permanent https URL, reuse it immediately
   if (existing && /^https?:\/\//i.test(existing)) {
     return Promise.resolve(existing);

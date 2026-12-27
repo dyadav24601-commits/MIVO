@@ -92,7 +92,7 @@ export function ThumbLoadingBox({
         width: "100%",
         height: "100%",
         aspectRatio,
-        background: "linear-gradient(135deg, #18181B 0%, #27272A 50%, #18181B 100%)",
+        background: "linear-gradient(135deg, #F5F3FF 0%, #EDE9FE 50%, #F5F3FF 100%)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -103,7 +103,7 @@ export function ThumbLoadingBox({
         viewBox="0 0 24 24"
         width={compact ? 16 : 26}
         height={compact ? 16 : 26}
-        fill="rgba(255,255,255,0.28)"
+        fill="rgba(109,40,217,0.32)"
         aria-hidden="true"
       >
         <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14Z" />
@@ -156,8 +156,14 @@ export function SmartCardThumb({
     });
   }, [videoId]);
 
+  const isOfflineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+
   useEffect(() => {
     if (!videoId || !videoUrl || isYt) return;
+    if (isOfflineNow) {
+      setHealFailed(true);
+      return;
+    }
     if (rawThumb && !failed) return;
     if (healedUrl && !failed) return;
     let cancelled = false;
@@ -178,7 +184,7 @@ export function SmartCardThumb({
     return () => {
       cancelled = true;
     };
-  }, [videoId, videoUrl, ownerUserId, isYt, rawThumb, healedUrl, failed]);
+  }, [videoId, videoUrl, ownerUserId, isYt, isOfflineNow, rawThumb, healedUrl, failed]);
 
   if (thumb && !failed) {
     return (
@@ -204,12 +210,19 @@ export function SmartCardThumb({
             setFailed(true);
           }
         }}
-        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", aspectRatio }}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          display: "block",
+          background: "#F5F3FF",
+          aspectRatio
+        }}
       />
     );
   }
 
-  if (!isYt && videoUrl && !healFailed) {
+  if (!isYt && videoUrl && !healFailed && !isOfflineNow) {
     return <ThumbLoadingBox compact={compact} aspectRatio={aspectRatio} />;
   }
 

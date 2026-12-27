@@ -39,6 +39,7 @@ import VoiceSearchModal, {
   isVoiceSearchSupported
 } from "./components/VoiceSearchModal";
 import { MivoThumbFallback, SmartCardThumb, ThumbLoadingBox } from "./components/VideoThumbFallback";
+import OfflinePage from "./components/OfflinePage";
 import {
   getCachedDuration,
   saveCachedDuration,
@@ -526,8 +527,14 @@ function FeedCard({
     });
   }, [video.id]);
 
+  const cardOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+
   useEffect(() => {
     if (ytId || !video.video_url) return;
+    if (cardOffline) {
+      setHealFailed(true);
+      return;
+    }
     if (cleanThumbSrc && !imgFailed) return;
     if (healedThumb && !imgFailed) return;
     let cancelled = false;
@@ -548,7 +555,7 @@ function FeedCard({
     return () => {
       cancelled = true;
     };
-  }, [video.id, video.video_url, video.user_id, ytId, cleanThumbSrc, healedThumb, imgFailed]);
+  }, [video.id, video.video_url, video.user_id, ytId, cardOffline, cleanThumbSrc, healedThumb, imgFailed]);
 
   // One-shot impression analytics
   useEffect(() => {
@@ -575,7 +582,7 @@ function FeedCard({
         ref={boxRef}
         className="feedthumb"
         style={{
-          background: "#18181B",
+          background: "#F5F3FF",
           borderRadius: 12,
           overflow: "hidden"
         }}
@@ -587,7 +594,7 @@ function FeedCard({
             alt={video.title}
             loading={eager ? "eager" : "lazy"}
             decoding={eager ? "sync" : "async"}
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", background: "#F5F3FF" }}
             onLoad={e => {
               const nw = e.currentTarget.naturalWidth;
               if (cleanThumbFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== cleanThumbFallback) {
@@ -606,7 +613,7 @@ function FeedCard({
               }
             }}
           />
-        ) : !ytId && video.video_url && !healFailed ? (
+        ) : !ytId && video.video_url && !healFailed && !cardOffline ? (
           <ThumbLoadingBox />
         ) : (
           <MivoThumbFallback title={video.title} />
@@ -885,7 +892,8 @@ function HomeCommunityPostCard({
             src={post.image_url}
             alt="Community post"
             loading="lazy"
-            style={{ width: "100%", maxHeight: 340, objectFit: "cover", display: "block" }}
+            onError={e => { e.currentTarget.style.display = "none"; }}
+            style={{ width: "100%", maxHeight: 340, objectFit: "cover", display: "block", background: "#F5F3FF" }}
           />
         </div>
       )}
@@ -1154,12 +1162,12 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           width: "100%",
           height: "100%",
           objectFit: "cover",
-          background: "#000",
+          background: "#F5F3FF",
           display: "block",
           pointerEvents: "none"
         }}
       />
-    ) : !ytId && video.video_url && !healFailed ? (
+    ) : !ytId && video.video_url && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false) ? (
       <ThumbLoadingBox />
     ) : (
       <MivoThumbFallback title={video.title} />
@@ -1239,7 +1247,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
             onLoadedMetadata={e => {
               const d = e.currentTarget.duration;
               if (Number.isFinite(d) && d > 0) setDur(d);
-              if (!video.thumbnail_url && !healedThumb && !healFailed) {
+              if (!video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
                 void autoHealVideoThumbnail({
                   videoId: video.id,
                   videoUrl: video.video_url,
@@ -1904,7 +1912,9 @@ export default function App() {
   const [active, setActive] = useState("Home");
   const [videos, setVideos] = useState<Video[]>(initialCachedRef.current);
   const [playing, setPlaying] = useState<Video | null>(null);
-  const [loading, setLoading] = useState(initialCachedRef.current.length === 0);
+  const [loading, setLoading] = useState(
+    () => !(typeof navigator !== "undefined" && navigator.onLine === false) && (initialCachedRef.current?.length ?? 0) === 0
+  );
   const [splashMounted, setSplashMounted] = useState(true);
   const [splashVisible, setSplashVisible] = useState(true);
   const retryTimerRef = useRef<number | null>(null);
@@ -2176,7 +2186,9 @@ export default function App() {
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? navigator.onLine === false : false
   );
+  const [hasOnlineFeed, setHasOnlineFeed] = useState(false);
   const [backOnlineToast, setBackOnlineToast] = useState(false);
+  const viewingInFlightRef = useRef<Set<string>>(new Set());
   const backOnlineTimerRef = useRef<number | null>(null);
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -2314,9 +2326,7 @@ export default function App() {
     }
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       setIsOffline(true);
-      if (videosCountRef.current === 0) {
-        setLoadError("You are offline. Reconnect to load videos.");
-      }
+      setLoadError("You are offline. Reconnect to load videos.");
       setLoading(false);
       return;
     }
@@ -2333,22 +2343,38 @@ export default function App() {
       if (error) {
         const msg = formatSupabaseError(error);
         console.warn("Silent video fetch retry:", msg);
-        if (videosCountRef.current === 0) {
-          setLoadError(msg);
+        setLoadError(msg);
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          setIsOffline(true);
+        } else {
+          scheduleSilentRetry();
         }
-        scheduleSilentRetry();
       } else if (data) {
+        setIsOffline(false);
         setLoadError("");
+        setHasOnlineFeed(true);
         const list = (data as Video[]).map(v => ({
           ...v,
           title: cleanVideoTitle(v.title || "").trim() || "Untitled Video",
           description: v.description ? cleanVideoTitle(v.description).trim() || null : null,
           video_url: normalizeVideoUrl(v.video_url, Boolean(v.is_short)),
           is_short: Boolean(v.is_short),
-          views: Number(v.views || 0)
+          views: Math.max(0, Math.floor(Number(v.views || 0)))
         }));
         setVideos(list);
         saveCachedVideos(list);
+        // Keep active playing/Short view count synced with fresh DB list
+        const viewsById = new Map(list.map(v => [v.id, v.views]));
+        setPlaying(prev => {
+          if (!prev) return prev;
+          const dbViews = viewsById.get(prev.id);
+          return typeof dbViews === "number" && dbViews !== prev.views ? { ...prev, views: dbViews } : prev;
+        });
+        setCurShort(prev => {
+          if (!prev) return prev;
+          const dbViews = viewsById.get(prev.id);
+          return typeof dbViews === "number" && dbViews !== prev.views ? { ...prev, views: dbViews } : prev;
+        });
 
         // Silently load community posts to interleave in the mixed Home feed
         void supabase
@@ -2373,16 +2399,40 @@ export default function App() {
     } catch (err) {
       const msg = formatSupabaseError(err);
       console.warn("Silent video fetch error:", msg);
-      if (videosCountRef.current === 0) {
-        setLoadError(msg);
+      setLoadError(msg);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOffline(true);
+      } else {
+        scheduleSilentRetry();
       }
-      scheduleSilentRetry();
     } finally {
       setLoading(false);
     }
   };
 
   const loadProfilesRef = useRef<(() => void) | null>(null);
+
+  const handleRetryConnection = () => {
+    const offlineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (offlineNow) {
+      setIsOffline(true);
+      setLoadError("You are offline. Reconnect to load videos.");
+      return;
+    }
+    setIsOffline(false);
+    setLoadError("");
+    setLoading(true);
+    void loadVideos(false);
+    loadProfilesRef.current?.();
+    const aw = activeWatchVideoRef.current;
+    if (aw) void loadVideoActionsRef.current?.(aw, true);
+    const uid = userIdRef.current;
+    if (uid) {
+      void loadMySubCountRef.current?.(uid);
+      void loadSubsRef.current?.();
+      void loadNotifsRef.current?.(uid, true);
+    }
+  };
 
   useEffect(() => {
     const onOffline = () => {
@@ -2395,6 +2445,7 @@ export default function App() {
     };
     const onOnline = () => {
       setIsOffline(false);
+      setLoadError("");
       setBackOnlineToast(true);
       if (backOnlineTimerRef.current !== null) {
         window.clearTimeout(backOnlineTimerRef.current);
@@ -2403,7 +2454,7 @@ export default function App() {
         setBackOnlineToast(false);
         backOnlineTimerRef.current = null;
       }, 2800);
-      loadVideos(videosCountRef.current > 0);
+      void loadVideos(false);
       loadProfilesRef.current?.();
       const aw = activeWatchVideoRef.current;
       if (aw) void loadVideoActionsRef.current?.(aw, true);
@@ -4209,6 +4260,8 @@ export default function App() {
       viewed.current.delete(video.id);
       return;
     }
+    if (viewingInFlightRef.current.has(video.id)) return;
+    viewingInFlightRef.current.add(video.id);
 
     try {
       const res = await recordVideoViewAtomic(video.id, getOrCreateVisitorKey());
@@ -4217,7 +4270,7 @@ export default function App() {
         return;
       }
       if (res.views === null) return;
-      const nextViews = res.views;
+      const nextViews = Math.max(0, Math.floor(res.views));
 
       setVideos(prev => {
         const next = prev.map(v => (v.id === video.id ? { ...v, views: nextViews } : v));
@@ -4240,6 +4293,8 @@ export default function App() {
     } catch (err) {
       viewed.current.delete(video.id);
       console.warn("registerView error:", err);
+    } finally {
+      viewingInFlightRef.current.delete(video.id);
     }
   };
 
@@ -4516,7 +4571,7 @@ export default function App() {
       });
 
     try {
-      const [likesResult, dislikesResult, subRes] = await Promise.all([
+      const [likesResult, dislikesResult, subRes, videoRowResult] = await Promise.all([
         supabase.from("likes")
           .select("user_id", { count: "exact", head: true })
           .eq("video_id", video.id)
@@ -4527,7 +4582,12 @@ export default function App() {
           .eq("video_id", video.id)
           .eq("value", -1),
 
-        fetchChannelSubCount(video.user_id)
+        fetchChannelSubCount(video.user_id),
+
+        supabase.from("videos")
+          .select("views")
+          .eq("id", video.id)
+          .maybeSingle()
       ]);
 
       if (reqId !== videoActionsReqRef.current) return;
@@ -4539,7 +4599,25 @@ export default function App() {
         setDislikeCount(Math.max(0, dislikesResult.count));
       }
       if (subRes.ok) {
-        setChannelSubCount(subRes.count);
+        setChannelSubCount(Math.max(0, subRes.count));
+      }
+      if (!videoRowResult.error && videoRowResult.data && typeof videoRowResult.data.views === "number") {
+        const dbViews = Math.max(0, Math.floor(Number(videoRowResult.data.views)));
+        setVideos(prev => {
+          let changed = false;
+          const next = prev.map(v => {
+            if (v.id === video.id && v.views !== dbViews) {
+              changed = true;
+              return { ...v, views: dbViews };
+            }
+            return v;
+          });
+          if (changed) saveCachedVideos(next);
+          return changed ? next : prev;
+        });
+        setShortsList(prev => prev.map(v => (v.id === video.id && v.views !== dbViews ? { ...v, views: dbViews } : v)));
+        setPlaying(prev => (prev && prev.id === video.id && prev.views !== dbViews ? { ...prev, views: dbViews } : prev));
+        setCurShort(prev => (prev && prev.id === video.id && prev.views !== dbViews ? { ...prev, views: dbViews } : prev));
       }
 
       if (!userId) {
@@ -4676,7 +4754,10 @@ export default function App() {
         : "home");
 
     trackViewStart(video.id, resolvedSource);
-    registerView(video);
+    if (!viewed.current.has(video.id)) {
+      viewed.current.add(video.id);
+      registerView(video);
+    }
     await loadVideoActions(video);
   };
 
@@ -4878,8 +4959,12 @@ export default function App() {
         payload => {
           const updated = payload.new as Partial<Video> | null;
           if (!updated || typeof updated.views !== "number") return;
-          const nextViews = Number(updated.views);
-          setVideos(prev => prev.map(v => v.id === vid ? { ...v, views: nextViews } : v));
+          const nextViews = Math.max(0, Math.floor(Number(updated.views)));
+          setVideos(prev => {
+            const next = prev.map(v => (v.id === vid ? { ...v, views: nextViews } : v));
+            saveCachedVideos(next);
+            return next;
+          });
           setShortsList(prev => prev.map(v => v.id === vid ? { ...v, views: nextViews } : v));
           setPlaying(prev => prev && prev.id === vid ? { ...prev, views: nextViews } : prev);
           setCurShort(prev => prev && prev.id === vid ? { ...prev, views: nextViews } : prev);
@@ -4887,7 +4972,19 @@ export default function App() {
       )
       .subscribe();
 
+    // Cross-account privacy-safe sync (subscriptions RLS only emits Realtime to row owner)
+    const syncCounts = () => {
+      if (document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      const cur = activeWatchVideoRef.current;
+      if (cur && cur.id === vid) void loadVideoActionsRef.current?.(cur, true);
+    };
+    document.addEventListener("visibilitychange", syncCounts);
+    const pollId = window.setInterval(syncCounts, 25000);
+
     return () => {
+      document.removeEventListener("visibilitychange", syncCounts);
+      window.clearInterval(pollId);
       supabase?.removeChannel(channel);
     };
   }, [activeWatchVideo?.id]);
@@ -4916,6 +5013,7 @@ export default function App() {
 
         if (error) {
           setMessage("Like update error: " + error.message);
+          void loadVideoActions(t, true);
           return;
         }
 
@@ -4938,6 +5036,7 @@ export default function App() {
 
         if (error) {
           setMessage("Like update error: " + error.message);
+          void loadVideoActions(t, true);
           return;
         }
 
@@ -6576,7 +6675,7 @@ export default function App() {
         }
         .skel-card { min-width:0; }
         .skel-box {
-          background:#16161C; border-radius:12px;
+          background:#F5F3FF; border-radius:12px;
         }
         .skel-thumb { aspect-ratio:16/9; width:100%; }
         .skel-row { display:flex; gap:10px; padding:10px 4px 2px; align-items:center; }
@@ -7822,7 +7921,7 @@ export default function App() {
         </div>
       )}
 
-      {(isOffline || backOnlineToast) && (
+      {((isOffline && (Boolean(playing && !miniPlayer) || shortsOpen || Boolean(selectedChannel) || showYouTab)) || backOnlineToast) && (
         <div
           role="status"
           aria-live="polite"
@@ -10212,7 +10311,7 @@ export default function App() {
                 </div>
               )}
 
-              {(searchQuery || category !== "All") && isHome && !loading && !loadError && (
+              {(searchQuery || category !== "All") && isHome && !loading && !loadError && !isOffline && (
                 <div className="mivo-filter-bar">
                   <span>
                     {filteredVideos.length} result{filteredVideos.length === 1 ? "" : "s"}
@@ -10494,24 +10593,32 @@ export default function App() {
                 </div>
               )}
 
-              <div className="feed">
-                {videos.length === 0 && (loading || loadError)
-                  ? [0, 1, 2, 3].map(n => (
-                      <div key={"skel-" + n} className="skel-card" aria-hidden="true">
-                        <div className="skel-box skel-thumb" />
-                        <div className="skel-row">
-                          <div className="skel-box skel-avatar" />
-                          <div className="skel-lines">
-                            <div className="skel-box skel-line" style={{ width: "78%" }} />
-                            <div className="skel-box skel-line" style={{ width: "48%" }} />
+              {isOffline || (!loading && Boolean(loadError) && !hasOnlineFeed) ? (
+                <OfflinePage
+                  offline={isOffline}
+                  retrying={loading}
+                  onRetry={handleRetryConnection}
+                />
+              ) : (
+                <div className="feed">
+                  {videos.length === 0 && loading
+                    ? [0, 1, 2, 3].map(n => (
+                        <div key={"skel-" + n} className="skel-card" aria-hidden="true">
+                          <div className="skel-box skel-thumb" />
+                          <div className="skel-row">
+                            <div className="skel-box skel-avatar" />
+                            <div className="skel-lines">
+                              <div className="skel-box skel-line" style={{ width: "78%" }} />
+                              <div className="skel-box skel-line" style={{ width: "48%" }} />
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))
-                  : rows}
-              </div>
+                      ))
+                    : rows}
+                </div>
+              )}
 
-              {!loading && !loadError && videos.length > 0 && filteredVideos.length === 0 &&
+              {!isOffline && !loading && !loadError && videos.length > 0 && filteredVideos.length === 0 &&
                 active !== "Live" && active !== "Series" && (searchQuery || category !== "All") && (() => {
                 const trendingFallback = [...videos]
                   .filter(v =>
@@ -10616,30 +10723,7 @@ export default function App() {
 
               <div style={{ height: miniPlayer ? "142px" : "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
 
-              {videos.length === 0 && !loading && loadError && (
-                <button
-                  type="button"
-                  onClick={() => loadVideos()}
-                  style={{
-                    position: "fixed",
-                    left: "50%",
-                    bottom: "calc(72px + env(safe-area-inset-bottom, 0px))",
-                    transform: "translateX(-50%)",
-                    zIndex: 35,
-                    background: "rgba(22, 22, 28, 0.94)",
-                    border: "1px solid rgba(255, 255, 255, 0.14)",
-                    color: "#d4d4d8",
-                    borderRadius: 999,
-                    padding: "7px 14px",
-                    fontSize: 12,
-                    fontWeight: 500,
-                    whiteSpace: "nowrap",
-                    boxShadow: "0 4px 16px rgba(0, 0, 0, 0.45)"
-                  }}
-                >
-                  No connection • Retry
-                </button>
-              )}
+              {/* Offline/connection errors now render the full purple/white OfflinePage cleanly above */}
             </>
           )}
 

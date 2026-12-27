@@ -143,18 +143,26 @@ $$;
 REVOKE ALL ON FUNCTION public.mark_all_notifications_read() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.mark_all_notifications_read() TO authenticated;
 
--- Enable Realtime on public.notifications (idempotent)
+-- Enable Realtime on notifications, videos, likes, and comments (idempotent)
 DO $$
+DECLARE
+  tbl text;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_publication_tables
-      WHERE pubname = 'supabase_realtime'
-        AND schemaname = 'public'
-        AND tablename = 'notifications'
-    ) THEN
-      ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications;
-    END IF;
+    FOREACH tbl IN ARRAY ARRAY['notifications', 'videos', 'likes', 'comments']
+    LOOP
+      IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = tbl
+      ) AND NOT EXISTS (
+        SELECT 1 FROM pg_publication_tables
+        WHERE pubname = 'supabase_realtime'
+          AND schemaname = 'public'
+          AND tablename = tbl
+      ) THEN
+        EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+      END IF;
+    END LOOP;
   END IF;
 END $$;
 
@@ -396,11 +404,11 @@ BEGIN
 
   IF v_counted > 0 THEN
     UPDATE public.videos
-    SET views = COALESCE(views, 0) + 1
+    SET views = GREATEST(0, COALESCE(views, 0) + 1)
     WHERE id = vid
-    RETURNING COALESCE(views, 0)::bigint INTO v_views;
+    RETURNING GREATEST(0, COALESCE(views, 0))::bigint INTO v_views;
   ELSE
-    SELECT COALESCE(views, 0)::bigint
+    SELECT GREATEST(0, COALESCE(views, 0))::bigint
     INTO v_views
     FROM public.videos
     WHERE id = vid;
