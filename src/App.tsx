@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { supabase, supabaseConfigError, formatSupabaseError, formatPublishError, isAbortLikeError, getChannelSubCount } from "./lib/supabase";
 import {
+  extractTimestampsFromText,
   generateChapters,
   generateHashtags,
-  generateTakeaways,
   generateUploadMetadataFromContext,
+  isSyntheticPlaceholderPack,
   readDuration,
   fmtStamp,
   saveAIPack,
@@ -2108,7 +2109,8 @@ export default function App() {
   const [subscribed, setSubscribed] = useState(false);
   const [channelSubCount, setChannelSubCount] = useState(0);
   const [mySubCount, setMySubCount] = useState(0);
-  const [actionsLoading, setActionsLoading] = useState(false);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [subIds, setSubIds] = useState<string[]>([]);
   const [playlistName, setPlaylistName] = useState("");
@@ -4041,6 +4043,8 @@ export default function App() {
 
   const resetActions = () => {
     setComments([]);
+    setCommentsLoading(false);
+    setCommentsError("");
     setLiked(false);
     setLikeCount(0);
     setDisliked(false);
@@ -4167,38 +4171,50 @@ export default function App() {
       return;
     }
     const existing = loadAIPack(playing.title);
-    if (existing) {
+    if (existing && !isSyntheticPlaceholderPack(existing) && existing.chapters.length >= 2) {
       setAiPack(existing);
       setAiOpen(true);
       return;
     }
+    const realDescChapters = extractTimestampsFromText(
+      playing.description,
+      playerRef.current?.duration || playing.duration || 0
+    );
     const pack: AIPack = {
-      chapters: generateChapters(
-        playerRef.current?.duration || 0
-      ),
-      hashtags: generateHashtags(playing.title, playing.category || ""),
-      takeaways: generateTakeaways(
-        playing.title,
-        playing.category || "",
-        playerRef.current?.duration || 0
-      )
+      chapters: realDescChapters,
+      hashtags: generateHashtags(`${playing.title} ${playing.description || ""}`, playing.category || ""),
+      takeaways: []
     };
     setAiPack(pack);
     setAiOpen(true);
   };
 
-  const saveWatchAI = () => {
-    if (aiPack && playing) {
-      saveAIPack(playing.title, aiPack);
+  const saveWatchAI = (packToSave?: AIPack) => {
+    const targetPack = packToSave || aiPack;
+    if (targetPack && targetPack.chapters.length > 0 && playing) {
+      setAiPack(targetPack);
+      saveAIPack(playing.title, targetPack);
       setAiNote("AI Key Moments सेव हो गए — अगली बार यहीं दिखेंगे।");
     }
   };
 
   const jumpTo = (time: number) => {
+    const targetSec = Math.max(0, Math.round(time));
     const v = playerRef.current;
-    if (!v) return;
-    v.currentTime = time;
-    v.play().catch(() => {});
+    if (v && typeof v.currentTime === "number") {
+      try {
+        v.currentTime = targetSec;
+        v.play().catch(() => {});
+        return;
+      } catch {
+        // fall through to iframe seek
+      }
+    }
+    const ytIframe = document.querySelector(".watch-player-wrap iframe") as HTMLIFrameElement | null;
+    if (ytIframe) {
+      sendYouTubeCommand(ytIframe, "seekTo", [targetSec, true]);
+      sendYouTubeCommand(ytIframe, "playVideo");
+    }
   };
 
   const loadMySubCount = async (uid: string | null) => {
@@ -4217,10 +4233,40 @@ export default function App() {
   const loadVideoActions = async (video: Video, silent = false) => {
     if (!supabase) return;
     const reqId = ++videoActionsReqRef.current;
-    if (!silent) setActionsLoading(true);
+    if (!silent) {
+      setCommentsLoading(true);
+      setCommentsError("");
+    }
+
+    // Load comments independently so likes/subs latency never traps Comments in a loading spinner
+    const commentsPromise = Promise.resolve(
+      supabase
+        .from("comments")
+        .select("*")
+        .eq("video_id", video.id)
+        .order("created_at", { ascending: false })
+    )
+      .then(commentsResult => {
+        if (reqId !== videoActionsReqRef.current) return;
+        if (commentsResult.error) {
+          setCommentsError("Comments लोड नहीं हो सके। कृपया दोबारा कोशिश करें।");
+        } else {
+          setCommentsError("");
+          setComments((commentsResult.data || []) as Comment[]);
+        }
+      })
+      .catch(() => {
+        if (reqId !== videoActionsReqRef.current) return;
+        setCommentsError("Comments लोड नहीं हो सके। कृपया दोबारा कोशिश करें।");
+      })
+      .finally(() => {
+        if (!silent && reqId === videoActionsReqRef.current) {
+          setCommentsLoading(false);
+        }
+      });
 
     try {
-      const [likesResult, dislikesResult, commentsResult, subCount] = await Promise.all([
+      const [likesResult, dislikesResult, subCount] = await Promise.all([
         supabase.from("likes")
           .select("user_id", { count: "exact", head: true })
           .eq("video_id", video.id)
@@ -4231,11 +4277,6 @@ export default function App() {
           .eq("video_id", video.id)
           .eq("value", -1),
 
-        supabase.from("comments")
-          .select("*")
-          .eq("video_id", video.id)
-          .order("created_at", { ascending: false }),
-
         getChannelSubCount(video.user_id)
       ]);
 
@@ -4243,13 +4284,13 @@ export default function App() {
 
       setLikeCount(likesResult.count || 0);
       setDislikeCount(dislikesResult.count || 0);
-      setComments((commentsResult.data || []) as Comment[]);
       setChannelSubCount(subCount);
 
       if (!userId) {
         setLiked(false);
         setDisliked(false);
         setSubscribed(false);
+        await commentsPromise;
         return;
       }
 
@@ -4272,12 +4313,12 @@ export default function App() {
       setLiked(myLike.data?.value === 1);
       setDisliked(myLike.data?.value === -1);
       setSubscribed(!!subscriptionResult.data);
+      await commentsPromise;
     } catch (err) {
       if (reqId === videoActionsReqRef.current) {
         console.warn("loadVideoActions error:", err);
       }
-    } finally {
-      if (!silent && reqId === videoActionsReqRef.current) setActionsLoading(false);
+      await commentsPromise;
     }
   };
 
@@ -8882,10 +8923,12 @@ export default function App() {
 
                 {aiOpen && (
                   <AIStudioPanel
+                    key={playing.id}
                     title={playing.title}
                     description={playing.description}
                     category={playing.category}
-                    durationSec={playerRef.current?.duration || 0}
+                    videoUrl={playing.video_url}
+                    durationSec={playerRef.current?.duration || playing.duration || 0}
                     comments={comments.map(c => c.content)}
                     aiPack={aiPack}
                     onJumpTo={jumpTo}
@@ -8904,12 +8947,15 @@ export default function App() {
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <span>Comments</span>
                       <span className="comments-preview-count">{comments.length}</span>
-                      {actionsLoading && <span className="mivo-spinner" aria-label="Loading comments" />}
                     </span>
                     <span style={{ color: "#606060", fontSize: 13 }}>Tap to open ›</span>
                   </div>
                   <div className="comments-preview-body">
-                    {comments.length > 0 ? (() => {
+                    {commentsError ? (
+                      <span className="comments-preview-text" style={{ color: "#B91C1C" }}>
+                        {commentsError}
+                      </span>
+                    ) : comments.length > 0 ? (() => {
                       const firstCommenter = profileInfoOf(comments[0].user_id);
                       return (
                         <>
@@ -8933,7 +8979,7 @@ export default function App() {
                             size={24}
                           />
                           <span className="comments-preview-text" style={{ color: "#606060" }}>
-                            Add a comment...
+                            {commentsLoading ? "Comments लोड हो रहे हैं..." : "Add a comment..."}
                           </span>
                         </>
                       );
@@ -9776,7 +9822,37 @@ export default function App() {
             </div>
 
             <div style={{ flex: 1, overflowY: "auto", paddingTop: 6 }}>
-              {comments.length === 0 && (
+              {commentsError && (
+                <div style={{ textAlign: "center", paddingTop: 20 }}>
+                  <p style={{ color: "#FCA5A5", fontSize: 13.5, margin: "0 0 10px" }}>
+                    {commentsError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = shortsOpen ? curShort : playing;
+                      if (target) void loadVideoActions(target);
+                    }}
+                    style={{
+                      background: "#6D28D9",
+                      color: "#FFFFFF",
+                      border: 0,
+                      borderRadius: 18,
+                      padding: "7px 16px",
+                      fontSize: 13,
+                      fontWeight: 600
+                    }}
+                  >
+                    दोबारा कोशिश करें
+                  </button>
+                </div>
+              )}
+              {!commentsError && commentsLoading && comments.length === 0 && (
+                <p style={{ color: "#D1D5DB", fontSize: 14, textAlign: "center", paddingTop: 24 }}>
+                  Comments लोड हो रहे हैं...
+                </p>
+              )}
+              {!commentsError && !commentsLoading && comments.length === 0 && (
                 <p style={{ color: "#D1D5DB", fontSize: 14, textAlign: "center", paddingTop: 24 }}>
                   अभी कोई Comment नहीं है। पहला Comment लिखें!
                 </p>
