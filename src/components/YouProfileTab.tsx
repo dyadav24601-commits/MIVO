@@ -3,6 +3,7 @@ import { supabase } from "../lib/supabase";
 import type { ChannelVideo } from "./ChannelProfile";
 import { MicIcon } from "./VoiceSearchModal";
 import { SmartCardThumb } from "./VideoThumbFallback";
+import { isOwnerEmail } from "../lib/ownerAnalytics";
 
 type Props = {
   userId: string;
@@ -34,6 +35,7 @@ type Props = {
   onTurnOffIncognito: () => void;
   subscriberCount?: number;
   onOpenMonetization?: () => void;
+  onOpenOwnerDashboard?: () => void;
   canInstallApp?: boolean;
   onInstallApp?: () => void;
   iosInstallHint?: boolean;
@@ -94,6 +96,7 @@ const glassPillStyle: React.CSSProperties = {
 
 export default function YouProfileTab({
   userId,
+  userEmail,
   displayName,
   handle,
   avatarUrl,
@@ -121,6 +124,7 @@ export default function YouProfileTab({
   onTurnOffIncognito,
   subscriberCount = 0,
   onOpenMonetization,
+  onOpenOwnerDashboard,
   canInstallApp = false,
   onInstallApp,
   iosInstallHint = false,
@@ -564,6 +568,57 @@ export default function YouProfileTab({
               <span style={{ color: "#5B21B6", fontSize: 22, lineHeight: 1, flex: "none" }}>›</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {isOwnerEmail(userEmail) && onOpenOwnerDashboard && (
+        <div style={{ padding: "0 16px 12px" }}>
+          <button
+            type="button"
+            onClick={onOpenOwnerDashboard}
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              background: "linear-gradient(135deg, #4C1D95 0%, #6D28D9 60%, #4F46E5 100%)",
+              border: 0,
+              borderRadius: 14,
+              padding: "12px 14px",
+              color: "#FFFFFF",
+              cursor: "pointer",
+              textAlign: "left",
+              boxShadow: "0 6px 16px rgba(109, 40, 217, 0.22)"
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0 }}>
+              <span
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: "rgba(255,255,255,0.18)",
+                  display: "grid",
+                  placeItems: "center",
+                  fontSize: 17,
+                  flex: "none"
+                }}
+                aria-hidden="true"
+              >
+                🔒
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 14.5, fontWeight: 800, color: "#FFFFFF" }}>
+                  Owner Dashboard
+                </div>
+                <div style={{ fontSize: 11.5, color: "#E9D5FF", marginTop: 1 }}>
+                  Private visitors, users, creators &amp; engagement analytics
+                </div>
+              </div>
+            </div>
+            <span style={{ color: "#FFFFFF", fontSize: 22, lineHeight: 1, flex: "none" }}>›</span>
+          </button>
         </div>
       )}
 

@@ -61,6 +61,8 @@ type Props = {
   onMoreVideo?: (v: ChannelVideo) => void;
   onDeleteVideo?: (v: ChannelVideo) => void;
   onAnalytics?: (v: ChannelVideo) => void;
+  isAppOwner?: boolean;
+  onOpenOwnerDashboard?: () => void;
   onRequireLogin: () => boolean;
   onLogout?: () => void;
 };
@@ -240,6 +242,8 @@ export default function ChannelProfile({
   onMoreVideo,
   onDeleteVideo,
   onAnalytics,
+  isAppOwner = false,
+  onOpenOwnerDashboard,
   onRequireLogin
 }: Props) {
   const [tab, setTab] = useState<TabId>(initialTab || "videos");
@@ -785,6 +789,34 @@ export default function ChannelProfile({
           </>
         )}
       </div>
+
+      {isOwner && isAppOwner && onOpenOwnerDashboard && (
+        <div style={{ padding: "0 16px 8px" }}>
+          <button
+            type="button"
+            onClick={onOpenOwnerDashboard}
+            style={{
+              width: "100%",
+              background: "linear-gradient(135deg, #6D28D9 0%, #4F46E5 100%)",
+              color: "#FFFFFF",
+              border: 0,
+              borderRadius: 22,
+              padding: "9px 14px",
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 7,
+              boxShadow: "0 4px 12px rgba(109, 40, 217, 0.25)"
+            }}
+          >
+            <span aria-hidden="true">🔒</span>
+            <span>Owner Dashboard</span>
+          </button>
+        </div>
+      )}
 
       {subError && (
         <p style={{ color: "#B91C1C", fontSize: 12.5, padding: "0 16px", margin: "4px 0 0" }}>

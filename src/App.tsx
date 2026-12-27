@@ -85,6 +85,13 @@ import {
 } from "./lib/audioMedia";
 import { deleteVideoFromSupabase } from "./lib/videoDelete";
 import {
+  OWNER_DASHBOARD_PATH,
+  isOwnerDashboardPath,
+  isOwnerEmail,
+  trackDailyAppVisit
+} from "./lib/ownerAnalytics";
+import OwnerDashboard from "./components/OwnerDashboard";
+import {
   getAccountSession,
   loadSavedAccounts,
   loadSettings,
@@ -1996,6 +2003,31 @@ export default function App() {
   const [infoPage, setInfoPage] = useState<InfoPageKey | null>(() =>
     getInfoPageFromPath(window.location.pathname)
   );
+  const [authReady, setAuthReady] = useState<boolean>(() => !supabase);
+  const [ownerDashOpen, setOwnerDashOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? isOwnerDashboardPath(window.location.pathname) : false
+  );
+
+  // Record at most 1 unique visit per visitor per IST day (guests + signed-in users)
+  useEffect(() => {
+    if (!supabase) return;
+    void trackDailyAppVisit(supabase, window.location.pathname);
+  }, []);
+
+  // Strict route guard for /owner-dashboard: only dyadav24601@gmail.com may access
+  useEffect(() => {
+    if (!authReady) return;
+    const onOwnerRoute = isOwnerDashboardPath(window.location.pathname);
+    if ((ownerDashOpen || onOwnerRoute) && (!userId || !isOwnerEmail(userEmail))) {
+      setOwnerDashOpen(false);
+      if (onOwnerRoute) {
+        try {
+          window.history.replaceState({}, "", "/");
+        } catch {}
+      }
+      setActive("Home");
+    }
+  }, [authReady, ownerDashOpen, userId, userEmail]);
   const [file, setFile] = useState<File | null>(null);
   const [videoPreview, setVideoPreview] = useState("");
   const [thumbFile, setThumbFile] = useState<File | null>(null);
@@ -2489,6 +2521,9 @@ export default function App() {
       })
       .catch(err => {
         console.warn("Session restore error:", err);
+      })
+      .finally(() => {
+        if (mounted) setAuthReady(true);
       });
 
     const onPageShow = () => {
@@ -5230,11 +5265,16 @@ export default function App() {
     if (showNotifs) { setShowNotifs(false); return; }
     if (showSearch) { setShowSearch(false); return; }
     if (mobileDrawerOpen) { setMobileDrawerOpen(false); return; }
+    if (ownerDashOpen && !isOwnerDashboardPath(window.location.pathname)) {
+      setOwnerDashOpen(false);
+      return;
+    }
 
     // 3) Full-screen players / creator channel / profile tab: restore exact previous screen
     if (shortsOpen || (playing && !miniPlayer) || selectedChannel || showYouTab) {
       if (restoreNavSnapshot()) {
         setInfoPage(getInfoPageFromPath(window.location.pathname));
+        setOwnerDashOpen(isOwnerDashboardPath(window.location.pathname) && isOwnerEmail(userEmail));
         return;
       }
       setShortsOpen(false);
@@ -5246,8 +5286,49 @@ export default function App() {
       setActive("Home");
     }
 
-    // 4) Sync URL-backed info pages
+    // 4) Sync URL-backed info pages and owner dashboard
     setInfoPage(getInfoPageFromPath(window.location.pathname));
+    setOwnerDashOpen(isOwnerDashboardPath(window.location.pathname) && isOwnerEmail(userEmail));
+  };
+
+  const openOwnerDashboard = () => {
+    if (!userId || !isOwnerEmail(userEmail)) {
+      setOwnerDashOpen(false);
+      if (isOwnerDashboardPath(window.location.pathname)) {
+        try { window.history.replaceState({}, "", "/"); } catch {}
+      }
+      setActive("Home");
+      return;
+    }
+    captureNavSnapshot();
+    if (playing) setMiniPlayer(true);
+    setShortsOpen(false);
+    setShowUpload(false);
+    setShowAuth(false);
+    setShowPlaylists(false);
+    setShowYouTab(false);
+    setShowSettings(false);
+    setShowMonetization(false);
+    setSelectedChannel(null);
+    setInfoPage(null);
+    setMobileDrawerOpen(false);
+    setShowSearch(false);
+    setShowNotifs(false);
+    setOwnerDashOpen(true);
+    if (!isOwnerDashboardPath(window.location.pathname)) {
+      window.history.pushState({}, "", OWNER_DASHBOARD_PATH);
+    }
+    window.scrollTo(0, 0);
+  };
+
+  const closeOwnerDashboard = () => {
+    setOwnerDashOpen(false);
+    if (isOwnerDashboardPath(window.location.pathname)) {
+      window.history.replaceState({}, "", "/");
+    }
+    if (!restoreNavSnapshot()) {
+      setActive("Home");
+    }
   };
 
   const go = (tab: string) => {
@@ -5271,12 +5352,13 @@ export default function App() {
     setShowNotifs(false);
     setShowYouTab(false);
     setShowSettings(false);
+    setOwnerDashOpen(false);
     setMobileDrawerOpen(false);
     setInfoPage(null);
     if (tab !== "Subscriptions") {
       setSubFilterChannelId(null);
     }
-    if (getInfoPageFromPath(window.location.pathname)) {
+    if (getInfoPageFromPath(window.location.pathname) || isOwnerDashboardPath(window.location.pathname)) {
       window.history.pushState({}, "", "/");
     }
     setSelectedChannel(null);
@@ -5415,7 +5497,7 @@ export default function App() {
     : filteredVideos;
 
   const showFeed = (!playing || miniPlayer) && !selectedChannel && !showAuth && !showUpload &&
-    !showPlaylists && !shortsOpen && !showYouTab && !showSettings && !infoPage;
+    !showPlaylists && !shortsOpen && !showYouTab && !showSettings && !infoPage && !ownerDashOpen;
 
   const isHome = active === "Home" || active === "Explore";
   const longs = feedVideos.filter(v => !v.is_short);
@@ -7353,7 +7435,7 @@ export default function App() {
         .yt-sheet-ico { color:#6D28D9 !important; }
       `}</style>
 
-      {!(playing && !miniPlayer) && !showYouTab && !showSettings && !shortsOpen && (
+      {!(playing && !miniPlayer) && !showYouTab && !showSettings && !shortsOpen && !ownerDashOpen && (
       <header className="mivo-header">
         <div className="mivo-header-left">
           <button
@@ -9310,6 +9392,8 @@ export default function App() {
                 onOpenShort={(v, list) => openShorts(v, list)}
                 onMoreVideo={v => openMoreVideo(v)}
                 onDeleteVideo={v => deleteVideo(v as Video)}
+                isAppOwner={Boolean(userId && isOwnerEmail(userEmail))}
+                onOpenOwnerDashboard={openOwnerDashboard}
                 onRequireLogin={requireLogin}
                 onLogout={logOut}
               />
@@ -10110,6 +10194,20 @@ export default function App() {
             />
           )}
 
+          {ownerDashOpen && userId && isOwnerEmail(userEmail) && (
+            <OwnerDashboard
+              userEmail={userEmail}
+              onBack={closeOwnerDashboard}
+              onOpenCreator={c => {
+                setOwnerDashOpen(false);
+                if (isOwnerDashboardPath(window.location.pathname)) {
+                  window.history.pushState({}, "", "/");
+                }
+                openChannel({ user_id: c.user_id, channel_name: c.name });
+              }}
+            />
+          )}
+
         </main>
       </div>
 
@@ -10593,7 +10691,7 @@ export default function App() {
         />
       )}
 
-      {showYouTab && userId && !selectedChannel && !(playing && !miniPlayer) && !shortsOpen && !showUpload && !showAuth && !showPlaylists && (
+      {showYouTab && userId && !selectedChannel && !(playing && !miniPlayer) && !shortsOpen && !showUpload && !showAuth && !showPlaylists && !ownerDashOpen && (
         <div style={{ position: "fixed", inset: 0, bottom: 56, zIndex: 25, overflowY: "auto", background: "#FFFFFF" }}>
           <YouProfileTab
             userId={userId}
@@ -10611,6 +10709,7 @@ export default function App() {
             fmt={fmt}
             subscriberCount={mySubCount}
             onOpenMonetization={openMonetization}
+            onOpenOwnerDashboard={isOwnerEmail(userEmail) ? openOwnerDashboard : undefined}
             missingThumbCount={myMissingThumbCount}
             onBackfillThumbnails={handleBackfillThumbnails}
             canInstallApp={pwa.canInstall}
