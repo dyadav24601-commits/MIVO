@@ -4,6 +4,7 @@ import {
   generateChapters,
   generateHashtags,
   generateTakeaways,
+  generateUploadMetadataFromContext,
   readDuration,
   fmtStamp,
   saveAIPack,
@@ -57,12 +58,14 @@ import {
   isYouTubeShortsUrl,
   getYouTubeThumbnailUrl,
   getYouTubeFallbackThumbnailUrl,
+  fetchYouTubeMetadata,
   resolveCleanThumbnail,
   getYouTubeEmbedUrl,
   getYouTubeWatchUrl,
   normalizeVideoUrl,
   sendYouTubeCommand,
-  subscribeYouTubeIframe
+  subscribeYouTubeIframe,
+  type YouTubeMetadata
 } from "./lib/youtube";
 import { usePwaInstall } from "./lib/usePwaInstall";
 import {
@@ -1986,6 +1989,9 @@ export default function App() {
   const autoThumbReqRef = useRef(0);
   const uploadInFlightRef = useRef(false);
   const studioPublishInFlightRef = useRef(false);
+  const [ytMeta, setYtMeta] = useState<YouTubeMetadata | null>(null);
+  const ytMetaReqRef = useRef(0);
+  const lastAutoTitleRef = useRef("");
   const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   const [title, setTitle] = useState("");
   const [uploadDescription, setUploadDescription] = useState("");
@@ -3288,12 +3294,60 @@ export default function App() {
   const onChangeYoutubeUrl = (val: string) => {
     setYoutubeUrl(val);
     setUploadMsg("");
-    if (isYouTubeShortsUrl(val)) {
+    const isShortLink = isYouTubeShortsUrl(val);
+    if (isShortLink) {
       setUploadKind("short");
     }
+
+    const ytId = extractYouTubeVideoId(val);
+    if (!ytId) {
+      ytMetaReqRef.current += 1;
+      setYtMeta(null);
+      setAiNote("");
+      return;
+    }
+
+    if (ytMeta?.videoId === ytId) return;
+
+    const reqId = ++ytMetaReqRef.current;
+    setYtMeta(null);
+    setAiNote("Fetching video details from YouTube...");
+    void fetchYouTubeMetadata(ytId).then(meta => {
+      if (ytMetaReqRef.current !== reqId) return;
+      if (!meta) {
+        setAiNote("");
+        return;
+      }
+      setYtMeta(meta);
+      const cleanedRealTitle = cleanVideoTitle(meta.title).trim();
+      setTitle(prev => {
+        const trimmedPrev = prev.trim();
+        if (!trimmedPrev || trimmedPrev === lastAutoTitleRef.current) {
+          lastAutoTitleRef.current = cleanedRealTitle;
+          return cleanedRealTitle;
+        }
+        return prev;
+      });
+      const detected = generateUploadMetadataFromContext({
+        sourceTitle: meta.title,
+        authorName: meta.authorName,
+        isShort: isShortLink || uploadKind === "short"
+      });
+      if (detected.suggestedCategory && categories.includes(detected.suggestedCategory)) {
+        setUploadCategory(detected.suggestedCategory);
+      }
+      setAiNote(
+        meta.authorName
+          ? `Fetched: "${cleanedRealTitle.slice(0, 56)}" · ${meta.authorName}`
+          : `Fetched: "${cleanedRealTitle.slice(0, 64)}"`
+      );
+    });
   };
 
   const resetUploadForm = () => {
+    ytMetaReqRef.current += 1;
+    lastAutoTitleRef.current = "";
+    setYtMeta(null);
     clearVideo();
     clearThumb();
     setYoutubeUrl("");
@@ -4009,10 +4063,24 @@ export default function App() {
     }
 
     setAiBusy(true);
-    setAiNote("");
+    setAiNote(hasLink ? "Fetching real video details from YouTube..." : "Generating title, description & tags...");
 
     try {
       const cat = uploadCategory || "Entertainment";
+      const isShortFmt = uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl);
+
+      // 1) Fetch real YouTube / Shorts title and channel name first
+      let resolvedMeta: YouTubeMetadata | null = null;
+      if (hasLink && youtubeVideoId) {
+        resolvedMeta =
+          ytMeta && ytMeta.videoId === youtubeVideoId
+            ? ytMeta
+            : await fetchYouTubeMetadata(youtubeVideoId);
+        if (resolvedMeta) {
+          setYtMeta(resolvedMeta);
+        }
+      }
+
       const fileStem = file?.name
         ? file.name
             .replace(/\.[^.]+$/, "")
@@ -4020,24 +4088,23 @@ export default function App() {
             .replace(/\s{2,}/g, " ")
             .trim()
         : "";
-      const topic =
-        rawKeywords ||
-        fileStem ||
-        (uploadKind === "short" ? `Trending ${cat} Short` : `Must-Watch ${cat} Video`);
 
-      // Generate catchy high-CTR Hinglish/English title
-      const cleanTopic = topic.slice(0, 68);
-      const isShortFmt = uploadKind === "short" || isYouTubeShortsUrl(youtubeUrl);
-      const viralTitle = isShortFmt
-        ? `${cleanTopic} | Ye Miss Mat Karna! 🔥`
-        : `${cleanTopic} — Full Video | Must Watch! 🔥`;
+      const sourceTitle = resolvedMeta?.title || rawKeywords || fileStem;
+      if (!sourceTitle) {
+        setAiNote(
+          "Could not fetch this YouTube video's title (it may be private or blocked). Please type a few keywords in the Title box and tap AI Generate again."
+        );
+        return;
+      }
 
-      // Generate hashtags (deduplicated)
-      const baseTags = generateHashtags(cleanTopic, cat);
-      const extraTags = isShortFmt ? ["#shorts", "#viral", "#trending"] : ["#viral", "#mivo", "#trending"];
-      const allTags = Array.from(
-        new Set([...baseTags, ...extraTags].map(t => (t.startsWith("#") ? t.toLowerCase() : `#${t.toLowerCase()}`)))
-      ).slice(0, 7);
+      // Only pass userKeywords separately if user actually typed something distinct from auto-filled title
+      const userKeywords =
+        resolvedMeta &&
+        rawKeywords &&
+        rawKeywords !== lastAutoTitleRef.current &&
+        rawKeywords !== cleanVideoTitle(resolvedMeta.title).trim()
+          ? rawKeywords
+          : "";
 
       // Optional chapters if direct file metadata is readable
       let chapters: AIPack["chapters"] = [];
@@ -4050,35 +4117,34 @@ export default function App() {
         }
       }
 
-      const chapterLines =
-        chapters.length > 0
-          ? `\n\n⏱️ Chapters:\n${chapters.map(c => `${fmtStamp(c.time)} - ${c.label}`).join("\n")}`
-          : "";
+      const generated = generateUploadMetadataFromContext({
+        sourceTitle,
+        userKeywords,
+        authorName: resolvedMeta?.authorName || "",
+        category: cat,
+        isShort: isShortFmt,
+        chapters
+      });
 
-      const structuredDesc = [
-        `${cleanTopic} — dekhiye aur bataye kaisa laga! 🔥`,
-        "",
-        `Is ${isShortFmt ? "Short" : "video"} mein aap dekhenge ${cat} se juda best moment aur entertaining highlights.`,
-        "",
-        "👍 Like karein agar video pasand aaya",
-        "💬 Comment mein apna favorite part batayein",
-        "🔔 Subscribe karein aur bell icon dabayein naye videos ke liye",
-        chapterLines ? chapterLines.trimStart() : "",
-        "",
-        allTags.join(" ")
-      ]
-        .filter((line, idx, arr) => !(line === "" && arr[idx - 1] === ""))
-        .join("\n")
-        .trim();
-
-      setTitle(cleanVideoTitle(viralTitle));
-      setUploadDescription(cleanVideoTitle(structuredDesc));
+      const nextTitle = cleanVideoTitle(generated.title);
+      lastAutoTitleRef.current = nextTitle;
+      setTitle(nextTitle);
+      setUploadDescription(cleanVideoTitle(generated.description));
+      if (generated.suggestedCategory && categories.includes(generated.suggestedCategory)) {
+        setUploadCategory(generated.suggestedCategory);
+      }
       setAiPack({
         chapters,
-        hashtags: allTags,
+        hashtags: generated.hashtags,
         takeaways: []
       });
-      setAiNote("✨ Viral title, description & hashtags filled! You can edit anything before publishing.");
+
+      const sourceSummary = resolvedMeta
+        ? `Based on "${resolvedMeta.title.slice(0, 48)}"${resolvedMeta.authorName ? ` by ${resolvedMeta.authorName}` : ""}`
+        : "Based on your video details";
+      setAiNote(
+        `✨ ${sourceSummary}${generated.detectedTopicLabel ? ` (${generated.detectedTopicLabel})` : ""}. Edit anything before publishing.`
+      );
     } catch {
       setAiNote("Could not generate right now. Please try typing a keyword in the Title box.");
     } finally {
@@ -8297,8 +8363,8 @@ export default function App() {
                         }}>
                           {aiPack.chapters.map(c => (
                             <span key={c.time} style={{
-                              background: "#F3E8FF", borderRadius: 14,
-                              padding: "4px 10px", color: "#ddd"
+                              background: "#EDE9FE", borderRadius: 14,
+                              padding: "4px 10px", color: "#4C1D95", fontWeight: 600
                             }}>
                               {fmtStamp(c.time)} · {c.label}
                             </span>
@@ -8314,8 +8380,8 @@ export default function App() {
                       }}>
                         {aiPack.hashtags.map(tag => (
                           <span key={tag} style={{
-                            background: "#F3E8FF", borderRadius: 14,
-                            padding: "4px 10px", color: "#c4b5fd"
+                            background: "#EDE9FE", borderRadius: 14,
+                            padding: "4px 10px", color: "#5B21B6", fontWeight: 600
                           }}>
                             {tag}
                           </span>
@@ -8332,7 +8398,7 @@ export default function App() {
                 )}
 
                 {aiNote && (
-                  <p style={{ color: "#fbbf24", fontSize: 13, marginTop: 8 }}>{aiNote}</p>
+                  <p style={{ color: "#5B21B6", fontSize: 13, fontWeight: 500, marginTop: 8 }}>{aiNote}</p>
                 )}
 
                 <label style={{ display: "block", fontSize: 12.5, color: "#a1a1aa", marginTop: 12 }}>

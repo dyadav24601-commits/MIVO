@@ -196,3 +196,80 @@ export function subscribeYouTubeIframe(iframe: HTMLIFrameElement | null): void {
     // Ignore cross-origin messaging errors
   }
 }
+
+export type YouTubeMetadata = {
+  videoId: string;
+  title: string;
+  authorName: string;
+  thumbnailUrl: string;
+};
+
+const ytMetadataCache = new Map<string, YouTubeMetadata>();
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 6000): Promise<Record<string, unknown> | null> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => {
+    try {
+      controller.abort(new Error("Metadata fetch timed out"));
+    } catch {
+      controller.abort();
+    }
+  }, timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      mode: "cors",
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetches real YouTube / YouTube Shorts video title and channel name via
+ * YouTube oEmbed with noembed.com fallback. Strips query params like `?si=...`
+ * by normalizing through `extractYouTubeVideoId`.
+ */
+export async function fetchYouTubeMetadata(
+  urlOrId: string | null | undefined
+): Promise<YouTubeMetadata | null> {
+  const raw = (urlOrId || "").trim();
+  if (!raw) return null;
+  const videoId = YOUTUBE_ID_RE.test(raw) ? raw : extractYouTubeVideoId(raw);
+  if (!videoId) return null;
+
+  const cached = ytMetadataCache.get(videoId);
+  if (cached) return cached;
+
+  const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  const endpoints = [
+    `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`,
+    `https://noembed.com/embed?url=${encodeURIComponent(watchUrl)}`
+  ];
+
+  for (const endpoint of endpoints) {
+    const data = await fetchJsonWithTimeout(endpoint, 6000);
+    if (!data) continue;
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const authorName = typeof data.author_name === "string" ? data.author_name.trim() : "";
+    if (!title || /^error$/i.test(title) || typeof data.error === "string") continue;
+
+    const meta: YouTubeMetadata = {
+      videoId,
+      title,
+      authorName,
+      thumbnailUrl: getCleanYouTubeThumbnailUrl(videoId)
+    };
+    ytMetadataCache.set(videoId, meta);
+    return meta;
+  }
+
+  return null;
+}
