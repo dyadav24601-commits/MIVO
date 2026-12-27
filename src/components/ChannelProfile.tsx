@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { supabase, getChannelSubCount } from "../lib/supabase";
+import { useEffect, useRef, useState } from "react";
+import { supabase, fetchChannelSubCount } from "../lib/supabase";
 import { SmartCardThumb } from "./VideoThumbFallback";
 import { extractYouTubeVideoId } from "../lib/youtube";
 import {
@@ -250,6 +250,7 @@ export default function ChannelProfile({
   const [subCount, setSubCount] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
   const [subError, setSubError] = useState("");
+  const subBusyRef = useRef(false);
   const [totalWatchSec, setTotalWatchSec] = useState(0);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [postsLoading, setPostsLoading] = useState(false);
@@ -535,17 +536,17 @@ export default function ChannelProfile({
     let cancelled = false;
 
     const load = async () => {
-      const count = await getChannelSubCount(channelId);
-      if (!cancelled) setSubCount(count);
+      const subRes = await fetchChannelSubCount(channelId);
+      if (!cancelled && subRes.ok) setSubCount(subRes.count);
 
       if (currentUserId && currentUserId !== channelId) {
-        const { data } = await sb
+        const { data, error } = await sb
           .from("subscriptions")
           .select("channel_id")
           .eq("user_id", currentUserId)
           .eq("channel_id", channelId)
           .maybeSingle();
-        if (!cancelled) setSubscribed(Boolean(data));
+        if (!cancelled && !error) setSubscribed(Boolean(data));
       } else if (!cancelled) {
         setSubscribed(false);
       }
@@ -561,40 +562,52 @@ export default function ChannelProfile({
     const sb = supabase;
     if (!sb || !onRequireLogin()) return;
     if (!currentUserId || currentUserId === channelId) return;
-    setSubError("");
-
-    if (subscribed) {
-      const { error } = await sb
-        .from("subscriptions")
-        .delete()
-        .eq("user_id", currentUserId)
-        .eq("channel_id", channelId);
-      if (error) {
-        setSubError("Unsubscribe error: " + error.message);
-        return;
-      }
-      setSubscribed(false);
-    } else {
-      const { error } = await sb
-        .from("subscriptions")
-        .upsert(
-          { user_id: currentUserId, channel_id: channelId },
-          { onConflict: "user_id,channel_id", ignoreDuplicates: true }
-        );
-      if (
-        error &&
-        error.code !== "23505" &&
-        !error.message.toLowerCase().includes("duplicate")
-      ) {
-        setSubError("Subscribe error: " + error.message);
-        return;
-      }
-      setSubscribed(true);
+    if (subBusyRef.current) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setSubError("You are offline. Reconnect to update subscription.");
+      return;
     }
 
-    // Always sync exact subscriber count via privacy-safe aggregate RPC
-    const count = await getChannelSubCount(channelId);
-    setSubCount(count);
+    subBusyRef.current = true;
+    setSubError("");
+    try {
+      if (subscribed) {
+        const { error } = await sb
+          .from("subscriptions")
+          .delete()
+          .eq("user_id", currentUserId)
+          .eq("channel_id", channelId);
+        if (error) {
+          setSubError("Unsubscribe error: " + error.message);
+          return;
+        }
+        setSubscribed(false);
+      } else {
+        const { error } = await sb
+          .from("subscriptions")
+          .upsert(
+            { user_id: currentUserId, channel_id: channelId },
+            { onConflict: "user_id,channel_id", ignoreDuplicates: true }
+          );
+        if (
+          error &&
+          error.code !== "23505" &&
+          !error.message.toLowerCase().includes("duplicate")
+        ) {
+          setSubError("Subscribe error: " + error.message);
+          return;
+        }
+        setSubscribed(true);
+      }
+
+      // Always sync exact subscriber count via privacy-safe aggregate RPC
+      const subRes = await fetchChannelSubCount(channelId);
+      if (subRes.ok) setSubCount(subRes.count);
+    } catch (err) {
+      setSubError(err instanceof Error ? err.message : "Could not update subscription.");
+    } finally {
+      subBusyRef.current = false;
+    }
   };
 
   return (

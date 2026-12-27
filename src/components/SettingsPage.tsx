@@ -7,6 +7,7 @@ import {
   type MivoSettings,
   type QualityPref
 } from "../lib/settingsStore";
+import { enableWebPushOnDevice, getPushSupportStatus } from "../lib/notifications";
 
 type SettingsSubView =
   | "main"
@@ -169,6 +170,8 @@ export default function SettingsPage({
   const [likenessUrl, setLikenessUrl] = useState("");
   const [likenessNote, setLikenessNote] = useState("");
   const [likenessMsg, setLikenessMsg] = useState("");
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMsg, setPushMsg] = useState("");
 
   useEffect(() => {
     setView(initialView);
@@ -824,18 +827,64 @@ export default function SettingsPage({
         </div>
       )}
 
-      {view === "notifications" && (
-        <div style={cardStyle}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-            <span>Subscriptions alerts</span>
-            <Toggle checked={settings.notifySubs} label="Subscriptions alerts" onChange={v => onUpdateSettings({ notifySubs: v })} />
+      {view === "notifications" && (() => {
+        const pushStatus = getPushSupportStatus();
+        return (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={cardStyle}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <span>Subscriptions alerts</span>
+                <Toggle checked={settings.notifySubs} label="Subscriptions alerts" onChange={v => onUpdateSettings({ notifySubs: v })} />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>Comments &amp; replies alerts</span>
+                <Toggle checked={settings.notifyComments} label="Comments alerts" onChange={v => onUpdateSettings({ notifyComments: v })} />
+              </div>
+            </div>
+
+            <div style={cardStyle}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "#4C1D95", marginBottom: 6 }}>
+                Background Push Notifications
+              </div>
+              <p style={{ margin: "0 0 10px", fontSize: 12.5, color: "#4B5563", lineHeight: 1.45 }}>
+                {pushStatus.message}
+              </p>
+              {pushMsg && (
+                <p style={{ margin: "0 0 10px", fontSize: 12.5, color: pushMsg.toLowerCase().includes("registered") ? "#065F46" : "#B91C1C", lineHeight: 1.4 }}>
+                  {pushMsg}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={pushBusy || !pushStatus.canEnableBackgroundPush}
+                onClick={async () => {
+                  setPushBusy(true);
+                  setPushMsg("");
+                  const res = await enableWebPushOnDevice(
+                    supabase as unknown as Parameters<typeof enableWebPushOnDevice>[0],
+                    userId
+                  );
+                  setPushBusy(false);
+                  setPushMsg(res.message);
+                }}
+                style={{
+                  ...primaryBtn,
+                  opacity: pushBusy || !pushStatus.canEnableBackgroundPush ? 0.55 : 1,
+                  cursor: pushBusy || !pushStatus.canEnableBackgroundPush ? "not-allowed" : "pointer"
+                }}
+              >
+                {pushBusy
+                  ? "Enabling..."
+                  : !pushStatus.hasVapidKey
+                    ? "Push Not Configured (VAPID Needed)"
+                    : pushStatus.permission === "granted"
+                      ? "Re-sync Push on This Device"
+                      : "Enable Push Notifications"}
+              </button>
+            </div>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span>Comments &amp; replies alerts</span>
-            <Toggle checked={settings.notifyComments} label="Comments alerts" onChange={v => onUpdateSettings({ notifyComments: v })} />
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {view === "billing" && (
         <div style={cardStyle}>

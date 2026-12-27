@@ -1,4 +1,4 @@
-const CACHE_NAME = "mivo-static-v58";
+const CACHE_NAME = "mivo-static-v59";
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -57,5 +57,57 @@ self.addEventListener("fetch", event => {
         return res;
       })
       .catch(() => caches.match(req).then(cached => cached || (req.mode === "navigate" ? caches.match("/") || caches.match("/index.html") : undefined)))
+  );
+});
+
+// Background Web Push handler (activates when VAPID keys & server sender are configured)
+self.addEventListener("push", event => {
+  let payload = { title: "MIVO", body: "You have a new notification.", url: "/", tag: "mivo-notif" };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || payload.title,
+        body: parsed.body || payload.body,
+        url: parsed.url || (parsed.video_id ? `/?video=${encodeURIComponent(parsed.video_id)}` : "/"),
+        tag: parsed.tag || payload.tag
+      };
+    }
+  } catch {
+    try {
+      const txt = event.data ? event.data.text() : "";
+      if (txt) payload.body = txt;
+    } catch {}
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icon-192.png?v=2",
+      badge: "/icon-192.png?v=2",
+      tag: payload.tag,
+      data: { url: payload.url }
+    })
+  );
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(clientList => {
+      for (const client of clientList) {
+        if (client.url.startsWith(self.location.origin) && "focus" in client) {
+          if (targetUrl !== "/" && "navigate" in client) {
+            client.navigate(targetUrl).catch(() => {});
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });

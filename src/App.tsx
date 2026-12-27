@@ -1,5 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
-import { supabase, supabaseConfigError, formatSupabaseError, formatPublishError, isAbortLikeError, getChannelSubCount } from "./lib/supabase";
+import {
+  supabase,
+  supabaseConfigError,
+  formatSupabaseError,
+  formatPublishError,
+  isAbortLikeError,
+  fetchChannelSubCount,
+  fetchChannelSubCountsBatch,
+  recordVideoViewAtomic
+} from "./lib/supabase";
 import {
   extractTimestampsFromText,
   generateChapters,
@@ -86,10 +95,19 @@ import {
 import { deleteVideoFromSupabase } from "./lib/videoDelete";
 import {
   OWNER_DASHBOARD_PATH,
+  getOrCreateVisitorKey,
   isOwnerDashboardPath,
   isOwnerEmail,
   trackDailyAppVisit
 } from "./lib/ownerAnalytics";
+import {
+  deleteNotification,
+  fetchNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  showBrowserNotificationIfPermitted,
+  type AppNotification
+} from "./lib/notifications";
 import OwnerDashboard from "./components/OwnerDashboard";
 import {
   getAccountSession,
@@ -2151,7 +2169,33 @@ export default function App() {
   const [disliked, setDisliked] = useState(false);
   const [dislikeCount, setDislikeCount] = useState(0);
   const [comments, setComments] = useState<Comment[]>([]);
+  const [commentCount, setCommentCount] = useState(0);
   const [commentText, setCommentText] = useState("");
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine === false : false
+  );
+  const [backOnlineToast, setBackOnlineToast] = useState(false);
+  const backOnlineTimerRef = useRef<number | null>(null);
+
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
+  const [notifsLoading, setNotifsLoading] = useState(false);
+  const [notifsError, setNotifsError] = useState("");
+  const [notifsNeedsSql, setNotifsNeedsSql] = useState(false);
+  const [notifsBusy, setNotifsBusy] = useState(false);
+
+  const reactionBusyRef = useRef(false);
+  const commentBusyRef = useRef(false);
+  const subBusyRef = useRef(false);
+  const loadVideoActionsRef = useRef<((v: Video, silent?: boolean) => Promise<void>) | null>(null);
+  const loadSubsRef = useRef<(() => Promise<void>) | null>(null);
+  const loadMySubCountRef = useRef<((uid: string | null) => Promise<void>) | null>(null);
+  const loadNotifsRef = useRef<((uid: string | null, silent?: boolean) => Promise<void>) | null>(null);
+  const activeWatchVideoRef = useRef<Video | null>(null);
+  const userIdRef = useRef<string | null>(null);
+  const notifySubsSettingRef = useRef<boolean>(true);
 
   const [subscribed, setSubscribed] = useState(false);
   const [channelSubCount, setChannelSubCount] = useState(0);
@@ -2237,6 +2281,7 @@ export default function App() {
   const [aiOpen, setAiOpen] = useState(false);
   const playerRef = useRef<HTMLVideoElement>(null);
   const scheduleSilentRetry = React.useCallback(() => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (retryTimerRef.current !== null) return;
     retryTimerRef.current = window.setTimeout(() => {
       retryTimerRef.current = null;
@@ -2250,6 +2295,10 @@ export default function App() {
         window.clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
       }
+      if (backOnlineTimerRef.current !== null) {
+        window.clearTimeout(backOnlineTimerRef.current);
+        backOnlineTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -2260,6 +2309,14 @@ export default function App() {
     }
     if (!supabase) {
       setLoadError(formatSupabaseError(supabaseConfigError || "No connection"));
+      setLoading(false);
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setIsOffline(true);
+      if (videosCountRef.current === 0) {
+        setLoadError("You are offline. Reconnect to load videos.");
+      }
       setLoading(false);
       return;
     }
@@ -2328,12 +2385,41 @@ export default function App() {
   const loadProfilesRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    const onOffline = () => {
+      setIsOffline(true);
+      setBackOnlineToast(false);
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
     const onOnline = () => {
+      setIsOffline(false);
+      setBackOnlineToast(true);
+      if (backOnlineTimerRef.current !== null) {
+        window.clearTimeout(backOnlineTimerRef.current);
+      }
+      backOnlineTimerRef.current = window.setTimeout(() => {
+        setBackOnlineToast(false);
+        backOnlineTimerRef.current = null;
+      }, 2800);
       loadVideos(videosCountRef.current > 0);
       loadProfilesRef.current?.();
+      const aw = activeWatchVideoRef.current;
+      if (aw) void loadVideoActionsRef.current?.(aw, true);
+      const uid = userIdRef.current;
+      if (uid) {
+        void loadMySubCountRef.current?.(uid);
+        void loadSubsRef.current?.();
+        void loadNotifsRef.current?.(uid, true);
+      }
     };
+    window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
   }, []);
 
 
@@ -4119,37 +4205,47 @@ export default function App() {
     }
 
     if (!supabase) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      viewed.current.delete(video.id);
+      return;
+    }
 
     try {
-      const { error } = await supabase.rpc("increment_views", { vid: video.id });
-      if (error) {
-        console.warn("increment_views RPC error:", error.message);
+      const res = await recordVideoViewAtomic(video.id, getOrCreateVisitorKey());
+      if (!res.ok) {
+        viewed.current.delete(video.id);
         return;
       }
+      if (res.views === null) return;
+      const nextViews = res.views;
 
-      setVideos(prev => prev.map(v =>
-        v.id === video.id ? { ...v, views: (v.views || 0) + 1 } : v
-      ));
+      setVideos(prev => {
+        const next = prev.map(v => (v.id === video.id ? { ...v, views: nextViews } : v));
+        saveCachedVideos(next);
+        return next;
+      });
       setShortsList(prev => prev.map(v =>
-        v.id === video.id ? { ...v, views: (v.views || 0) + 1 } : v
+        v.id === video.id ? { ...v, views: nextViews } : v
       ));
       setPlaying(prev =>
         prev && prev.id === video.id
-          ? { ...prev, views: (prev.views || 0) + 1 }
+          ? { ...prev, views: nextViews }
           : prev
       );
       setCurShort(prev =>
         prev && prev.id === video.id
-          ? { ...prev, views: (prev.views || 0) + 1 }
+          ? { ...prev, views: nextViews }
           : prev
       );
     } catch (err) {
+      viewed.current.delete(video.id);
       console.warn("registerView error:", err);
     }
   };
 
   const resetActions = () => {
     setComments([]);
+    setCommentCount(0);
     setCommentsLoading(false);
     setCommentsError("");
     setLiked(false);
@@ -4330,10 +4426,39 @@ export default function App() {
       return;
     }
     try {
-      const count = await getChannelSubCount(uid);
-      setMySubCount(count);
+      const res = await fetchChannelSubCount(uid);
+      if (res.ok) setMySubCount(res.count);
     } catch (err) {
       console.warn("loadMySubCount error:", err);
+    }
+  };
+
+  const loadNotifications = async (uid: string | null, silent = false) => {
+    if (!supabase || !uid) {
+      setNotifications([]);
+      setUnreadNotifsCount(0);
+      setNotifsError("");
+      setNotifsNeedsSql(false);
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      if (!silent) setNotifsError("You are offline. Reconnect to load notifications.");
+      return;
+    }
+    if (!silent) {
+      setNotifsLoading(true);
+      setNotifsError("");
+    }
+    const res = await fetchNotifications(supabase as unknown as Parameters<typeof fetchNotifications>[0], uid);
+    if (!silent) setNotifsLoading(false);
+    if (res.ok) {
+      setNotifsError("");
+      setNotifsNeedsSql(false);
+      setNotifications(res.items);
+      setUnreadNotifsCount(res.unreadCount);
+    } else {
+      setNotifsNeedsSql(res.needsSql);
+      if (!silent) setNotifsError(res.error);
     }
   };
 
@@ -4346,25 +4471,43 @@ export default function App() {
     }
 
     // Load comments independently so likes/subs latency never traps Comments in a loading spinner
-    const commentsPromise = Promise.resolve(
+    const commentsPromise = Promise.all([
       supabase
         .from("comments")
         .select("*")
         .eq("video_id", video.id)
-        .order("created_at", { ascending: false })
-    )
-      .then(commentsResult => {
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("comments")
+        .select("id", { count: "exact", head: true })
+        .eq("video_id", video.id)
+    ])
+      .then(([commentsResult, commentCountResult]) => {
         if (reqId !== videoActionsReqRef.current) return;
         if (commentsResult.error) {
-          setCommentsError("Comments लोड नहीं हो सके। कृपया दोबारा कोशिश करें।");
+          setCommentsError(
+            typeof navigator !== "undefined" && navigator.onLine === false
+              ? "You are offline. Reconnect to load comments."
+              : "Comments लोड नहीं हो सके। कृपया दोबारा कोशिश करें।"
+          );
         } else {
+          const rows = (commentsResult.data || []) as Comment[];
           setCommentsError("");
-          setComments((commentsResult.data || []) as Comment[]);
+          setComments(rows);
+          if (!commentCountResult.error && typeof commentCountResult.count === "number") {
+            setCommentCount(Math.max(0, commentCountResult.count));
+          } else {
+            setCommentCount(rows.length);
+          }
         }
       })
       .catch(() => {
         if (reqId !== videoActionsReqRef.current) return;
-        setCommentsError("Comments लोड नहीं हो सके। कृपया दोबारा कोशिश करें।");
+        setCommentsError(
+          typeof navigator !== "undefined" && navigator.onLine === false
+            ? "You are offline. Reconnect to load comments."
+            : "Comments लोड नहीं हो सके। कृपया दोबारा कोशिश करें।"
+        );
       })
       .finally(() => {
         if (!silent && reqId === videoActionsReqRef.current) {
@@ -4373,7 +4516,7 @@ export default function App() {
       });
 
     try {
-      const [likesResult, dislikesResult, subCount] = await Promise.all([
+      const [likesResult, dislikesResult, subRes] = await Promise.all([
         supabase.from("likes")
           .select("user_id", { count: "exact", head: true })
           .eq("video_id", video.id)
@@ -4384,14 +4527,20 @@ export default function App() {
           .eq("video_id", video.id)
           .eq("value", -1),
 
-        getChannelSubCount(video.user_id)
+        fetchChannelSubCount(video.user_id)
       ]);
 
       if (reqId !== videoActionsReqRef.current) return;
 
-      setLikeCount(likesResult.count || 0);
-      setDislikeCount(dislikesResult.count || 0);
-      setChannelSubCount(subCount);
+      if (!likesResult.error && typeof likesResult.count === "number") {
+        setLikeCount(Math.max(0, likesResult.count));
+      }
+      if (!dislikesResult.error && typeof dislikesResult.count === "number") {
+        setDislikeCount(Math.max(0, dislikesResult.count));
+      }
+      if (subRes.ok) {
+        setChannelSubCount(subRes.count);
+      }
 
       if (!userId) {
         setLiked(false);
@@ -4417,9 +4566,13 @@ export default function App() {
 
       if (reqId !== videoActionsReqRef.current) return;
 
-      setLiked(myLike.data?.value === 1);
-      setDisliked(myLike.data?.value === -1);
-      setSubscribed(!!subscriptionResult.data);
+      if (!myLike.error) {
+        setLiked(myLike.data?.value === 1);
+        setDisliked(myLike.data?.value === -1);
+      }
+      if (!subscriptionResult.error) {
+        setSubscribed(!!subscriptionResult.data);
+      }
       await commentsPromise;
     } catch (err) {
       if (reqId === videoActionsReqRef.current) {
@@ -4625,17 +4778,71 @@ export default function App() {
   };
 
   useEffect(() => {
+    userIdRef.current = userId;
+    notifySubsSettingRef.current = Boolean(settings.notifySubs);
+    loadVideoActionsRef.current = loadVideoActions;
+    loadSubsRef.current = loadSubs;
+    loadMySubCountRef.current = loadMySubCount;
+    loadNotifsRef.current = loadNotifications;
+  });
+
+  useEffect(() => {
     const t = shortsOpen ? curShort : playing;
     if (t) loadVideoActions(t);
     if (userId) {
       loadMySubCount(userId);
-      if (active === "Subscriptions") loadSubs();
+      void loadSubs();
+      void loadNotifications(userId, true);
     } else {
       setMySubCount(0);
+      setNotifications([]);
+      setUnreadNotifsCount(0);
+      setNotifsError("");
+      setNotifsNeedsSql(false);
     }
   }, [userId]);
 
+  useEffect(() => {
+    if (!supabase || !userId) return;
+    const channel = supabase
+      .channel(`mivo-notifs-${userId}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${userId}` },
+        payload => {
+          const row = payload.new as AppNotification | null;
+          if (!row?.id) return;
+          setNotifications(prev => (prev.some(n => n.id === row.id) ? prev : [row, ...prev].slice(0, 50)));
+          if (!row.is_read) {
+            setUnreadNotifsCount(n => n + 1);
+            if (notifySubsSettingRef.current) {
+              void showBrowserNotificationIfPermitted(row);
+            }
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "notifications", filter: `recipient_id=eq.${userId}` },
+        () => {
+          void loadNotifsRef.current?.(userId, true);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "notifications", filter: `recipient_id=eq.${userId}` },
+        () => {
+          void loadNotifsRef.current?.(userId, true);
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [userId]);
+
   const activeWatchVideo = shortsOpen ? curShort : playing;
+  activeWatchVideoRef.current = activeWatchVideo;
 
   useEffect(() => {
     if (!supabase || !activeWatchVideo) return;
@@ -4691,8 +4898,14 @@ export default function App() {
     if (!supabase) return;
     const t = target();
     if (!t || !requireLogin()) return;
+    if (reactionBusyRef.current) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setMessage("You are offline. Reconnect to update your reaction.");
+      return;
+    }
 
     const current = liked ? 1 : disliked ? -1 : 0;
+    reactionBusyRef.current = true;
 
     try {
       if (current === val) {
@@ -4748,6 +4961,8 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to update reaction.";
       setMessage("Like update error: " + msg);
+    } finally {
+      reactionBusyRef.current = false;
     }
   };
 
@@ -4838,13 +5053,21 @@ export default function App() {
     if (!supabase) return;
     const t = target();
     if (!t || !requireLogin()) return;
-    if (!commentText.trim()) return;
+    const body = commentText.trim();
+    if (!body) return;
+    if (commentBusyRef.current) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setMessage("You are offline. Your comment is saved in the input box — try again when online.");
+      return;
+    }
 
+    commentBusyRef.current = true;
+    setCommentSubmitting(true);
     try {
       const { error } = await supabase.from("comments").insert({
         video_id: t.id,
         user_id: userId,
-        content: commentText.trim()
+        content: body
       });
 
       if (error) {
@@ -4857,12 +5080,21 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to post comment.";
       setMessage("Comment error: " + msg);
+    } finally {
+      commentBusyRef.current = false;
+      setCommentSubmitting(false);
     }
   };
 
   const deleteComment = async (commentId: string) => {
     if (!supabase || !requireLogin()) return;
+    if (commentBusyRef.current) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setMessage("You are offline. Reconnect to delete comments.");
+      return;
+    }
 
+    commentBusyRef.current = true;
     try {
       const { error } = await supabase.from("comments")
         .delete()
@@ -4879,6 +5111,8 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to delete comment.";
       setMessage("Delete comment error: " + msg);
+    } finally {
+      commentBusyRef.current = false;
     }
   };
 
@@ -4970,7 +5204,13 @@ export default function App() {
       setMessage("आप अपने चैनल को Subscribe नहीं कर सकते।");
       return;
     }
+    if (subBusyRef.current) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setMessage("You are offline. Reconnect to update subscription.");
+      return;
+    }
 
+    subBusyRef.current = true;
     try {
       if (subscribed) {
         const { error } = await supabase.from("subscriptions")
@@ -4983,7 +5223,6 @@ export default function App() {
           return;
         }
         setSubscribed(false);
-        setChannelSubCount(n => Math.max(0, n - 1));
         setSubIds(prev => prev.filter(id => id !== t.user_id));
       } else {
         const { error } = await supabase
@@ -5003,7 +5242,6 @@ export default function App() {
         }
         setSubscribed(true);
         if (!error) {
-          setChannelSubCount(n => n + 1);
           trackNewSubscriber(t.id);
         }
         setSubIds(prev => prev.includes(t.user_id) ? prev : [...prev, t.user_id]);
@@ -5012,6 +5250,8 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Subscription update failed.";
       setMessage("Subscribe error: " + msg);
+    } finally {
+      subBusyRef.current = false;
     }
   };
 
@@ -5216,10 +5456,18 @@ export default function App() {
 
   const loadSubs = async () => {
     if (!supabase || !userId) return;
-    const { data } = await supabase.from("subscriptions")
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    const { data, error } = await supabase.from("subscriptions")
       .select("channel_id")
       .eq("user_id", userId);
-    const ids = (data || []).map((r: { channel_id: string }) => r.channel_id);
+    if (error) return;
+    const ids = Array.from(
+      new Set(
+        (data || [])
+          .map((r: { channel_id: string }) => r.channel_id)
+          .filter((cid: string) => Boolean(cid) && cid !== userId)
+      )
+    );
     setSubIds(ids);
     if (ids.length === 0) {
       setSubChannelCounts({});
@@ -5227,19 +5475,17 @@ export default function App() {
       return;
     }
     setSubFilterChannelId(prev => (prev && ids.includes(prev) ? prev : null));
-    const entries = await Promise.all(
-      ids.map(async (cid: string) => {
-        try {
-          const count = await getChannelSubCount(cid);
-          return [cid, Number(count || 0)] as const;
-        } catch {
-          return [cid, 0] as const;
+    const batch = await fetchChannelSubCountsBatch(ids);
+    if (batch.ok) {
+      setSubChannelCounts(prev => {
+        const next: Record<string, number> = {};
+        for (const cid of ids) {
+          if (typeof batch.counts[cid] === "number") next[cid] = batch.counts[cid];
+          else if (typeof prev[cid] === "number") next[cid] = prev[cid];
         }
-      })
-    );
-    const nextCounts: Record<string, number> = {};
-    for (const [cid, count] of entries) nextCounts[cid] = count;
-    setSubChannelCounts(nextCounts);
+        return next;
+      });
+    }
   };
 
   popStateHandlerRef.current = () => {
@@ -5732,7 +5978,7 @@ export default function App() {
     likeCount,
     disliked,
     dislikeCount,
-    commentCount: comments.length,
+    commentCount: Math.max(commentCount, comments.length),
     subscribed,
     isMine: !!curShort && curShort.user_id === userId,
     userId,
@@ -7483,10 +7729,38 @@ export default function App() {
           <button
             type="button"
             className="topicon"
-            aria-label="Notifications"
-            onClick={() => { setShowNotifs(n => !n); setShowSearch(false); }}
+            aria-label={unreadNotifsCount > 0 ? `Notifications (${unreadNotifsCount} unread)` : "Notifications"}
+            style={{ position: "relative" }}
+            onClick={() => {
+              const next = !showNotifs;
+              setShowNotifs(next);
+              setShowSearch(false);
+              if (next && userId) void loadNotifications(userId, false);
+            }}
           >
             <Ic d={P.bell} size={22} />
+            {unreadNotifsCount > 0 && (
+              <span
+                style={{
+                  position: "absolute",
+                  top: 3,
+                  right: 2,
+                  minWidth: 16,
+                  height: 16,
+                  padding: "0 4px",
+                  borderRadius: 999,
+                  background: "#DC2626",
+                  color: "#FFFFFF",
+                  fontSize: 10,
+                  fontWeight: 800,
+                  lineHeight: "16px",
+                  textAlign: "center",
+                  border: "1.5px solid #FAF8FF"
+                }}
+              >
+                {unreadNotifsCount > 99 ? "99+" : unreadNotifsCount}
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -7548,26 +7822,244 @@ export default function App() {
         </div>
       )}
 
+      {(isOffline || backOnlineToast) && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "fixed",
+            left: "50%",
+            transform: "translateX(-50%)",
+            bottom: 66,
+            zIndex: 90,
+            maxWidth: "calc(100vw - 24px)",
+            padding: "8px 14px",
+            borderRadius: 999,
+            background: isOffline ? "#1F2937" : "#065F46",
+            color: "#FFFFFF",
+            fontSize: 12.5,
+            fontWeight: 600,
+            boxShadow: "0 8px 20px rgba(0,0,0,0.22)",
+            display: "flex",
+            alignItems: "center",
+            gap: 8
+          }}
+        >
+          <span>{isOffline ? "You are offline — showing saved content" : "Back online — syncing..."}</span>
+          {isOffline && (
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof navigator !== "undefined" && navigator.onLine !== false) {
+                  setIsOffline(false);
+                  void loadVideos(videosCountRef.current > 0);
+                  if (userId) void loadNotifications(userId, true);
+                }
+              }}
+              style={{
+                background: "rgba(255,255,255,0.18)",
+                color: "#FFFFFF",
+                border: 0,
+                borderRadius: 999,
+                padding: "3px 9px",
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: "pointer"
+              }}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
       {showNotifs && (
         <div style={{
-          position: "fixed", top: 60, right: 10, zIndex: 50,
-          width: 280, maxWidth: "calc(100vw - 20px)",
+          position: "fixed", top: 60, right: 10, zIndex: 95,
+          width: 330, maxWidth: "calc(100vw - 20px)",
+          maxHeight: "70vh", overflowY: "auto",
           background: "#ffffff", border: "1px solid #E9D5FF",
           borderRadius: 14, padding: 14, color: "#0f0f0f",
-          boxShadow: "0 10px 28px rgba(109, 40, 217, 0.14)"
+          boxShadow: "0 12px 32px rgba(109, 40, 217, 0.18)"
         }}>
           <div style={{
             display: "flex", justifyContent: "space-between",
-            alignItems: "center", marginBottom: 6
+            alignItems: "center", gap: 8, marginBottom: 8
           }}>
-            <strong style={{ color: "#4C1D95" }}>Notifications</strong>
-            <button style={{
-              background: "none", border: 0, color: "#5B21B6", fontSize: 18
-            }} onClick={() => setShowNotifs(false)}>✕</button>
+            <strong style={{ color: "#4C1D95", fontSize: 15 }}>
+              Notifications{unreadNotifsCount > 0 ? ` (${unreadNotifsCount})` : ""}
+            </strong>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {userId && unreadNotifsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={notifsBusy}
+                  onClick={async () => {
+                    if (!supabase || !userId || notifsBusy) return;
+                    setNotifsBusy(true);
+                    const res = await markAllNotificationsRead(
+                      supabase as unknown as Parameters<typeof markAllNotificationsRead>[0],
+                      userId
+                    );
+                    setNotifsBusy(false);
+                    if (res.ok) {
+                      setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+                      setUnreadNotifsCount(0);
+                    }
+                  }}
+                  style={{
+                    background: "#F3E8FF",
+                    border: "1px solid #DDD6FE",
+                    color: "#6D28D9",
+                    borderRadius: 999,
+                    padding: "3px 9px",
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: "pointer"
+                  }}
+                >
+                  Mark all read
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Close notifications"
+                style={{ background: "none", border: 0, color: "#5B21B6", fontSize: 18, cursor: "pointer" }}
+                onClick={() => setShowNotifs(false)}
+              >✕</button>
+            </div>
           </div>
-          <p style={{ color: "#6b7280", fontSize: 13, margin: 0 }}>
-            अभी कोई नई सूचना नहीं है।
-          </p>
+
+          {!userId ? (
+            <p style={{ color: "#6b7280", fontSize: 13, margin: 0 }}>
+              Sign in to see subscription and new video alerts.
+            </p>
+          ) : notifsLoading && notifications.length === 0 ? (
+            <p style={{ color: "#6b7280", fontSize: 13, margin: 0 }}>Loading notifications...</p>
+          ) : notifsError ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <p style={{ color: "#B91C1C", fontSize: 12.5, margin: 0, lineHeight: 1.4 }}>
+                {notifsNeedsSql
+                  ? "Notifications table is not set up in Supabase yet. Run supabase/notifications_offline_counts.sql in Supabase SQL Editor."
+                  : notifsError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadNotifications(userId, false)}
+                style={{
+                  alignSelf: "flex-start",
+                  background: "#6D28D9",
+                  color: "#FFFFFF",
+                  border: 0,
+                  borderRadius: 999,
+                  padding: "5px 12px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer"
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : notifications.length === 0 ? (
+            <p style={{ color: "#6b7280", fontSize: 13, margin: 0 }}>
+              अभी कोई नई सूचना नहीं है।
+            </p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {notifications.map(n => (
+                <div
+                  key={n.id}
+                  onClick={async () => {
+                    if (!n.is_read && supabase && userId) {
+                      const res = await markNotificationRead(
+                        supabase as unknown as Parameters<typeof markNotificationRead>[0],
+                        userId,
+                        n.id
+                      );
+                      if (res.ok) {
+                        setNotifications(prev => prev.map(item => (item.id === n.id ? { ...item, is_read: true } : item)));
+                        setUnreadNotifsCount(c => Math.max(0, c - 1));
+                      }
+                    }
+                    setShowNotifs(false);
+                    if (n.video_id) {
+                      const found = videos.find(v => v.id === n.video_id);
+                      if (found) {
+                        if (found.is_short) openShorts(found);
+                        else void playVideo(found);
+                        return;
+                      }
+                    }
+                    const chId = n.channel_id || n.actor_id;
+                    if (chId) {
+                      openChannel({ user_id: chId, channel_name: null });
+                    }
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: 8,
+                    padding: "9px 10px",
+                    borderRadius: 10,
+                    background: n.is_read ? "#FFFFFF" : "#F5F3FF",
+                    border: n.is_read ? "1px solid #F3F4F6" : "1px solid #DDD6FE",
+                    cursor: "pointer"
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: "50%",
+                      marginTop: 5,
+                      flex: "none",
+                      background: n.is_read ? "transparent" : "#6D28D9"
+                    }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: n.is_read ? 600 : 700, color: "#0F0F0F", lineHeight: 1.3 }}>
+                      {n.title}
+                    </div>
+                    {n.body && (
+                      <div style={{ fontSize: 12, color: "#4B5563", marginTop: 2, lineHeight: 1.35 }}>
+                        {n.body}
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, color: "#6B7280", marginTop: 3 }}>
+                      {timeAgo(n.created_at)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Delete notification"
+                    onClick={async e => {
+                      e.stopPropagation();
+                      if (!supabase || !userId) return;
+                      const res = await deleteNotification(
+                        supabase as unknown as Parameters<typeof deleteNotification>[0],
+                        userId,
+                        n.id
+                      );
+                      if (res.ok) {
+                        setNotifications(prev => prev.filter(item => item.id !== n.id));
+                        if (!n.is_read) setUnreadNotifsCount(c => Math.max(0, c - 1));
+                      }
+                    }}
+                    style={{
+                      background: "none",
+                      border: 0,
+                      color: "#9CA3AF",
+                      fontSize: 14,
+                      padding: "0 2px",
+                      cursor: "pointer"
+                    }}
+                  >✕</button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -9285,7 +9777,7 @@ export default function App() {
                   <div className="comments-preview-head">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <span>Comments</span>
-                      <span className="comments-preview-count">{comments.length}</span>
+                      <span className="comments-preview-count">{Math.max(commentCount, comments.length)}</span>
                     </span>
                     <span style={{ color: "#606060", fontSize: 13 }}>Tap to open ›</span>
                   </div>
@@ -10235,7 +10727,7 @@ export default function App() {
               borderBottom: "1px solid #303042"
             }}>
               <strong style={{ fontSize: 16, color: "#FFFFFF" }}>
-                Comments <span style={{ color: "#C4B5FD", fontSize: 14 }}>{comments.length}</span>
+                Comments <span style={{ color: "#C4B5FD", fontSize: 14 }}>{Math.max(commentCount, comments.length)}</span>
               </strong>
               <button
                 style={{ background: "none", border: 0, color: "#FFFFFF", fontSize: 22 }}
@@ -10339,10 +10831,19 @@ export default function App() {
                 onKeyDown={e => { if (e.key === "Enter") addComment(); }}
               />
               <button
-                style={{ ...button, margin: 0, borderRadius: 22, padding: "0 18px" }}
+                type="button"
+                disabled={commentSubmitting || !commentText.trim() || isOffline}
+                style={{
+                  ...button,
+                  margin: 0,
+                  borderRadius: 22,
+                  padding: "0 18px",
+                  opacity: commentSubmitting || !commentText.trim() || isOffline ? 0.55 : 1,
+                  cursor: commentSubmitting || !commentText.trim() || isOffline ? "not-allowed" : "pointer"
+                }}
                 onClick={addComment}
               >
-                Post
+                {commentSubmitting ? "..." : "Post"}
               </button>
             </div>
           </div>
@@ -10708,6 +11209,7 @@ export default function App() {
             channelNameOf={v => channelNameOf(v as Video)}
             fmt={fmt}
             subscriberCount={mySubCount}
+            unreadNotifs={unreadNotifsCount}
             onOpenMonetization={openMonetization}
             onOpenOwnerDashboard={isOwnerEmail(userEmail) ? openOwnerDashboard : undefined}
             missingThumbCount={myMissingThumbCount}
@@ -10718,8 +11220,10 @@ export default function App() {
             onOpenVoiceSearch={openVoiceSearch}
             onOpenAccounts={openAccountSwitcherModal}
             onOpenNotifications={() => {
-              setShowNotifs(n => !n);
+              const next = !showNotifs;
+              setShowNotifs(next);
               setShowSearch(false);
+              if (next && userId) void loadNotifications(userId, false);
             }}
             onOpenSearch={() => {
               setShowYouTab(false);

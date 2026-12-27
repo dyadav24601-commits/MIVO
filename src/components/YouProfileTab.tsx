@@ -106,7 +106,7 @@ export default function YouProfileTab({
   watchLaterIds,
   incognitoMode,
   privacyLikedPrivate,
-  unreadNotifs = 1,
+  unreadNotifs = 0,
   channelNameOf,
   fmt,
   onOpenAccounts,
