@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
+import ImageCropEditor from "./ImageCropEditor";
+import type { CropMode } from "../lib/imageCrop";
 
 export type SocialLinks = {
   instagram?: string;
@@ -58,6 +60,9 @@ export default function EditProfileModal({
   const bannerFileRef = useRef<HTMLInputElement>(null);
   const avatarBlobRef = useRef<string | null>(null);
   const bannerBlobRef = useRef<string | null>(null);
+  const avatarSourceBlobRef = useRef<string | null>(null);
+  const bannerSourceBlobRef = useRef<string | null>(null);
+  const pendingCropBlobRef = useRef<string | null>(null);
 
   const [fullName, setFullName] = useState(initial.fullName);
   const [username, setUsername] = useState(initial.username.replace(/^@+/, ""));
@@ -70,10 +75,19 @@ export default function EditProfileModal({
   const [avatarUrl, setAvatarUrl] = useState(initial.avatarUrl);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState(initial.avatarUrl);
+  const [avatarMime, setAvatarMime] = useState<string>("image/jpeg");
 
   const [bannerUrl, setBannerUrl] = useState(initial.bannerUrl || "");
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreview, setBannerPreview] = useState(initial.bannerUrl || "");
+  const [bannerMime, setBannerMime] = useState<string>("image/jpeg");
+
+  const [cropSession, setCropSession] = useState<{
+    mode: CropMode;
+    src: string;
+    preferredMime: string;
+    isNewBlob: boolean;
+  } | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -82,40 +96,67 @@ export default function EditProfileModal({
     return () => {
       if (avatarBlobRef.current) URL.revokeObjectURL(avatarBlobRef.current);
       if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
+      if (avatarSourceBlobRef.current) URL.revokeObjectURL(avatarSourceBlobRef.current);
+      if (bannerSourceBlobRef.current) URL.revokeObjectURL(bannerSourceBlobRef.current);
+      if (pendingCropBlobRef.current) URL.revokeObjectURL(pendingCropBlobRef.current);
     };
   }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
+      if (e.key === "Escape" && !busy && !cropSession) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  }, [busy, cropSession, onClose]);
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
+    e.target.value = "";
     if (!f) return;
     if (!f.type.startsWith("image/")) {
       setMsg("Please select a valid image file (JPG, PNG, WebP).");
       return;
     }
-    if (f.size > 5 * 1024 * 1024) {
-      setMsg("Profile photo must be smaller than 5 MB.");
+    if (f.size > 12 * 1024 * 1024) {
+      setMsg("Profile photo must be smaller than 12 MB.");
       return;
     }
     setMsg("");
-    if (avatarBlobRef.current) URL.revokeObjectURL(avatarBlobRef.current);
+    if (pendingCropBlobRef.current) {
+      URL.revokeObjectURL(pendingCropBlobRef.current);
+      pendingCropBlobRef.current = null;
+    }
     const nextUrl = URL.createObjectURL(f);
-    avatarBlobRef.current = nextUrl;
-    setAvatarFile(f);
-    setAvatarPreview(nextUrl);
+    pendingCropBlobRef.current = nextUrl;
+    setCropSession({
+      mode: "avatar",
+      src: nextUrl,
+      preferredMime: f.type || "image/jpeg",
+      isNewBlob: true
+    });
+  };
+
+  const handleAdjustAvatar = () => {
+    const source = avatarSourceBlobRef.current || avatarPreview;
+    if (!source) return;
+    setMsg("");
+    setCropSession({
+      mode: "avatar",
+      src: source,
+      preferredMime: avatarMime,
+      isNewBlob: false
+    });
   };
 
   const handleRemoveAvatar = () => {
     if (avatarBlobRef.current) {
       URL.revokeObjectURL(avatarBlobRef.current);
       avatarBlobRef.current = null;
+    }
+    if (avatarSourceBlobRef.current) {
+      URL.revokeObjectURL(avatarSourceBlobRef.current);
+      avatarSourceBlobRef.current = null;
     }
     setAvatarFile(null);
     setAvatarUrl("");
@@ -125,21 +166,41 @@ export default function EditProfileModal({
 
   const handleBannerChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
+    e.target.value = "";
     if (!f) return;
     if (!f.type.startsWith("image/")) {
       setMsg("Please select a valid banner image (JPG, PNG, WebP).");
       return;
     }
-    if (f.size > 6 * 1024 * 1024) {
-      setMsg("Banner image must be smaller than 6 MB.");
+    if (f.size > 15 * 1024 * 1024) {
+      setMsg("Banner image must be smaller than 15 MB.");
       return;
     }
     setMsg("");
-    if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
+    if (pendingCropBlobRef.current) {
+      URL.revokeObjectURL(pendingCropBlobRef.current);
+      pendingCropBlobRef.current = null;
+    }
     const nextUrl = URL.createObjectURL(f);
-    bannerBlobRef.current = nextUrl;
-    setBannerFile(f);
-    setBannerPreview(nextUrl);
+    pendingCropBlobRef.current = nextUrl;
+    setCropSession({
+      mode: "banner",
+      src: nextUrl,
+      preferredMime: f.type || "image/jpeg",
+      isNewBlob: true
+    });
+  };
+
+  const handleAdjustBanner = () => {
+    const source = bannerSourceBlobRef.current || bannerPreview;
+    if (!source) return;
+    setMsg("");
+    setCropSession({
+      mode: "banner",
+      src: source,
+      preferredMime: bannerMime,
+      isNewBlob: false
+    });
   };
 
   const handleRemoveBanner = () => {
@@ -147,10 +208,51 @@ export default function EditProfileModal({
       URL.revokeObjectURL(bannerBlobRef.current);
       bannerBlobRef.current = null;
     }
+    if (bannerSourceBlobRef.current) {
+      URL.revokeObjectURL(bannerSourceBlobRef.current);
+      bannerSourceBlobRef.current = null;
+    }
     setBannerFile(null);
     setBannerUrl("");
     setBannerPreview("");
     if (bannerFileRef.current) bannerFileRef.current.value = "";
+  };
+
+  const handleCropCancel = () => {
+    if (pendingCropBlobRef.current) {
+      URL.revokeObjectURL(pendingCropBlobRef.current);
+      pendingCropBlobRef.current = null;
+    }
+    setCropSession(null);
+  };
+
+  const handleCropSave = (croppedFile: File, previewUrl: string) => {
+    if (!cropSession) return;
+    if (cropSession.mode === "avatar") {
+      if (avatarBlobRef.current) URL.revokeObjectURL(avatarBlobRef.current);
+      avatarBlobRef.current = previewUrl;
+      if (cropSession.isNewBlob && pendingCropBlobRef.current) {
+        if (avatarSourceBlobRef.current) URL.revokeObjectURL(avatarSourceBlobRef.current);
+        avatarSourceBlobRef.current = pendingCropBlobRef.current;
+        pendingCropBlobRef.current = null;
+      }
+      setAvatarMime(cropSession.preferredMime);
+      setAvatarFile(croppedFile);
+      setAvatarPreview(previewUrl);
+    } else {
+      if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
+      bannerBlobRef.current = previewUrl;
+      if (cropSession.isNewBlob && pendingCropBlobRef.current) {
+        if (bannerSourceBlobRef.current) URL.revokeObjectURL(bannerSourceBlobRef.current);
+        bannerSourceBlobRef.current = pendingCropBlobRef.current;
+        pendingCropBlobRef.current = null;
+      }
+      setBannerMime(cropSession.preferredMime);
+      setBannerFile(croppedFile);
+      setBannerPreview(previewUrl);
+    }
+    setCropSession(null);
+    setMsg("");
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -360,7 +462,7 @@ export default function EditProfileModal({
   };
 
   return (
-    <div className="sheet-backdrop" onClick={() => !busy && onClose()} style={{ zIndex: 95 }}>
+    <div className="sheet-backdrop" onClick={() => !busy && !cropSession && onClose()} style={{ zIndex: 95 }}>
       <form
         className="analytics-modal"
         onClick={e => e.stopPropagation()}
@@ -425,6 +527,16 @@ export default function EditProfileModal({
               <button
                 type="button"
                 disabled={busy}
+                onClick={handleAdjustBanner}
+                style={{ ...chipBtn, background: "#EDE9FE", color: "#5B21B6", borderColor: "#C4B5FD" }}
+              >
+                Adjust
+              </button>
+            )}
+            {bannerPreview && (
+              <button
+                type="button"
+                disabled={busy}
                 onClick={handleRemoveBanner}
                 style={{ ...chipBtn, background: "#FEE2E2", color: "#B91C1C", borderColor: "#FECACA" }}
               >
@@ -473,10 +585,20 @@ export default function EditProfileModal({
             onChange={handleAvatarChange}
             style={{ display: "none" }}
           />
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap", justifyContent: "center" }}>
             <button type="button" style={chipBtn} disabled={busy} onClick={() => avatarFileRef.current?.click()}>
               {avatarPreview ? "Change photo" : "Upload photo"}
             </button>
+            {avatarPreview && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleAdjustAvatar}
+                style={{ ...chipBtn, background: "#EDE9FE", color: "#5B21B6", borderColor: "#C4B5FD" }}
+              >
+                Adjust
+              </button>
+            )}
             {avatarPreview && (
               <button
                 type="button"
@@ -621,6 +743,17 @@ export default function EditProfileModal({
           </button>
         </div>
       </form>
+
+      {cropSession && (
+        <ImageCropEditor
+          mode={cropSession.mode}
+          src={cropSession.src}
+          preferredMime={cropSession.preferredMime}
+          displayName={fullName.trim() || "MIVO Creator"}
+          onSave={handleCropSave}
+          onCancel={handleCropCancel}
+        />
+      )}
     </div>
   );
 }
