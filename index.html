@@ -26,11 +26,24 @@
     <meta name="twitter:image" content="/icon-512.png?v=2" />
     <style>
       *, *::before, *::after { box-sizing: border-box; }
-      html, body {
+      html {
         width: 100%;
         max-width: 100vw;
-        overflow-x: hidden;
+        overflow-x: clip;
         overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        touch-action: auto;
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+        color: #0f0f0f;
+        font-family: Roboto, Arial, sans-serif;
+      }
+      body {
+        width: 100%;
+        max-width: 100vw;
+        overflow-x: clip;
+        overflow-y: visible;
         -webkit-overflow-scrolling: touch;
         touch-action: auto;
         margin: 0;
@@ -44,6 +57,7 @@
         max-width: 100vw;
         min-height: 100dvh;
         height: auto;
+        overflow-x: clip;
         overflow-y: visible;
         margin: 0;
         padding: 0;

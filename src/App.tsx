@@ -65,9 +65,12 @@ import {
 } from "./lib/youtube";
 import { usePwaInstall } from "./lib/usePwaInstall";
 import {
+  getAccountSession,
   loadSavedAccounts,
   loadSettings,
+  removeAccountSession,
   removeSavedAccount,
+  saveAccountSession,
   saveSettings,
   upsertSavedAccount,
   type MivoSettings,
@@ -1963,6 +1966,8 @@ export default function App() {
   const [settingsInitialView, setSettingsInitialView] = useState<"main" | "account">("main");
   const [settings, setSettings] = useState<MivoSettings>(() => loadSettings());
   const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>(() => loadSavedAccounts());
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
+  const videoActionsReqRef = useRef(0);
   const [postsRefreshKey, setPostsRefreshKey] = useState(0);
   const [channelInitialTab, setChannelInitialTab] = useState<"videos" | "shorts" | "posts" | "dashboard" | undefined>(undefined);
   const [showUpload, setShowUpload] = useState(false);
@@ -2432,6 +2437,13 @@ export default function App() {
         }
         applyAuthUserState(data.session?.user);
         if (data.session?.user) {
+          if (data.session.access_token && data.session.refresh_token) {
+            saveAccountSession(data.session.user.id, data.session.user.email || "", {
+              access_token: data.session.access_token,
+              refresh_token: data.session.refresh_token,
+              expires_at: data.session.expires_at
+            });
+          }
           void syncOwnProfileFromAuth(data.session.user);
         }
       })
@@ -2504,6 +2516,13 @@ export default function App() {
         if (!mounted) return;
         applyAuthUserState(session?.user);
         if (session?.user && (event === "SIGNED_IN" || event === "INITIAL_SESSION" || event === "TOKEN_REFRESHED")) {
+          if (session.access_token && session.refresh_token) {
+            saveAccountSession(session.user.id, session.user.email || "", {
+              access_token: session.access_token,
+              refresh_token: session.refresh_token,
+              expires_at: session.expires_at
+            });
+          }
           void syncOwnProfileFromAuth(session.user);
         }
 
@@ -2977,10 +2996,110 @@ export default function App() {
     }
   };
 
+  const switchToSavedAccount = async (acc: SavedAccount) => {
+    if (!supabase) {
+      setMessage(formatAuthError(supabaseConfigError || "Supabase configuration missing"));
+      return;
+    }
+    if (switchingAccountId) return;
+    setSwitchingAccountId(acc.id);
+    setMessage("");
+    try {
+      // Save the current active account's latest rotated tokens so switching back is instant
+      try {
+        const { data: cur } = await supabase.auth.getSession();
+        if (cur?.session?.user && cur.session.access_token && cur.session.refresh_token) {
+          saveAccountSession(cur.session.user.id, cur.session.user.email || "", {
+            access_token: cur.session.access_token,
+            refresh_token: cur.session.refresh_token,
+            expires_at: cur.session.expires_at
+          });
+        }
+      } catch {
+        // Continue switching even if reading current session fails
+      }
+
+      const stored = getAccountSession(acc.id, acc.email);
+      if (stored) {
+        const { data, error } = await supabase.auth.setSession({
+          access_token: stored.access_token,
+          refresh_token: stored.refresh_token
+        });
+        if (!error && data?.session?.user) {
+          if (data.session.access_token && data.session.refresh_token) {
+            saveAccountSession(data.session.user.id, data.session.user.email || acc.email, {
+              access_token: data.session.access_token,
+              refresh_token: data.session.refresh_token,
+              expires_at: data.session.expires_at
+            });
+          }
+          setSavedAccounts(
+            upsertSavedAccount({
+              ...acc,
+              id: data.session.user.id,
+              email: data.session.user.email || acc.email,
+              lastUsedAt: Date.now()
+            })
+          );
+          setShowAccountSwitcher(false);
+          setShowAuth(false);
+          setAuthMsg("");
+          setMessage(`Switched to ${acc.name}`);
+          void loadVideos(true);
+          void loadPlaylists();
+          void loadSubs();
+          return;
+        }
+        // Stored session expired/revoked — clear stale tokens before OAuth fallback
+        removeAccountSession(acc.id, acc.email);
+      }
+
+      // No valid stored session: trigger Google OAuth directly with login_hint (never show password login)
+      const inWebView = isEmbeddedWebView();
+      setShowAccountSwitcher(false);
+      setMessage(`Opening Google sign-in for ${acc.email}...`);
+      const { data: oauthData, error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: window.location.origin,
+          queryParams: { login_hint: acc.email },
+          skipBrowserRedirect: true
+        }
+      });
+      if (oauthErr || !oauthData?.url || !/^https?:\/\//i.test(oauthData.url)) {
+        const errText = oauthErr
+          ? formatAuthError(oauthErr.message)
+          : "Google sign-in link could not be created. Please try again.";
+        setMessage(errText);
+        return;
+      }
+      if (googleRedirectTimerRef.current !== null) {
+        window.clearTimeout(googleRedirectTimerRef.current);
+      }
+      window.location.assign(oauthData.url);
+      googleRedirectTimerRef.current = window.setTimeout(() => {
+        googleRedirectTimerRef.current = null;
+        setMessage(
+          inWebView
+            ? "In-app browser blocked Google sign-in. Open https://mivo-nu.vercel.app in Chrome or Safari to switch accounts."
+            : "Google sign-in did not open. Please check popup/redirect settings and try again."
+        );
+      }, 6000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not switch account.";
+      setMessage(formatAuthError(msg));
+    } finally {
+      setSwitchingAccountId(null);
+    }
+  };
+
   const logOut = async () => {
     if (!supabase) return;
+    if (userId || userEmail) {
+      removeAccountSession(userId || "", userEmail);
+    }
     try {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: "local" });
     } catch (err) {
       console.warn("Sign out warning:", err);
     }
@@ -3025,6 +3144,7 @@ export default function App() {
 
       try {
         removeSavedAccount(deletedUid);
+        removeAccountSession(deletedUid, userEmail);
       } catch {}
       try {
         localStorage.removeItem(VIDEOS_CACHE_KEY);
@@ -3938,6 +4058,7 @@ export default function App() {
 
   const loadVideoActions = async (video: Video, silent = false) => {
     if (!supabase) return;
+    const reqId = ++videoActionsReqRef.current;
     if (!silent) setActionsLoading(true);
 
     try {
@@ -3959,6 +4080,8 @@ export default function App() {
 
         getChannelSubCount(video.user_id)
       ]);
+
+      if (reqId !== videoActionsReqRef.current) return;
 
       setLikeCount(likesResult.count || 0);
       setDislikeCount(dislikesResult.count || 0);
@@ -3986,13 +4109,17 @@ export default function App() {
           .maybeSingle()
       ]);
 
+      if (reqId !== videoActionsReqRef.current) return;
+
       setLiked(myLike.data?.value === 1);
       setDisliked(myLike.data?.value === -1);
       setSubscribed(!!subscriptionResult.data);
     } catch (err) {
-      console.warn("loadVideoActions error:", err);
+      if (reqId === videoActionsReqRef.current) {
+        console.warn("loadVideoActions error:", err);
+      }
     } finally {
-      if (!silent) setActionsLoading(false);
+      if (!silent && reqId === videoActionsReqRef.current) setActionsLoading(false);
     }
   };
 
@@ -4055,7 +4182,7 @@ export default function App() {
     setWatchMoreOpen(false);
     resetActions();
     setMessage("");
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: "smooth" });
 
     setAiOpen(false);
     setAiNote("");
@@ -5249,11 +5376,23 @@ export default function App() {
       )}
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }
-        html, body {
+        html {
           width: 100%;
           max-width: 100vw;
-          overflow-x: hidden;
+          overflow-x: clip;
           overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+          touch-action: auto;
+          margin: 0;
+          padding: 0;
+          background: #ffffff;
+          color: #0f0f0f;
+        }
+        body {
+          width: 100%;
+          max-width: 100vw;
+          overflow-x: clip;
+          overflow-y: visible;
           -webkit-overflow-scrolling: touch;
           touch-action: auto;
           margin: 0;
@@ -5266,6 +5405,7 @@ export default function App() {
           max-width: 100vw;
           min-height: 100dvh;
           height: auto;
+          overflow-x: clip;
           overflow-y: visible;
           margin: 0;
           padding: 0;
@@ -6755,18 +6895,27 @@ export default function App() {
           color:#ffffff !important;
         }
         /* ===== Smooth Home Scrolling & Watch/Shorts Pull-to-Refresh Guard ===== */
-        html, body {
-          overflow-x:hidden;
+        html {
+          overflow-x:clip;
           overflow-y:auto;
           -webkit-overflow-scrolling:touch;
           overscroll-behavior-y:auto !important;
           touch-action:auto;
         }
+        body {
+          overflow-x:clip;
+          overflow-y:visible;
+          -webkit-overflow-scrolling:touch;
+          overscroll-behavior-y:auto !important;
+          touch-action:auto;
+        }
         #root {
+          overflow-x:clip;
           overflow-y:visible;
           overscroll-behavior-y:auto !important;
         }
         .layout, .main, .feed {
+          overflow-x:clip;
           overflow-y:visible;
           -webkit-overflow-scrolling:touch;
         }
@@ -6781,9 +6930,11 @@ export default function App() {
           -webkit-user-select:none !important;
         }
         .watch-player-wrap {
+          position:-webkit-sticky !important;
           position:sticky !important;
           top:env(safe-area-inset-top, 0px) !important;
           z-index:50 !important;
+          width:100% !important;
           background:#000000 !important;
         }
         body.mivo-auto-fs .watch-player-wrap {
@@ -8261,6 +8412,7 @@ export default function App() {
             <section style={miniPlayer ? undefined : { maxWidth: 900, margin: "auto" }}>
               <div className={miniPlayer ? undefined : "watch-player-wrap"}>
               <YTVideoPlayer
+                key={playing.id}
                 ref={playerRef}
                 src={playing.video_url}
                 poster={playing.thumbnail_url || undefined}
@@ -9931,6 +10083,7 @@ export default function App() {
               : null
           }
           savedAccounts={savedAccounts}
+          switchingId={switchingAccountId}
           incognitoMode={settings.incognitoMode}
           restrictedMode={settings.restrictedMode}
           onAddAccount={() => {
@@ -9952,12 +10105,7 @@ export default function App() {
             setShowAccountSwitcher(false);
           }}
           onSelectSavedAccount={acc => {
-            setShowAccountSwitcher(false);
-            setShowYouTab(false);
-            setEmail(acc.email);
-            setAuthMode("login");
-            pushNavState("auth");
-            setShowAuth(true);
+            void switchToSavedAccount(acc);
           }}
           onClose={() => setShowAccountSwitcher(false)}
         />

@@ -10,6 +10,7 @@ type Props = {
     color: string;
   } | null;
   savedAccounts: SavedAccount[];
+  switchingId?: string | null;
   incognitoMode: boolean;
   restrictedMode: boolean;
   onAddAccount: () => void;
@@ -28,6 +29,7 @@ function cleanInitial(name: string): string {
 export default function AccountSwitcherSheet({
   activeUser,
   savedAccounts,
+  switchingId = null,
   incognitoMode,
   restrictedMode,
   onAddAccount,
@@ -107,57 +109,67 @@ export default function AccountSwitcherSheet({
               </div>
             )}
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 14.5, fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              <div style={{ fontSize: 14.5, fontWeight: 700, color: "#0F0F0F", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {activeUser.name}
               </div>
               <div style={{ fontSize: 12, color: "#6B7280", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {activeUser.email}
               </div>
             </div>
-            <span style={{ color: "#a78bfa", fontSize: 18, fontWeight: 800 }}>✓</span>
+            <span style={{ color: "#6D28D9", fontSize: 18, fontWeight: 800 }}>✓</span>
           </div>
         )}
 
         {/* Secondary saved accounts */}
-        {secondary.map(acc => (
-          <button
-            key={acc.id}
-            type="button"
-            className="yt-sheet-row"
-            onClick={() => onSelectSavedAccount(acc)}
-          >
-            <span className="yt-sheet-ico">
-              {acc.avatarUrl ? (
-                <img
-                  src={acc.avatarUrl}
-                  alt={acc.name}
-                  referrerPolicy="no-referrer"
-                  style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover" }}
-                />
-              ) : (
-                <span
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: "50%",
-                    background: "#DDD6FE",
-                    color: "#0F0F0F",
-                    display: "inline-grid",
-                    placeItems: "center",
-                    fontSize: 14,
-                    fontWeight: 700
-                  }}
-                >
-                  {cleanInitial(acc.name)}
+        {secondary.map(acc => {
+          const isSwitching = switchingId === acc.id;
+          return (
+            <button
+              key={acc.id}
+              type="button"
+              className="yt-sheet-row"
+              disabled={Boolean(switchingId)}
+              onClick={() => onSelectSavedAccount(acc)}
+              style={{ opacity: switchingId && !isSwitching ? 0.55 : 1 }}
+            >
+              <span className="yt-sheet-ico">
+                {acc.avatarUrl ? (
+                  <img
+                    src={acc.avatarUrl}
+                    alt={acc.name}
+                    referrerPolicy="no-referrer"
+                    style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover" }}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: "50%",
+                      background: "#DDD6FE",
+                      color: "#4C1D95",
+                      display: "inline-grid",
+                      placeItems: "center",
+                      fontSize: 14,
+                      fontWeight: 700
+                    }}
+                  >
+                    {cleanInitial(acc.name)}
+                  </span>
+                )}
+              </span>
+              <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+                <span style={{ fontWeight: 600 }}>{acc.name}</span>
+                <span style={{ fontSize: 12, color: "#6B7280" }}>{acc.email}</span>
+              </span>
+              {isSwitching && (
+                <span className="yt-sheet-val" style={{ color: "#6D28D9", fontWeight: 600 }}>
+                  Switching...
                 </span>
               )}
-            </span>
-            <span className="yt-sheet-label" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-              <span style={{ fontWeight: 600 }}>{acc.name}</span>
-              <span style={{ fontSize: 12, color: "#6B7280" }}>{acc.email}</span>
-            </span>
-          </button>
-        ))}
+            </button>
+          );
+        })}
 
         <div style={{ height: 1, background: "#EDE9FE", margin: "6px 0" }} />
 

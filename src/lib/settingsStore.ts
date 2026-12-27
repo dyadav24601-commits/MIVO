@@ -7,7 +7,15 @@ export type SavedAccount = {
   email: string;
   name: string;
   avatarUrl?: string;
+  provider?: string;
   lastUsedAt: number;
+};
+
+export type StoredAccountSession = {
+  access_token: string;
+  refresh_token: string;
+  expires_at?: number;
+  updatedAt: number;
 };
 
 export type MivoSettings = {
@@ -62,7 +70,81 @@ export const DEFAULT_SETTINGS: MivoSettings = {
 
 const SETTINGS_KEY = "mivo_settings_v1";
 const ACCOUNTS_KEY = "mivo_saved_accounts_v1";
+const ACCOUNT_SESSIONS_KEY = "mivo_account_sessions_v1";
 const WATCH_TIME_KEY = "mivo_daily_watch_sec_v1";
+
+function loadSessionMap(): Record<string, StoredAccountSession> {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_SESSIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, StoredAccountSession>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSessionMap(map: Record<string, StoredAccountSession>): void {
+  try {
+    localStorage.setItem(ACCOUNT_SESSIONS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function saveAccountSession(
+  userId: string,
+  email: string,
+  session: { access_token: string; refresh_token: string; expires_at?: number }
+): void {
+  const accessToken = session?.access_token?.trim();
+  const refreshToken = session?.refresh_token?.trim();
+  if (!accessToken || !refreshToken) return;
+  const entry: StoredAccountSession = {
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_at: typeof session.expires_at === "number" ? session.expires_at : undefined,
+    updatedAt: Date.now()
+  };
+  const map = loadSessionMap();
+  if (userId) map[userId] = entry;
+  const normEmail = email.trim().toLowerCase();
+  if (normEmail) map[`email:${normEmail}`] = entry;
+  saveSessionMap(map);
+}
+
+export function getAccountSession(userId: string, email?: string): StoredAccountSession | null {
+  const map = loadSessionMap();
+  const normEmail = (email || "").trim().toLowerCase();
+  const candidate =
+    (userId ? map[userId] : undefined) ||
+    (normEmail ? map[`email:${normEmail}`] : undefined);
+  if (
+    !candidate ||
+    typeof candidate.access_token !== "string" ||
+    !candidate.access_token.trim() ||
+    typeof candidate.refresh_token !== "string" ||
+    !candidate.refresh_token.trim()
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
+export function removeAccountSession(userId: string, email?: string): void {
+  const map = loadSessionMap();
+  let changed = false;
+  if (userId && userId in map) {
+    delete map[userId];
+    changed = true;
+  }
+  const normEmail = (email || "").trim().toLowerCase();
+  if (normEmail && `email:${normEmail}` in map) {
+    delete map[`email:${normEmail}`];
+    changed = true;
+  }
+  if (changed) saveSessionMap(map);
+}
 
 export function loadSettings(): MivoSettings {
   try {
@@ -103,10 +185,13 @@ export function upsertSavedAccount(account: SavedAccount): SavedAccount[] {
 }
 
 export function removeSavedAccount(id: string): SavedAccount[] {
-  const next = loadSavedAccounts().filter(a => a.id !== id);
+  const current = loadSavedAccounts();
+  const removed = current.find(a => a.id === id);
+  const next = current.filter(a => a.id !== id);
   try {
     localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(next));
   } catch {}
+  removeAccountSession(id, removed?.email);
   return next;
 }
 
