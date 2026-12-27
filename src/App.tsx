@@ -76,6 +76,7 @@ import {
   isAudioUrl,
   loadBgAudioPrefs,
   nextRepeatMode,
+  normalizeAudioMimeType,
   readAudioFileDuration,
   saveBgAudioPrefs,
   type RepeatMode
@@ -3682,17 +3683,31 @@ export default function App() {
         const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const videoPath = `${activeUid}/${folder}/${Date.now()}-${safeName}`;
 
+        const uploadContentType = pickedAudioUpload
+          ? normalizeAudioMimeType(file)
+          : file.type || "video/mp4";
+
         const { error: uploadError } = await uploadToStorageWithProgress(
           "videos",
           videoPath,
           file,
-          file.type || (pickedAudioUpload ? "audio/mpeg" : "video/mp4"),
+          uploadContentType,
           pct => setUploadProgress(Math.max(2, Math.round(pct * 0.78)))
         );
 
         if (uploadError) {
           setUploadProgress(0);
-          setUploadMsg((pickedAudioUpload ? "Audio upload error: " : "Video upload error: ") + uploadError.message);
+          const lowerErr = (uploadError.message || "").toLowerCase();
+          const sqlHint =
+            pickedAudioUpload &&
+            (lowerErr.includes("mime") || lowerErr.includes("not supported") || lowerErr.includes("415") || lowerErr.includes("size") || lowerErr.includes("413"))
+              ? " (Supabase SQL Editor mein supabase/allow_audio_uploads.sql ek baar run karein.)"
+              : "";
+          setUploadMsg(
+            (pickedAudioUpload ? "Audio upload error: " : "Video upload error: ") +
+              uploadError.message +
+              sqlHint
+          );
           return;
         }
         uploadedVideoPath = videoPath;

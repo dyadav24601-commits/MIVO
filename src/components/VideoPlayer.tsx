@@ -17,7 +17,12 @@ import {
   clearMediaSession,
   isAudioUrl,
   saveLastPlaybackState,
-  syncMediaSession,
+  setMediaSessionMetadataAndHandlers,
+  setMediaSessionPlaybackState,
+  setMediaSessionPositionState,
+  stopNativeAndroidAudio,
+  syncNativeAndroidAudio,
+  updateNativeAndroidAudioState,
   type RepeatMode
 } from "../lib/audioMedia";
 import { MivoThumbFallback } from "./VideoThumbFallback";
@@ -205,12 +210,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const youtubeId = extractYouTubeVideoId(src);
     const isAudioFile = !youtubeId && isAudioUrl(src);
     const effectiveAudioMode = isAudioFile || audioOnly;
+    const useAudioElement = !youtubeId && effectiveAudioMode;
     const { src: resolvedPoster, fallback: posterFallback } = resolveCleanThumbnail(poster, src);
 
     const [playing, setPlaying] = useState(false);
     const [muted, setMuted] = useState(false);
     const [autoplayBlocked, setAutoplayBlocked] = useState(false);
     const [buffering, setBuffering] = useState(false);
+    const [audioError, setAudioError] = useState("");
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
     const [bufferedEnd, setBufferedEnd] = useState(0);
@@ -233,6 +240,22 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const pinchStartScaleRef = useRef(1);
     const pinchingRef = useRef(false);
     const [seekFeedback, setSeekFeedback] = useState<SeekFeedback>(null);
+
+    const pendingMediaSwitchRef = useRef<{
+      src: string;
+      time: number;
+      resume: boolean;
+      rate: number;
+    } | null>(null);
+    const currentTimeRef = useRef(0);
+    const durationRef = useRef(0);
+    const playbackRateRef = useRef(1);
+    const onNextRef = useRef(onNext);
+    const onPrevRef = useRef(onPrev);
+    const onCloseRef = useRef(onClose);
+    const hasNextRef = useRef(hasNext);
+    const hasPrevRef = useRef(hasPrev);
+    const lastPosPushRef = useRef(0);
 
     useEffect(() => {
       if (!effectiveFullscreen) {
@@ -270,6 +293,31 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const curtainVisibleRef = useRef(curtainVisible);
 
     useEffect(() => {
+      currentTimeRef.current = currentTime;
+    }, [currentTime]);
+    useEffect(() => {
+      durationRef.current = duration;
+    }, [duration]);
+    useEffect(() => {
+      playbackRateRef.current = playbackRate;
+    }, [playbackRate]);
+    useEffect(() => {
+      onNextRef.current = onNext;
+    }, [onNext]);
+    useEffect(() => {
+      onPrevRef.current = onPrev;
+    }, [onPrev]);
+    useEffect(() => {
+      onCloseRef.current = onClose;
+    }, [onClose]);
+    useEffect(() => {
+      hasNextRef.current = hasNext;
+    }, [hasNext]);
+    useEffect(() => {
+      hasPrevRef.current = hasPrev;
+    }, [hasPrev]);
+
+    useEffect(() => {
       mutedRef.current = muted;
     }, [muted]);
 
@@ -284,83 +332,223 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       if (videoRef.current) videoRef.current.loop = effectiveLoop;
     }, [effectiveLoop]);
 
-    // Sync lock-screen notification metadata, Bluetooth/headphone controls, and progress bar
-    useEffect(() => {
-      const seekAbsolute = (sec: number) => {
-        const clamped = Math.max(0, sec);
-        setCurrentTime(clamped);
-        if (youtubeId) {
-          ytTimeRef.current = clamped;
-          sendYouTubeCommand(ytIframeRef.current, "seekTo", [clamped, true]);
-        } else if (videoRef.current) {
-          videoRef.current.currentTime = clamped;
-        }
+    const captureMediaPositionBeforeSwitch = useCallback(() => {
+      if (youtubeId) return;
+      const el = videoRef.current;
+      if (!el) return;
+      const savedTime = Number.isFinite(el.currentTime) ? el.currentTime : currentTimeRef.current;
+      const savedResume = !el.paused;
+      const savedRate = Number.isFinite(el.playbackRate) && el.playbackRate > 0 ? el.playbackRate : playbackRateRef.current;
+      pendingMediaSwitchRef.current = {
+        src,
+        time: savedTime,
+        resume: savedResume,
+        rate: savedRate
       };
+      try {
+        el.pause();
+      } catch {
+        // ignore
+      }
+    }, [src, youtubeId]);
 
-      syncMediaSession({
+    const applyPendingMediaSwitch = useCallback((el: HTMLMediaElement) => {
+      const pending = pendingMediaSwitchRef.current;
+      if (!pending || pending.src !== src) return;
+      pendingMediaSwitchRef.current = null;
+      try {
+        el.playbackRate = pending.rate;
+      } catch {
+        // ignore
+      }
+      if (Number.isFinite(pending.time) && pending.time > 0) {
+        try {
+          el.currentTime = pending.time;
+          setCurrentTime(pending.time);
+        } catch {
+          // ignore if seek not yet ready
+        }
+      }
+      if (pending.resume && !userPausedRef.current) {
+        el.play()
+          .then(() => {
+            setAutoplayBlocked(false);
+            setPlaying(true);
+          })
+          .catch(() => setAutoplayBlocked(true));
+      }
+    }, [src]);
+
+    const handleMediaSeekAbsolute = useCallback((sec: number) => {
+      const clamped = Math.max(0, sec);
+      setCurrentTime(clamped);
+      currentTimeRef.current = clamped;
+      if (youtubeId) {
+        ytTimeRef.current = clamped;
+        sendYouTubeCommand(ytIframeRef.current, "seekTo", [clamped, true]);
+      } else if (videoRef.current) {
+        try {
+          videoRef.current.currentTime = clamped;
+        } catch {
+          // ignore
+        }
+      }
+      setMediaSessionPositionState(durationRef.current, clamped, playbackRateRef.current);
+      lastPosPushRef.current = Date.now();
+    }, [youtubeId]);
+
+    const handleRemotePlay = useCallback(() => {
+      userPausedRef.current = false;
+      externalPauseRef.current = false;
+      if (youtubeId) {
+        sendYouTubeCommand(ytIframeRef.current, "playVideo");
+        ytPlayingRef.current = true;
+        setPlaying(true);
+      } else if (videoRef.current) {
+        videoRef.current.play().catch(() => {});
+      }
+    }, [youtubeId]);
+
+    const handleRemotePause = useCallback(() => {
+      userPausedRef.current = true;
+      externalPauseRef.current = false;
+      if (youtubeId) {
+        sendYouTubeCommand(ytIframeRef.current, "pauseVideo");
+        ytPlayingRef.current = false;
+        setPlaying(false);
+      } else if (videoRef.current) {
+        videoRef.current.pause();
+      }
+    }, [youtubeId]);
+
+    // 1) Register lock-screen MediaMetadata & action handlers ONLY when track identity
+    //    or navigation availability changes (never on timeupdate ticks) so Android
+    //    Chrome/WebView keeps the lock-screen notification stable without flickering.
+    useEffect(() => {
+      setMediaSessionMetadataAndHandlers({
         title: title || "MIVO",
         artist: channelName || "MIVO Creator",
-        album: isAudioFile ? "MIVO Music" : "MIVO",
+        album: useAudioElement ? "MIVO Music" : "MIVO",
         artworkUrl: resolvedPoster || poster,
-        isPlaying: playing,
-        duration,
-        position: currentTime,
-        playbackRate,
-        onPlay: () => {
-          userPausedRef.current = false;
-          externalPauseRef.current = false;
-          if (youtubeId) {
-            sendYouTubeCommand(ytIframeRef.current, "playVideo");
-            ytPlayingRef.current = true;
-            setPlaying(true);
-          } else if (videoRef.current) {
-            videoRef.current.play().catch(() => {});
-          }
+        onPlay: handleRemotePlay,
+        onPause: handleRemotePause,
+        onPrevious: () => {
+          if (hasPrevRef.current && onPrevRef.current) onPrevRef.current();
+          else handleMediaSeekAbsolute(0);
         },
-        onPause: () => {
-          userPausedRef.current = true;
-          externalPauseRef.current = false;
-          if (youtubeId) {
-            sendYouTubeCommand(ytIframeRef.current, "pauseVideo");
-            ytPlayingRef.current = false;
-            setPlaying(false);
-          } else if (videoRef.current) {
-            videoRef.current.pause();
-          }
-        },
-        onPrevious: hasPrev && onPrev ? () => onPrev() : () => seekAbsolute(0),
-        onNext: hasNext && onNext ? () => onNext() : undefined,
-        onSeekBackward: () => seekAbsolute(currentTime - 10),
-        onSeekForward: () => seekAbsolute(currentTime + 10),
-        onSeekTo: sec => seekAbsolute(sec),
+        onNext: hasNext && onNext ? () => onNextRef.current?.() : undefined,
+        onSeekBackward: () => handleMediaSeekAbsolute(currentTimeRef.current - 10),
+        onSeekForward: () => handleMediaSeekAbsolute(currentTimeRef.current + 10),
+        onSeekTo: sec => handleMediaSeekAbsolute(sec),
         onStop: onClose
           ? () => {
               userPausedRef.current = true;
-              onClose();
+              onCloseRef.current?.();
             }
           : undefined
       });
     }, [
+      videoId,
+      src,
       title,
       channelName,
-      isAudioFile,
+      useAudioElement,
       resolvedPoster,
       poster,
-      playing,
-      duration,
-      currentTime,
-      playbackRate,
-      youtubeId,
-      hasPrev,
-      onPrev,
       hasNext,
       onNext,
-      onClose
+      onClose,
+      handleRemotePlay,
+      handleRemotePause,
+      handleMediaSeekAbsolute
     ]);
+
+    // 2) Keep OS lock-screen play/pause state in sync without resetting metadata
+    useEffect(() => {
+      setMediaSessionPlaybackState(playing);
+      if (durationRef.current > 0) {
+        setMediaSessionPositionState(durationRef.current, currentTimeRef.current, playbackRateRef.current);
+        lastPosPushRef.current = Date.now();
+      }
+      if (useAudioElement) {
+        updateNativeAndroidAudioState(playing, currentTimeRef.current, durationRef.current);
+      }
+    }, [playing, useAudioElement]);
+
+    // 3) Throttle position updates (at most once per second) for lock-screen scrub bar
+    useEffect(() => {
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      const now = Date.now();
+      if (now - lastPosPushRef.current < 1000) return;
+      lastPosPushRef.current = now;
+      setMediaSessionPositionState(duration, currentTime, playbackRate);
+      if (useAudioElement) {
+        updateNativeAndroidAudioState(playing, currentTime, duration);
+      }
+    }, [currentTime, duration, playbackRate, playing, useAudioElement]);
+
+    // 4) Sync optional native Android Media3 Foreground Service (`MivoNativeAudioBridge.kt`)
+    //    No-op on web browsers; activates automatically inside a Capacitor/WebView APK wrapper.
+    useEffect(() => {
+      if (!useAudioElement || !src) {
+        stopNativeAndroidAudio();
+        return;
+      }
+      syncNativeAndroidAudio({
+        videoId,
+        url: src,
+        title: title || "MIVO",
+        artist: channelName || "MIVO Creator",
+        artworkUrl: resolvedPoster || poster,
+        isPlaying: playing,
+        positionSec: currentTimeRef.current,
+        durationSec: durationRef.current,
+        playbackRate: playbackRateRef.current,
+        loop: effectiveLoop,
+        hasNext,
+        hasPrev
+      });
+    }, [
+      useAudioElement,
+      videoId,
+      src,
+      title,
+      channelName,
+      resolvedPoster,
+      poster,
+      effectiveLoop,
+      hasNext,
+      hasPrev
+    ]);
+
+    // Expose callback hook so native Android Lock Screen controls drive MIVO's active queue
+    useEffect(() => {
+      const w = window as unknown as {
+        __mivoMediaBridge?: (action: string, arg?: number) => void;
+      };
+      w.__mivoMediaBridge = (action: string, arg?: number) => {
+        if (action === "play") handleRemotePlay();
+        else if (action === "pause") handleRemotePause();
+        else if (action === "next" && onNextRef.current) onNextRef.current();
+        else if (action === "prev") {
+          if (hasPrevRef.current && onPrevRef.current) onPrevRef.current();
+          else handleMediaSeekAbsolute(0);
+        } else if (action === "seekTo" && typeof arg === "number") {
+          handleMediaSeekAbsolute(arg);
+        } else if (action === "stop" && onCloseRef.current) {
+          userPausedRef.current = true;
+          onCloseRef.current();
+        }
+      };
+      return () => {
+        delete w.__mivoMediaBridge;
+      };
+    }, [handleRemotePlay, handleRemotePause, handleMediaSeekAbsolute]);
 
     useEffect(() => {
       return () => {
         clearMediaSession();
+        stopNativeAndroidAudio();
       };
     }, []);
 
@@ -491,6 +679,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setMuted(false);
       setAutoplayBlocked(false);
       setBuffering(false);
+      setAudioError("");
       setBufferingTimedOut(false);
       setPosterFailed(false);
       setPlaying(false);
@@ -1518,16 +1707,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 transition: pinchingRef.current ? "none" : "transform 0.2s ease"
               }}
             />
-          ) : isAudioFile ? (
+          ) : useAudioElement ? (
             <audio
-              key={src}
+              key={`audio:${src}`}
               ref={videoRef as React.RefObject<HTMLAudioElement>}
               src={src}
               autoPlay={autoPlay}
               loop={effectiveLoop}
-              preload="metadata"
+              preload="auto"
               aria-label={title || "Audio player"}
-              onLoadStart={() => setBuffering(true)}
+              onLoadStart={() => {
+                setBuffering(true);
+                setAudioError("");
+              }}
               onLoadedData={() => setBuffering(false)}
               onWaiting={() => setBuffering(true)}
               onCanPlay={e => {
@@ -1536,6 +1728,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 if (!userMutedRef.current) {
                   a.muted = false;
                   a.volume = 1.0;
+                }
+                if (pendingMediaSwitchRef.current && pendingMediaSwitchRef.current.src === src) {
+                  applyPendingMediaSwitch(a);
+                  return;
                 }
                 if (autoPlay && a.paused && !userPausedRef.current) {
                   a.play()
@@ -1549,6 +1745,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   e.currentTarget.volume = 1.0;
                 }
                 externalPauseRef.current = false;
+                setAudioError("");
                 setIsStarted(true);
                 setAutoplayBlocked(false);
                 setBuffering(false);
@@ -1562,6 +1759,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   setMuted(false);
                 }
                 externalPauseRef.current = false;
+                setAudioError("");
                 setIsStarted(true);
                 setAutoplayBlocked(false);
                 setPlaying(true);
@@ -1569,15 +1767,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               onPause={() => {
                 setBuffering(false);
                 setPlaying(false);
-                if (!userPausedRef.current && !document.hidden) {
-                  externalPauseRef.current = true;
-                } else if (!userPausedRef.current) {
+                if (!userPausedRef.current) {
                   externalPauseRef.current = true;
                 }
                 clearHideTimer();
                 setControlsVisible(true);
               }}
-              onError={() => setBuffering(false)}
+              onError={() => {
+                setBuffering(false);
+                setPlaying(false);
+                setAudioError("Audio stream load nahi hua. Internet ya file URL jaanch kar dubara koshish karein.");
+              }}
               onLoadedMetadata={e => {
                 const a = e.currentTarget;
                 if (!userMutedRef.current) {
@@ -1587,6 +1787,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 a.playbackRate = playbackRate;
                 a.loop = effectiveLoop;
                 setDuration(a.duration || 0);
+                applyPendingMediaSwitch(a);
               }}
               onTimeUpdate={e => {
                 const a = e.currentTarget;
@@ -1608,7 +1809,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             />
           ) : (
             <video
-              key={src}
+              key={`video:${src}`}
               ref={videoRef as React.RefObject<HTMLVideoElement>}
               src={src}
               poster={resolvedPoster || poster}
@@ -1622,7 +1823,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 inset: 0,
                 width: "100%",
                 height: "100%",
-                display: audioOnly ? "none" : "block",
+                display: "block",
                 background: "#000",
                 objectFit: effectiveFullscreen && fillScreen ? "cover" : "contain",
                 transformOrigin: "center center",
@@ -1641,6 +1842,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 if (!userMutedRef.current) {
                   v.muted = false;
                   v.volume = 1.0;
+                }
+                if (pendingMediaSwitchRef.current && pendingMediaSwitchRef.current.src === src) {
+                  applyPendingMediaSwitch(v);
+                  return;
                 }
                 if (autoPlay && v.paused && !userPausedRef.current) {
                   v.play()
@@ -1692,6 +1897,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 v.playbackRate = playbackRate;
                 v.loop = effectiveLoop;
                 setDuration(v.duration || 0);
+                applyPendingMediaSwitch(v);
               }}
               onTimeUpdate={e => {
                 const v = e.currentTarget;
@@ -1880,7 +2086,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
                 {!isAudioFile && onToggleAudioOnly && (
-                  <button type="button" className="yt-audio-exit" onClick={onToggleAudioOnly}>
+                  <button
+                    type="button"
+                    className="yt-audio-exit"
+                    onClick={() => {
+                      captureMediaPositionBeforeSwitch();
+                      onToggleAudioOnly();
+                    }}
+                  >
                     Video Mode
                   </button>
                 )}
@@ -1890,9 +2103,39 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   </button>
                 )}
               </div>
-              {youtubeId && (
-                <div style={{ fontSize: 10.5, color: "#cbd5e1", maxWidth: "90%", lineHeight: 1.3 }}>
-                  Note: YouTube limits background/lock-screen audio in browsers. Use MP3 uploads for full lock-screen playback.
+              {audioError ? (
+                <div style={{ fontSize: 10.5, color: "#fca5a5", maxWidth: "92%", lineHeight: 1.3 }}>
+                  {audioError}{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAudioError("");
+                      const el = videoRef.current;
+                      if (el) {
+                        el.load();
+                        el.play().catch(() => {});
+                      }
+                    }}
+                    style={{
+                      background: "rgba(255,255,255,0.16)",
+                      border: "1px solid rgba(255,255,255,0.28)",
+                      color: "#fff",
+                      borderRadius: 10,
+                      padding: "1px 8px",
+                      fontSize: 10.5,
+                      cursor: "pointer"
+                    }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : youtubeId ? (
+                <div style={{ fontSize: 10.5, color: "#cbd5e1", maxWidth: "92%", lineHeight: 1.25 }}>
+                  YouTube embeds stop on screen lock in browsers. Use MP3 uploads for background/lock-screen audio.
+                </div>
+              ) : (
+                <div style={{ fontSize: 10.5, color: "#c4b5fd", maxWidth: "92%", lineHeight: 1.25 }}>
+                  Audio-only stream active • video rendering off
                 </div>
               )}
             </div>
@@ -2241,6 +2484,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                     title={audioOnly ? "Video Mode" : "Audio Mode"}
                     onClick={e => {
                       e.stopPropagation();
+                      captureMediaPositionBeforeSwitch();
                       onToggleAudioOnly();
                       showToast(audioOnly ? "Video mode" : "Audio mode");
                     }}
@@ -2777,6 +3021,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                     <button
                       type="button"
                       onClick={() => {
+                        captureMediaPositionBeforeSwitch();
                         onToggleAudioOnly();
                         closeSettingsSheet();
                       }}

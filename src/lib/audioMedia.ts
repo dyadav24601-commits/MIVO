@@ -39,6 +39,46 @@ export function isAudioFile(file: File | null | undefined): boolean {
   return AUDIO_EXTENSIONS_RE.test(file.name || "");
 }
 
+/**
+ * Normalizes audio MIME types from Android/mobile file pickers so Supabase Storage
+ * `allowed_mime_types` checks never fail on empty or generic `application/octet-stream`.
+ */
+export function normalizeAudioMimeType(file: File | null | undefined): string {
+  const raw = (file?.type || "").trim().toLowerCase();
+  const name = (file?.name || "").trim().toLowerCase();
+
+  if (
+    raw === "audio/mpeg" ||
+    raw === "audio/mp4" ||
+    raw === "audio/aac" ||
+    raw === "audio/wav" ||
+    raw === "audio/ogg" ||
+    raw === "audio/opus" ||
+    raw === "audio/webm" ||
+    raw === "audio/flac" ||
+    raw === "audio/x-m4a" ||
+    raw === "audio/x-wav"
+  ) {
+    return raw;
+  }
+  if (raw === "audio/mp3" || raw === "audio/x-mpeg" || raw === "audio/mpeg3") {
+    return "audio/mpeg";
+  }
+  if (raw === "audio/m4a") {
+    return "audio/mp4";
+  }
+
+  if (name.endsWith(".mp3")) return "audio/mpeg";
+  if (name.endsWith(".m4a")) return "audio/mp4";
+  if (name.endsWith(".aac")) return "audio/aac";
+  if (name.endsWith(".wav")) return "audio/wav";
+  if (name.endsWith(".ogg")) return "audio/ogg";
+  if (name.endsWith(".opus")) return "audio/opus";
+  if (name.endsWith(".flac")) return "audio/flac";
+  if (name.endsWith(".weba") || name.endsWith(".webm")) return "audio/webm";
+  return "audio/mpeg";
+}
+
 export function nextRepeatMode(current: RepeatMode): RepeatMode {
   if (current === "off") return "all";
   if (current === "all") return "one";
@@ -159,15 +199,7 @@ export function getPrevQueueIndex(
   return repeatMode === "all" ? queueLength - 1 : 0;
 }
 
-export type MediaSessionSyncInput = {
-  title: string;
-  artist?: string;
-  album?: string;
-  artworkUrl?: string;
-  isPlaying: boolean;
-  duration: number;
-  position: number;
-  playbackRate?: number;
+export type MediaSessionHandlers = {
   onPlay?: () => void;
   onPause?: () => void;
   onPrevious?: () => void;
@@ -176,6 +208,20 @@ export type MediaSessionSyncInput = {
   onSeekForward?: () => void;
   onSeekTo?: (seconds: number) => void;
   onStop?: () => void;
+};
+
+export type MediaSessionMetadataInput = {
+  title: string;
+  artist?: string;
+  album?: string;
+  artworkUrl?: string;
+} & MediaSessionHandlers;
+
+export type MediaSessionSyncInput = MediaSessionMetadataInput & {
+  isPlaying: boolean;
+  duration: number;
+  position: number;
+  playbackRate?: number;
 };
 
 function safeSetActionHandler(
@@ -204,10 +250,11 @@ function buildArtwork(artworkUrl?: string): MediaImage[] {
 }
 
 /**
- * Syncs lock-screen notification metadata, Bluetooth/headphone controls, and
- * playback progress with the browser/OS Media Session API.
+ * Registers MediaMetadata and OS lock-screen/Bluetooth action handlers.
+ * Call this only when track identity or handler availability changes — NOT on every
+ * `timeupdate` tick — so Android Chrome/WebView keeps the lock-screen notification stable.
  */
-export function syncMediaSession(input: MediaSessionSyncInput): boolean {
+export function setMediaSessionMetadataAndHandlers(input: MediaSessionMetadataInput): boolean {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
     return false;
   }
@@ -223,12 +270,6 @@ export function syncMediaSession(input: MediaSessionSyncInput): boolean {
     }
   } catch {
     // Ignore metadata constructor errors on restricted WebViews
-  }
-
-  try {
-    ms.playbackState = input.isPlaying ? "playing" : "paused";
-  } catch {
-    // ignore
   }
 
   safeSetActionHandler(ms, "play", input.onPlay ? () => input.onPlay?.() : null);
@@ -257,28 +298,50 @@ export function syncMediaSession(input: MediaSessionSyncInput): boolean {
       : null
   );
   safeSetActionHandler(ms, "stop", input.onStop ? () => input.onStop?.() : null);
+  return true;
+}
 
-  if (
-    typeof ms.setPositionState === "function" &&
-    Number.isFinite(input.duration) &&
-    input.duration > 0
-  ) {
-    const safePos = Math.max(0, Math.min(input.duration, Number.isFinite(input.position) ? input.position : 0));
-    const safeRate =
-      input.playbackRate && Number.isFinite(input.playbackRate) && input.playbackRate > 0
-        ? input.playbackRate
-        : 1;
-    try {
-      ms.setPositionState({
-        duration: input.duration,
-        playbackRate: safeRate,
-        position: safePos
-      });
-    } catch {
-      // Position state may throw on invalid transitions in some WebViews
-    }
+export function setMediaSessionPlaybackState(isPlaying: boolean): void {
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+  try {
+    navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+  } catch {
+    // ignore
   }
+}
 
+export function setMediaSessionPositionState(
+  duration: number,
+  position: number,
+  playbackRate = 1
+): void {
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+  const ms = navigator.mediaSession;
+  if (typeof ms.setPositionState !== "function" || !Number.isFinite(duration) || duration <= 0) {
+    return;
+  }
+  const safePos = Math.max(0, Math.min(duration, Number.isFinite(position) ? position : 0));
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  try {
+    ms.setPositionState({
+      duration,
+      playbackRate: safeRate,
+      position: safePos
+    });
+  } catch {
+    // Position state may throw on invalid transitions in some WebViews
+  }
+}
+
+/**
+ * Syncs lock-screen notification metadata, Bluetooth/headphone controls, and
+ * playback progress with the browser/OS Media Session API.
+ */
+export function syncMediaSession(input: MediaSessionSyncInput): boolean {
+  const ok = setMediaSessionMetadataAndHandlers(input);
+  if (!ok) return false;
+  setMediaSessionPlaybackState(input.isPlaying);
+  setMediaSessionPositionState(input.duration, input.position, input.playbackRate ?? 1);
   return true;
 }
 
@@ -303,6 +366,81 @@ export function clearMediaSession(): void {
   ];
   for (const action of actions) {
     safeSetActionHandler(ms, action, null);
+  }
+}
+
+/**
+ * Optional native Android Media3 Foreground Service bridge (`MivoNativeAudioBridge.kt`).
+ * No-op on standard web browsers / PWAs; activates automatically when MIVO runs inside
+ * an Android WebView/Capacitor shell that registers `window.MivoNativeAudio`.
+ */
+export type NativeAndroidAudioPayload = {
+  videoId?: string;
+  url: string;
+  title: string;
+  artist: string;
+  artworkUrl?: string;
+  isPlaying: boolean;
+  positionSec: number;
+  durationSec: number;
+  playbackRate: number;
+  loop: boolean;
+  hasNext: boolean;
+  hasPrev: boolean;
+};
+
+export interface NativeAndroidAudioBridge {
+  syncTrack?: (jsonPayload: string) => void;
+  setPlaybackState?: (isPlaying: boolean, positionSec: number, durationSec: number) => void;
+  stop?: () => void;
+}
+
+export function getNativeAndroidAudioBridge(): NativeAndroidAudioBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = (window as unknown as { MivoNativeAudio?: NativeAndroidAudioBridge }).MivoNativeAudio;
+  return bridge && typeof bridge === "object" ? bridge : null;
+}
+
+export function isNativeAndroidAudioAvailable(): boolean {
+  const b = getNativeAndroidAudioBridge();
+  return Boolean(b && typeof b.syncTrack === "function");
+}
+
+export function syncNativeAndroidAudio(payload: NativeAndroidAudioPayload): void {
+  const b = getNativeAndroidAudioBridge();
+  if (!b || typeof b.syncTrack !== "function") return;
+  try {
+    b.syncTrack(JSON.stringify(payload));
+  } catch {
+    // ignore native bridge serialization errors
+  }
+}
+
+export function updateNativeAndroidAudioState(
+  isPlaying: boolean,
+  positionSec: number,
+  durationSec: number
+): void {
+  const b = getNativeAndroidAudioBridge();
+  if (!b || typeof b.setPlaybackState !== "function") return;
+  try {
+    b.setPlaybackState(
+      Boolean(isPlaying),
+      Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0,
+      Number.isFinite(durationSec) ? Math.max(0, durationSec) : 0
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function stopNativeAndroidAudio(): void {
+  const b = getNativeAndroidAudioBridge();
+  if (!b || typeof b.stop !== "function") return;
+  try {
+    b.stop();
+  } catch {
+    // ignore
   }
 }
 

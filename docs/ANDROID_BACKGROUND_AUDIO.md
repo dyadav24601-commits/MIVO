@@ -21,19 +21,18 @@ No paid API or secret key is needed:
 2. **Incoming phone call auto-resume:** Chrome Android / iOS Safari pause HTML5 media automatically when a phone call arrives, but **automatically resuming** after the call ends is controlled by the OS — browsers may require pressing Play or tapping a headset button if the OS revoked audio focus.
 3. **App swipe-killed from Recents:** On Android, a browser/PWA process stops when the user swipes it away from Recents. Keeping audio alive after swipe-close requires a **Native Android Foreground Service**.
 
-## If You Want Guaranteed Native Android Background Playback (APK)
-This repository currently contains **only** the React/Vite web app (no `android/` project). To add guaranteed native Android background audio with full call-focus handling and persistent MediaStyle notification:
+## Drop-In Native Android Integration Files (No Separate App/Page)
+This repository contains **only** the React/Vite PWA (no `android/` Gradle project). To get **100% guaranteed** screen-lock background playback, call auto-resume, and Recents-swipe survival inside your existing MIVO Android WebView/Capacitor APK:
 
-1. Wrap MIVO with **Capacitor** (`@capacitor/core`, `@capacitor/android`) or a Kotlin Android shell loading `https://mivo-nu.vercel.app`.
-2. Add a native **Media3 / ExoPlayer Foreground Service** (`MediaSessionService`) with:
-   - `android.permission.INTERNET`
-   - `android.permission.FOREGROUND_SERVICE`
-   - `android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK`
-   - `android.permission.WAKE_LOCK`
-   - `android.permission.POST_NOTIFICATIONS` (Android 13+)
-   - `android.permission.MODIFY_AUDIO_SETTINGS`
-   - `android.permission.READ_PHONE_STATE` *(optional if relying solely on `AudioManager.OnAudioFocusChangeListener`, which is preferred and needs no runtime phone permission!)*
-3. Configure `AudioAttributes` (`USAGE_MEDIA`, `CONTENT_TYPE_MUSIC`) and `setHandleAudioBecomingNoisy(true)` so:
-   - Incoming calls pause playback immediately via `AUDIOFOCUS_LOSS_TRANSIENT` and resume cleanly on `AUDIOFOCUS_GAIN`.
-   - Unplugging headphones/Bluetooth pauses safely instead of playing on the speaker.
-4. Test on a real Android phone (screen lock, Bluetooth headset buttons, incoming call, switching apps, and swipe-away behavior).
+1. Copy the ready-to-use files from `docs/android-background-audio/` into your Android project:
+   - `AndroidManifest.permissions.xml` → permissions + `MediaSessionService` declaration (`foregroundServiceType="mediaPlayback"`).
+   - `build.gradle.dependencies.kts` → Media3 ExoPlayer & Session dependencies.
+   - `MivoAudioService.kt` → foreground `MediaSessionService` (`USAGE_MEDIA`, `AUDIO_CONTENT_TYPE_MUSIC`, `setHandleAudioBecomingNoisy(true)`, `WAKE_LOCK`, `WAKE_MODE_NETWORK`).
+   - `MivoNativeAudioBridge.kt` → registers `window.MivoNativeAudio` inside the WebView:
+     ```kotlin
+     webView.addJavascriptInterface(MivoNativeAudioBridge(this, webView), "MivoNativeAudio")
+     ```
+2. MIVO's web player ([`src/components/VideoPlayer.tsx`](../src/components/VideoPlayer.tsx) + [`src/lib/audioMedia.ts`](../src/lib/audioMedia.ts)) already calls `window.MivoNativeAudio` and exposes `window.__mivoMediaBridge(action, arg)` for Lock Screen **Play / Pause / Next / Previous / Seek / Stop**.
+3. **Important single-stream rule:** When ExoPlayer takes over playback in the native APK, mute the WebView's HTML5 `<audio>` element once `MediaController` connects so ExoPlayer and WebView do not play the same MP3 twice simultaneously.
+4. Test on a real Android phone: screen lock, Lock Screen buttons, Bluetooth headset buttons, incoming phone call, app minimize, and Recents swipe-away.
+
