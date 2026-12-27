@@ -6726,10 +6726,10 @@ export default function App() {
           border:0; border-radius:22px; padding:10px 18px; font-size:14px; font-weight:700;
         }
         .ch-sub-btn.is-sub { background:#272732; color:#e4e4e7; border:1px solid #3c3c4d; }
-        .ch-tabs { display:flex; gap:4px; border-bottom:1px solid #272732; padding:0 12px; margin-top:6px; }
+        .ch-tabs { display:flex; gap:0; border-bottom:1px solid #272732; padding:0 6px; margin-top:6px; }
         .ch-tabs button {
-          background:none; border:0; color:#a1a1aa; padding:12px 16px;
-          font-size:14px; font-weight:700; border-bottom:2px solid transparent;
+          background:none; border:0; color:#a1a1aa; padding:11px 9px;
+          font-size:12.5px; font-weight:700; border-bottom:2px solid transparent;
         }
         .ch-tabs button.on { color:#fff; border-bottom-color:#a78bfa; }
         .ch-videos-list { display:grid; grid-template-columns:1fr; gap:16px; padding:14px 0; }
@@ -7595,6 +7595,25 @@ export default function App() {
                 </svg>
               </span>
               <span className="side-label" style={{ color: "#e9d5ff" }}>Install App</span>
+            </button>
+          )}
+          {userId && (
+            <button
+              type="button"
+              title="Logout"
+              onClick={() => {
+                setMobileDrawerOpen(false);
+                logOut();
+              }}
+            >
+              <span style={{ display: "flex", flex: "none" }}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                  <polyline points="16 17 21 12 16 7" />
+                  <line x1="21" y1="12" x2="9" y2="12" />
+                </svg>
+              </span>
+              <span className="side-label" style={{ color: "#DC2626", fontWeight: 700 }}>Logout</span>
             </button>
           )}
           {(!sideCollapsed || mobileDrawerOpen) && (

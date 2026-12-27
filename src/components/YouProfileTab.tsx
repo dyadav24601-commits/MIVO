@@ -133,6 +133,16 @@ export default function YouProfileTab({
   const [activeTab, setActiveTab] = useState<"videos" | "shorts" | "history" | "saved">("videos");
   const [backfillBusy, setBackfillBusy] = useState(false);
   const [backfillStatus, setBackfillStatus] = useState("");
+  const [menuVideo, setMenuVideo] = useState<ChannelVideo | null>(null);
+
+  useEffect(() => {
+    if (!menuVideo) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuVideo(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuVideo]);
 
   const runThumbBackfill = async () => {
     if (!onBackfillThumbnails || backfillBusy) return;
@@ -704,45 +714,53 @@ export default function YouProfileTab({
                           </span>
                         )}
                       </div>
-                      <div style={{ minWidth: 0, flex: 1, paddingTop: 2 }}>
-                        <div
-                          style={{
-                            fontSize: 13.5,
-                            fontWeight: 700,
-                            color: "#0F0F0F",
-                            lineHeight: 1.32,
-                            display: "-webkit-box",
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: "vertical",
-                            overflow: "hidden"
-                          }}
-                        >
-                          {v.title}
-                        </div>
-                        <div style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}>
-                          {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}
+                      <div style={{ minWidth: 0, flex: 1, paddingTop: 2, display: "flex", alignItems: "flex-start", gap: 4 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
+                            style={{
+                              fontSize: 13.5,
+                              fontWeight: 700,
+                              color: "#0F0F0F",
+                              lineHeight: 1.32,
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              overflow: "hidden"
+                            }}
+                          >
+                            {v.title}
+                          </div>
+                          <div style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}>
+                            {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}
+                          </div>
                         </div>
                         {onDeleteVideo && v.user_id === userId && (
                           <button
                             type="button"
-                            aria-label={`Delete ${v.title}`}
+                            aria-label={`More options for ${v.title}`}
+                            title="More options"
                             onClick={e => {
                               e.stopPropagation();
-                              onDeleteVideo(v);
+                              setMenuVideo(v);
                             }}
                             style={{
-                              marginTop: 7,
-                              background: "#FEE2E2",
-                              color: "#B91C1C",
-                              border: "1px solid #FECACA",
-                              borderRadius: 14,
-                              padding: "4px 10px",
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                              cursor: "pointer"
+                              background: "transparent",
+                              color: "#4C1D95",
+                              border: 0,
+                              borderRadius: "50%",
+                              width: 30,
+                              height: 30,
+                              fontSize: 19,
+                              lineHeight: 1,
+                              display: "grid",
+                              placeItems: "center",
+                              cursor: "pointer",
+                              flex: "none",
+                              marginTop: -2,
+                              marginRight: -4
                             }}
                           >
-                            🗑 Delete
+                            ⋮
                           </button>
                         )}
                       </div>
@@ -821,30 +839,31 @@ export default function YouProfileTab({
                     {onDeleteVideo && v.user_id === userId && (
                       <button
                         type="button"
-                        aria-label={`Delete ${v.title}`}
-                        title="Delete Short"
+                        aria-label={`More options for ${v.title}`}
+                        title="More options"
                         onClick={e => {
                           e.stopPropagation();
-                          onDeleteVideo(v);
+                          setMenuVideo(v);
                         }}
                         style={{
                           position: "absolute",
-                          top: 7,
-                          right: 7,
-                          background: "rgba(185,28,28,0.92)",
+                          top: 6,
+                          right: 6,
+                          background: "rgba(15,15,22,0.62)",
                           color: "#FFFFFF",
-                          border: "1px solid rgba(255,255,255,0.28)",
+                          border: "1px solid rgba(255,255,255,0.22)",
                           borderRadius: "50%",
-                          width: 30,
-                          height: 30,
-                          fontSize: 13,
+                          width: 28,
+                          height: 28,
+                          fontSize: 16,
+                          lineHeight: 1,
                           display: "grid",
                           placeItems: "center",
                           cursor: "pointer",
                           zIndex: 3
                         }}
                       >
-                        🗑
+                        ⋮
                       </button>
                     )}
                     <div
@@ -1273,6 +1292,104 @@ export default function YouProfileTab({
         )}
       </div>
       <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
+
+      {menuVideo && (
+        <div
+          role="presentation"
+          onClick={() => setMenuVideo(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 115,
+            background: "rgba(10,10,15,0.52)",
+            display: "flex",
+            alignItems: "flex-end",
+            justifyContent: "center"
+          }}
+        >
+          <div
+            role="menu"
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 520,
+              background: "#FFFFFF",
+              borderTopLeftRadius: 18,
+              borderTopRightRadius: 18,
+              padding: "10px 14px calc(18px + env(safe-area-inset-bottom, 0px))",
+              boxShadow: "0 -12px 32px rgba(0,0,0,0.28)"
+            }}
+          >
+            <div style={{ width: 38, height: 4, borderRadius: 99, background: "#D1D5DB", margin: "0 auto 10px" }} />
+            <div
+              style={{
+                fontSize: 13.5,
+                fontWeight: 700,
+                color: "#0F0F0F",
+                padding: "4px 6px 10px",
+                borderBottom: "1px solid #F3F4F6",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis"
+              }}
+            >
+              {menuVideo.title}
+            </div>
+            {onDeleteVideo && menuVideo.user_id === userId && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = menuVideo;
+                  setMenuVideo(null);
+                  onDeleteVideo(target);
+                }}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "13px 8px",
+                  background: "transparent",
+                  border: 0,
+                  borderRadius: 10,
+                  color: "#DC2626",
+                  fontSize: 14.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  textAlign: "left"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  <path d="M10 11v6M14 11v6" />
+                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                </svg>
+                <span>Delete</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMenuVideo(null)}
+              style={{
+                width: "100%",
+                marginTop: 4,
+                padding: "11px",
+                background: "#F3E8FF",
+                color: "#4C1D95",
+                border: 0,
+                borderRadius: 12,
+                fontSize: 13.5,
+                fontWeight: 700,
+                cursor: "pointer"
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

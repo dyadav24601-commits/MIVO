@@ -40,4 +40,4 @@ SELECT
 FROM pg_constraint
 WHERE contype = 'f'
   AND confrelid = 'public.videos'::regclass
-ORDER BY referencing_table::text;
+ORDER BY conrelid::regclass::text;

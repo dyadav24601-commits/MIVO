@@ -74,8 +74,7 @@ function ChannelVideoCard({
   actionLabel,
   onAction,
   onAnalytics,
-  onMore,
-  onDelete
+  onMore
 }: {
   video: ChannelVideo;
   fmt: (n: number) => string;
@@ -86,7 +85,6 @@ function ChannelVideoCard({
   onAction?: () => void;
   onAnalytics?: () => void;
   onMore?: () => void;
-  onDelete?: () => void;
 }) {
   const ytId = extractYouTubeVideoId(video.video_url);
   const initialDur = Number(video.duration || 0) > 0
@@ -166,7 +164,8 @@ function ChannelVideoCard({
         {onMore && (
           <button
             type="button"
-            aria-label="More options"
+            aria-label={`More options for ${video.title}`}
+            title="More options"
             onClick={e => {
               e.stopPropagation();
               onMore();
@@ -178,7 +177,7 @@ function ChannelVideoCard({
               borderRadius: "50%",
               width: 32,
               height: 32,
-              fontSize: 18,
+              fontSize: 19,
               lineHeight: 1,
               cursor: "pointer",
               flex: "none",
@@ -190,37 +189,18 @@ function ChannelVideoCard({
           </button>
         )}
       </div>
-      {(onAnalytics || onDelete) && (
-        <div style={{ padding: "4px 12px 0", display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {onAnalytics && (
-            <button
-              type="button"
-              className="card-analytics-btn"
-              onClick={e => {
-                e.stopPropagation();
-                onAnalytics();
-              }}
-            >
-              📊 Analytics
-            </button>
-          )}
-          {onDelete && (
-            <button
-              type="button"
-              className="card-analytics-btn"
-              style={{
-                background: "#FEE2E2",
-                color: "#B91C1C",
-                borderColor: "#FECACA"
-              }}
-              onClick={e => {
-                e.stopPropagation();
-                onDelete();
-              }}
-            >
-              🗑 Delete
-            </button>
-          )}
+      {onAnalytics && (
+        <div style={{ padding: "4px 12px 0" }}>
+          <button
+            type="button"
+            className="card-analytics-btn"
+            onClick={e => {
+              e.stopPropagation();
+              onAnalytics();
+            }}
+          >
+            📊 Analytics
+          </button>
         </div>
       )}
     </article>
@@ -243,7 +223,6 @@ export default function ChannelProfile({
   videos,
   isOwner,
   currentUserId,
-  userEmail,
   historyIds = [],
   watchLaterIds = [],
   initialTab,
@@ -261,8 +240,7 @@ export default function ChannelProfile({
   onMoreVideo,
   onDeleteVideo,
   onAnalytics,
-  onRequireLogin,
-  onLogout
+  onRequireLogin
 }: Props) {
   const [tab, setTab] = useState<TabId>(initialTab || "videos");
   const [subCount, setSubCount] = useState(0);
@@ -276,6 +254,16 @@ export default function ChannelProfile({
   const [editingPostText, setEditingPostText] = useState("");
   const [editingPostBusy, setEditingPostBusy] = useState(false);
   const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
+  const [menuVideo, setMenuVideo] = useState<ChannelVideo | null>(null);
+
+  useEffect(() => {
+    if (!menuVideo) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuVideo(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuVideo]);
 
   useEffect(() => {
     const sb = supabase;
@@ -610,10 +598,10 @@ export default function ChannelProfile({
       <div className="ch-topbar">
         <button type="button" className="topicon" onClick={onBack} aria-label="Back">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M15 5l-7 7 7 7" />
+            <path d="M19 12H5" />
+            <path d="M12 19l-7-7 7-7" />
           </svg>
         </button>
-        <span className="ch-topbar-name">{channelName}</span>
       </div>
 
       <div
@@ -644,18 +632,24 @@ export default function ChannelProfile({
               position: "absolute",
               right: 12,
               bottom: 10,
-              background: "rgba(15,15,22,0.78)",
+              background: "rgba(15,15,22,0.82)",
               backdropFilter: "blur(6px)",
-              color: "#0F0F0F",
-              border: "1px solid rgba(255,255,255,0.28)",
+              WebkitBackdropFilter: "blur(6px)",
+              color: "#FFFFFF",
+              border: "1px solid rgba(255,255,255,0.48)",
               borderRadius: 18,
-              padding: "6px 12px",
+              padding: "6px 13px",
               fontSize: 12,
               fontWeight: 700,
-              cursor: "pointer"
+              cursor: "pointer",
+              boxShadow: "0 2px 10px rgba(0,0,0,0.4)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5
             }}
           >
-            Edit Banner
+            <span aria-hidden="true">✎</span>
+            <span>Edit Banner</span>
           </button>
         )}
       </div>
@@ -686,9 +680,6 @@ export default function ChannelProfile({
             <span>·</span>
             <span>{channelVideos.length} videos</span>
           </div>
-          {isOwner && userEmail && (
-            <div className="ch-email">{userEmail}</div>
-          )}
           {about && (
             <p style={{ margin: "6px 0 0", fontSize: 13, color: "#374151", lineHeight: 1.45 }}>
               {about}
@@ -741,7 +732,7 @@ export default function ChannelProfile({
         </div>
       </div>
 
-      <div className="ch-actions" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+      <div className="ch-actions" style={{ display: "flex", gap: 10, flexWrap: "nowrap", alignItems: "center" }}>
         {!isOwner ? (
           <SubscriptionBellButton
             subscribed={subscribed}
@@ -757,7 +748,7 @@ export default function ChannelProfile({
               <button
                 type="button"
                 className="ch-sub-btn"
-                style={{ width: "auto", padding: "10px 18px" }}
+                style={{ flex: 1, maxWidth: "none", padding: "10px 14px", whiteSpace: "nowrap" }}
                 onClick={onEditProfile}
               >
                 Edit profile
@@ -766,21 +757,11 @@ export default function ChannelProfile({
             <button
               type="button"
               className="ch-sub-btn is-sub"
-              style={{ width: "auto", padding: "10px 18px" }}
+              style={{ flex: 1, maxWidth: "none", padding: "10px 14px", whiteSpace: "nowrap" }}
               onClick={() => setTab("dashboard")}
             >
               📊 Creator Studio
             </button>
-            {onLogout && (
-              <button
-                type="button"
-                className="ch-sub-btn is-sub"
-                style={{ width: "auto", padding: "10px 18px" }}
-                onClick={onLogout}
-              >
-                Logout
-              </button>
-            )}
           </>
         )}
       </div>
@@ -791,37 +772,37 @@ export default function ChannelProfile({
         </p>
       )}
 
-      <div className="ch-tabs" style={{ overflowX: "auto", scrollbarWidth: "none" }}>
+      <div className="ch-tabs" style={{ overflowX: "auto", scrollbarWidth: "none", padding: "0 6px", gap: 0 }}>
         <button
           type="button"
           className={tab === "videos" ? "on" : ""}
-          style={{ flex: "none", whiteSpace: "nowrap" }}
+          style={{ flex: "none", whiteSpace: "nowrap", padding: "11px 9px", fontSize: 12.5 }}
           onClick={() => setTab("videos")}
         >
-          Videos {longVideos.length > 0 ? `(${longVideos.length})` : ""}
+          Videos{longVideos.length > 0 ? ` (${longVideos.length})` : ""}
         </button>
         <button
           type="button"
           className={tab === "shorts" ? "on" : ""}
-          style={{ flex: "none", whiteSpace: "nowrap" }}
+          style={{ flex: "none", whiteSpace: "nowrap", padding: "11px 9px", fontSize: 12.5 }}
           onClick={() => setTab("shorts")}
         >
-          Shorts {shortVideos.length > 0 ? `(${shortVideos.length})` : ""}
+          Shorts{shortVideos.length > 0 ? ` (${shortVideos.length})` : ""}
         </button>
         <button
           type="button"
           className={tab === "posts" ? "on" : ""}
-          style={{ flex: "none", whiteSpace: "nowrap" }}
+          style={{ flex: "none", whiteSpace: "nowrap", padding: "11px 9px", fontSize: 12.5 }}
           onClick={() => setTab("posts")}
         >
-          Posts {posts.length > 0 ? `(${posts.length})` : ""}
+          Posts{posts.length > 0 ? ` (${posts.length})` : ""}
         </button>
         {isOwner && (
           <>
             <button
               type="button"
               className={tab === "history" ? "on" : ""}
-              style={{ flex: "none", whiteSpace: "nowrap" }}
+              style={{ flex: "none", whiteSpace: "nowrap", padding: "11px 9px", fontSize: 12.5 }}
               onClick={() => setTab("history")}
             >
               History ({historyVideos.length})
@@ -829,7 +810,7 @@ export default function ChannelProfile({
             <button
               type="button"
               className={tab === "watchlater" ? "on" : ""}
-              style={{ flex: "none", whiteSpace: "nowrap" }}
+              style={{ flex: "none", whiteSpace: "nowrap", padding: "11px 9px", fontSize: 12.5 }}
               onClick={() => setTab("watchlater")}
             >
               Watch later ({watchLaterVideos.length})
@@ -837,7 +818,7 @@ export default function ChannelProfile({
             <button
               type="button"
               className={tab === "playlists" ? "on" : ""}
-              style={{ flex: "none", whiteSpace: "nowrap" }}
+              style={{ flex: "none", whiteSpace: "nowrap", padding: "11px 9px", fontSize: 12.5 }}
               onClick={() => {
                 setTab("playlists");
                 onOpenPlaylists?.();
@@ -848,7 +829,7 @@ export default function ChannelProfile({
             <button
               type="button"
               className={tab === "dashboard" ? "on" : ""}
-              style={{ flex: "none", whiteSpace: "nowrap" }}
+              style={{ flex: "none", whiteSpace: "nowrap", padding: "11px 9px", fontSize: 12.5 }}
               onClick={() => setTab("dashboard")}
             >
               Creator dashboard
@@ -870,9 +851,13 @@ export default function ChannelProfile({
                 timeAgo={timeAgo}
                 fmtTime={fmtTime}
                 onOpen={() => onOpenVideo(v)}
-                onAnalytics={isOwner && onAnalytics ? () => onAnalytics(v) : undefined}
-                onMore={onMoreVideo ? () => onMoreVideo(v) : undefined}
-                onDelete={isOwner && v.user_id === currentUserId && onDeleteVideo ? () => onDeleteVideo(v) : undefined}
+                onMore={
+                  isOwner && v.user_id === currentUserId
+                    ? () => setMenuVideo(v)
+                    : onMoreVideo
+                      ? () => onMoreVideo(v)
+                      : undefined
+                }
               />
             ))
           )}
@@ -900,33 +885,35 @@ export default function ChannelProfile({
                     ownerUserId={v.user_id}
                     title={v.title}
                   />
-                  {isOwner && v.user_id === currentUserId && onDeleteVideo && (
+                  {(isOwner && v.user_id === currentUserId || onMoreVideo) && (
                     <button
                       type="button"
-                      aria-label={`Delete ${v.title}`}
-                      title="Delete Short"
+                      aria-label={`More options for ${v.title}`}
+                      title="More options"
                       onClick={e => {
                         e.stopPropagation();
-                        onDeleteVideo(v);
+                        if (isOwner && v.user_id === currentUserId) setMenuVideo(v);
+                        else onMoreVideo?.(v);
                       }}
                       style={{
                         position: "absolute",
-                        top: 7,
-                        right: 7,
-                        background: "rgba(185,28,28,0.92)",
+                        top: 6,
+                        right: 6,
+                        background: "rgba(15,15,22,0.62)",
                         color: "#FFFFFF",
-                        border: "1px solid rgba(255,255,255,0.28)",
+                        border: "1px solid rgba(255,255,255,0.22)",
                         borderRadius: "50%",
-                        width: 30,
-                        height: 30,
-                        fontSize: 13,
+                        width: 28,
+                        height: 28,
+                        fontSize: 16,
+                        lineHeight: 1,
                         display: "grid",
                         placeItems: "center",
                         cursor: "pointer",
                         zIndex: 3
                       }}
                     >
-                      🗑
+                      ⋮
                     </button>
                   )}
                   <div className="shelftitle">
@@ -1327,15 +1314,31 @@ export default function ChannelProfile({
                       {isEffectiveShort(v) ? "Short" : "Long video"} · {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"} · {timeAgo(v.created_at)}
                     </div>
                   </div>
-                  {onAnalytics && (
-                    <button
-                      type="button"
-                      className="card-analytics-btn"
-                      onClick={() => onAnalytics(v)}
-                    >
-                      📊 Analytics
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    aria-label={`More options for ${v.title}`}
+                    title="More options"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setMenuVideo(v);
+                    }}
+                    style={{
+                      background: "transparent",
+                      color: "#4C1D95",
+                      border: 0,
+                      borderRadius: "50%",
+                      width: 32,
+                      height: 32,
+                      fontSize: 19,
+                      lineHeight: 1,
+                      display: "grid",
+                      placeItems: "center",
+                      cursor: "pointer",
+                      flex: "none"
+                    }}
+                  >
+                    ⋮
+                  </button>
                 </div>
               ))}
             </div>
@@ -1343,6 +1346,133 @@ export default function ChannelProfile({
         </div>
       )}
       <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
+
+      {menuVideo && (
+        <div
+          role="presentation"
+          onClick={() => setMenuVideo(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 115,
+            background: "rgba(10,10,15,0.52)",
+            display: "flex",
+            alignItems: "flex-end",
+            justifyContent: "center"
+          }}
+        >
+          <div
+            role="menu"
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 520,
+              background: "#FFFFFF",
+              borderTopLeftRadius: 18,
+              borderTopRightRadius: 18,
+              padding: "10px 14px calc(18px + env(safe-area-inset-bottom, 0px))",
+              boxShadow: "0 -12px 32px rgba(0,0,0,0.28)"
+            }}
+          >
+            <div style={{ width: 38, height: 4, borderRadius: 99, background: "#D1D5DB", margin: "0 auto 10px" }} />
+            <div
+              style={{
+                fontSize: 13.5,
+                fontWeight: 700,
+                color: "#0F0F0F",
+                padding: "4px 6px 10px",
+                borderBottom: "1px solid #F3F4F6",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis"
+              }}
+            >
+              {menuVideo.title}
+            </div>
+            {isOwner && onAnalytics && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = menuVideo;
+                  setMenuVideo(null);
+                  onAnalytics(target);
+                }}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "13px 8px",
+                  background: "transparent",
+                  border: 0,
+                  borderRadius: 10,
+                  color: "#4C1D95",
+                  fontSize: 14.5,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  textAlign: "left"
+                }}
+              >
+                <span aria-hidden="true" style={{ fontSize: 17 }}>📊</span>
+                <span>Analytics</span>
+              </button>
+            )}
+            {isOwner && onDeleteVideo && menuVideo.user_id === currentUserId && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = menuVideo;
+                  setMenuVideo(null);
+                  onDeleteVideo(target);
+                }}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "13px 8px",
+                  background: "transparent",
+                  border: 0,
+                  borderRadius: 10,
+                  color: "#DC2626",
+                  fontSize: 14.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  textAlign: "left"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  <path d="M10 11v6M14 11v6" />
+                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                </svg>
+                <span>Delete</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMenuVideo(null)}
+              style={{
+                width: "100%",
+                marginTop: 4,
+                padding: "11px",
+                background: "#F3E8FF",
+                color: "#4C1D95",
+                border: 0,
+                borderRadius: 12,
+                fontSize: 13.5,
+                fontWeight: 700,
+                cursor: "pointer"
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
