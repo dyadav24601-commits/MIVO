@@ -30,6 +30,7 @@ type Props = {
   onOpenPlaylists: () => void;
   onOpenVideo: (v: ChannelVideo) => void;
   onOpenShort: (v: ChannelVideo, list: ChannelVideo[]) => void;
+  onDeleteVideo?: (v: ChannelVideo) => void;
   onTurnOffIncognito: () => void;
   subscriberCount?: number;
   onOpenMonetization?: () => void;
@@ -116,6 +117,7 @@ export default function YouProfileTab({
   onOpenPlaylists,
   onOpenVideo,
   onOpenShort,
+  onDeleteVideo,
   onTurnOffIncognito,
   subscriberCount = 0,
   onOpenMonetization,
@@ -720,6 +722,29 @@ export default function YouProfileTab({
                         <div style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}>
                           {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}
                         </div>
+                        {onDeleteVideo && v.user_id === userId && (
+                          <button
+                            type="button"
+                            aria-label={`Delete ${v.title}`}
+                            onClick={e => {
+                              e.stopPropagation();
+                              onDeleteVideo(v);
+                            }}
+                            style={{
+                              marginTop: 7,
+                              background: "#FEE2E2",
+                              color: "#B91C1C",
+                              border: "1px solid #FECACA",
+                              borderRadius: 14,
+                              padding: "4px 10px",
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              cursor: "pointer"
+                            }}
+                          >
+                            🗑 Delete
+                          </button>
+                        )}
                       </div>
                     </article>
                   );
@@ -793,6 +818,35 @@ export default function YouProfileTab({
                     >
                       Shorts
                     </span>
+                    {onDeleteVideo && v.user_id === userId && (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${v.title}`}
+                        title="Delete Short"
+                        onClick={e => {
+                          e.stopPropagation();
+                          onDeleteVideo(v);
+                        }}
+                        style={{
+                          position: "absolute",
+                          top: 7,
+                          right: 7,
+                          background: "rgba(185,28,28,0.92)",
+                          color: "#FFFFFF",
+                          border: "1px solid rgba(255,255,255,0.28)",
+                          borderRadius: "50%",
+                          width: 30,
+                          height: 30,
+                          fontSize: 13,
+                          display: "grid",
+                          placeItems: "center",
+                          cursor: "pointer",
+                          zIndex: 3
+                        }}
+                      >
+                        🗑
+                      </button>
+                    )}
                     <div
                       style={{
                         position: "absolute",

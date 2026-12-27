@@ -70,17 +70,20 @@ import {
 } from "./lib/youtube";
 import { usePwaInstall } from "./lib/usePwaInstall";
 import {
+  clearLastPlaybackState,
   getNextQueueIndex,
   getPrevQueueIndex,
   isAudioFile,
   isAudioUrl,
   loadBgAudioPrefs,
+  loadLastPlaybackState,
   nextRepeatMode,
   normalizeAudioMimeType,
   readAudioFileDuration,
   saveBgAudioPrefs,
   type RepeatMode
 } from "./lib/audioMedia";
+import { deleteVideoFromSupabase } from "./lib/videoDelete";
 import {
   getAccountSession,
   loadSavedAccounts,
@@ -2190,6 +2193,11 @@ export default function App() {
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [playlistVideoIds, setPlaylistVideoIds] = useState<string[]>([]);
   const [playlistBusy, setPlaylistBusy] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<Video | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleteNotice, setDeleteNotice] = useState<{ text: string; kind: "ok" | "warn" } | null>(null);
 
   const [aiBusy, setAiBusy] = useState(false);
   const [aiPack, setAiPack] = useState<AIPack | null>(null);
@@ -5080,39 +5088,95 @@ export default function App() {
     setMessage("Video playlist में सेव हो गया।");
   };
 
-  const deleteVideo = async (video: Video) => {
+  const deleteVideo = (video: Video) => {
     if (!supabase || !requireLogin()) return;
-    if (video.user_id !== userId) return;
+    if (video.user_id !== userId) {
+      setMessage("केवल वीडियो का मालिक ही अपना वीडियो Delete कर सकता है।");
+      return;
+    }
+    setDeleteError("");
+    setDeleteBusy(false);
+    setDeleteTarget(video);
+  };
 
-    if (!window.confirm("क्या आप यह वीडियो हटाना चाहते हैं?")) return;
-
-    const { error } = await supabase.from("videos")
-      .delete()
-      .eq("id", video.id)
-      .eq("user_id", userId);
-
-    if (error) return alert(error.message);
-
-    // Best-effort Storage cleanup (only removes files inside current user's own folder)
-    const extractPath = (url: string | null) => {
-      if (!url) return null;
-      const marker = "/storage/v1/object/public/videos/";
-      const idx = url.indexOf(marker);
-      if (idx === -1) return null;
-      const rawPath = decodeURIComponent(url.slice(idx + marker.length).split("?")[0]);
-      return rawPath.startsWith(`${userId}/`) ? rawPath : null;
-    };
-    const paths = [extractPath(video.video_url), extractPath(video.thumbnail_url)].filter(
-      (p): p is string => Boolean(p)
-    );
-    if (paths.length > 0) {
-      await supabase.storage.from("videos").remove(paths).catch(() => {});
+  const confirmDeleteVideo = async () => {
+    if (!supabase || !deleteTarget || deleteBusy) return;
+    if (!userId) {
+      setDeleteError("आपका login session समाप्त हो गया है। कृपया दोबारा लॉगिन करें।");
+      return;
+    }
+    const targetVideo = deleteTarget;
+    if (targetVideo.user_id !== userId) {
+      setDeleteError("केवल वीडियो का मालिक ही अपना वीडियो Delete कर सकता है।");
+      return;
     }
 
-    if (playing?.id === video.id) setPlaying(null);
-    if (shortsOpen) closeShorts();
+    setDeleteBusy(true);
+    setDeleteError("");
 
-    setVideos(prev => prev.filter(v => v.id !== video.id));
+    const result = await deleteVideoFromSupabase(supabase, targetVideo, userId);
+
+    setDeleteBusy(false);
+
+    if (!result.dbDeleted) {
+      setDeleteError(result.error || "वीडियो Delete नहीं हो सकी। कृपया दोबारा प्रयास करें।");
+      return;
+    }
+
+    // Remove video immediately from all React state lists AND persisted localStorage caches
+    setVideos(prev => {
+      const next = prev.filter(v => v.id !== targetVideo.id);
+      saveCachedVideos(next);
+      return next;
+    });
+    setShortsList(prev => prev.filter(v => v.id !== targetVideo.id));
+    setPlaybackQueue(prev => prev.filter(v => v.id !== targetVideo.id));
+    setPlaylistVideoIds(prev => prev.filter(id => id !== targetVideo.id));
+    playHistoryIdsRef.current = playHistoryIdsRef.current.filter(id => id !== targetVideo.id);
+
+    setHistory(prev => {
+      const next = prev.filter(id => id !== targetVideo.id);
+      try {
+        localStorage.setItem("mivo_history", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setWatchLater(prev => {
+      const next = prev.filter(id => id !== targetVideo.id);
+      try {
+        localStorage.setItem("mivo_watch_later", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    const lastState = loadLastPlaybackState();
+    if (lastState && lastState.videoId === targetVideo.id) {
+      clearLastPlaybackState();
+    }
+
+    if (playing?.id === targetVideo.id) {
+      setPlaying(null);
+      setMiniPlayer(false);
+    }
+    if (shortsOpen && curShort?.id === targetVideo.id) {
+      closeShorts();
+    }
+
+    setDeleteTarget(null);
+    setDeleteError("");
+
+    if (result.storageError) {
+      const warnMsg = `वीडियो Database और लिस्ट से हट गई, लेकिन Storage फ़ाइल हटाने में समस्या आई: ${result.storageError}`;
+      setMessage(warnMsg);
+      setDeleteNotice({ text: warnMsg, kind: "warn" });
+    } else {
+      const okMsg = "वीडियो और संबंधित फ़ाइलें सफलतापूर्वक Delete हो गईं।";
+      setMessage(okMsg);
+      setDeleteNotice({ text: okMsg, kind: "ok" });
+      window.setTimeout(() => {
+        setDeleteNotice(prev => (prev && prev.text === okMsg ? null : prev));
+      }, 3500);
+    }
   };
 
   const loadSubs = async () => {
@@ -9226,6 +9290,7 @@ export default function App() {
                 onOpenVideo={v => playVideo(v)}
                 onOpenShort={(v, list) => openShorts(v, list)}
                 onMoreVideo={v => openMoreVideo(v)}
+                onDeleteVideo={v => deleteVideo(v as Video)}
                 onRequireLogin={requireLogin}
                 onLogout={logOut}
               />
@@ -10586,6 +10651,7 @@ export default function App() {
             onOpenShort={(v, list) => {
               openShorts(v as Video, list as Video[]);
             }}
+            onDeleteVideo={v => deleteVideo(v as Video)}
             onTurnOffIncognito={() => updateSettings({ incognitoMode: false })}
           />
         </div>
@@ -10878,6 +10944,173 @@ export default function App() {
           onUnsupported={msg => setMessage(msg)}
           onClose={() => setShowVoiceSearch(false)}
         />
+      )}
+
+      {deleteTarget && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="mivo-del-title"
+          onClick={() => {
+            if (!deleteBusy) {
+              setDeleteTarget(null);
+              setDeleteError("");
+            }
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 130,
+            background: "rgba(10,10,15,0.72)",
+            display: "grid",
+            placeItems: "center",
+            padding: 16
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 400,
+              background: "#FFFFFF",
+              border: "1px solid #FECACA",
+              borderRadius: 16,
+              padding: "18px 18px 16px",
+              color: "#0F0F0F",
+              boxShadow: "0 20px 50px rgba(0,0,0,0.45)"
+            }}
+          >
+            <h3 id="mivo-del-title" style={{ margin: "0 0 8px", fontSize: 17, fontWeight: 800, color: "#B91C1C" }}>
+              Delete Video?
+            </h3>
+            <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#374151", lineHeight: 1.45 }}>
+              क्या आप वाकई यह {deleteTarget.is_short ? "Short" : "वीडियो"} स्थायी रूप से हटाना चाहते हैं?
+              Database और Storage से इसकी फ़ाइलें भी हट जाएँगी।
+            </p>
+            <div
+              style={{
+                background: "#FAF5FF",
+                border: "1px solid #EDE9FE",
+                borderRadius: 10,
+                padding: "9px 11px",
+                fontSize: 13,
+                fontWeight: 700,
+                color: "#1F2937",
+                marginBottom: 12,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap"
+              }}
+            >
+              {deleteTarget.title}
+            </div>
+
+            {deleteError && (
+              <div
+                role="alert"
+                style={{
+                  background: "#FEF2F2",
+                  border: "1px solid #FECACA",
+                  color: "#B91C1C",
+                  borderRadius: 10,
+                  padding: "9px 11px",
+                  fontSize: 12.5,
+                  lineHeight: 1.45,
+                  marginBottom: 12
+                }}
+              >
+                {deleteError}
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 10 }}>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={confirmDeleteVideo}
+                style={{
+                  flex: 1,
+                  background: deleteBusy ? "#9CA3AF" : "#DC2626",
+                  color: "#FFFFFF",
+                  border: 0,
+                  borderRadius: 22,
+                  padding: "11px 16px",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  cursor: deleteBusy ? "default" : "pointer"
+                }}
+              >
+                {deleteBusy ? "Deleting..." : "Delete"}
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError("");
+                }}
+                style={{
+                  background: "#F3E8FF",
+                  color: "#4C1D95",
+                  border: "1px solid #DDD6FE",
+                  borderRadius: 22,
+                  padding: "11px 18px",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  cursor: deleteBusy ? "default" : "pointer"
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteNotice && (
+        <div
+          role="status"
+          style={{
+            position: "fixed",
+            left: 12,
+            right: 12,
+            bottom: "calc(72px + env(safe-area-inset-bottom, 0px))",
+            zIndex: 135,
+            maxWidth: 460,
+            margin: "0 auto",
+            background: deleteNotice.kind === "warn" ? "#92400E" : "#4C1D95",
+            color: "#FFFFFF",
+            border: `1px solid ${deleteNotice.kind === "warn" ? "#FBBF24" : "#A78BFA"}`,
+            borderRadius: 12,
+            padding: "11px 14px",
+            fontSize: 13,
+            lineHeight: 1.4,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            boxShadow: "0 12px 30px rgba(0,0,0,0.35)"
+          }}
+        >
+          <span style={{ flex: 1 }}>{deleteNotice.text}</span>
+          <button
+            type="button"
+            aria-label="Close notification"
+            onClick={() => setDeleteNotice(null)}
+            style={{
+              background: "rgba(255,255,255,0.18)",
+              color: "#FFFFFF",
+              border: 0,
+              borderRadius: "50%",
+              width: 24,
+              height: 24,
+              fontSize: 13,
+              cursor: "pointer",
+              flex: "none"
+            }}
+          >
+            ✕
+          </button>
+        </div>
       )}
     </div>
   );

@@ -59,6 +59,7 @@ type Props = {
   onOpenVideo: (v: ChannelVideo) => void;
   onOpenShort: (v: ChannelVideo, list: ChannelVideo[]) => void;
   onMoreVideo?: (v: ChannelVideo) => void;
+  onDeleteVideo?: (v: ChannelVideo) => void;
   onAnalytics?: (v: ChannelVideo) => void;
   onRequireLogin: () => boolean;
   onLogout?: () => void;
@@ -72,7 +73,9 @@ function ChannelVideoCard({
   onOpen,
   actionLabel,
   onAction,
-  onAnalytics
+  onAnalytics,
+  onMore,
+  onDelete
 }: {
   video: ChannelVideo;
   fmt: (n: number) => string;
@@ -82,6 +85,8 @@ function ChannelVideoCard({
   actionLabel?: string;
   onAction?: () => void;
   onAnalytics?: () => void;
+  onMore?: () => void;
+  onDelete?: () => void;
 }) {
   const ytId = extractYouTubeVideoId(video.video_url);
   const initialDur = Number(video.duration || 0) > 0
@@ -158,19 +163,64 @@ function ChannelVideoCard({
             {actionLabel}
           </button>
         )}
-      </div>
-      {onAnalytics && (
-        <div style={{ padding: "4px 12px 0" }}>
+        {onMore && (
           <button
             type="button"
-            className="card-analytics-btn"
+            aria-label="More options"
             onClick={e => {
               e.stopPropagation();
-              onAnalytics();
+              onMore();
+            }}
+            style={{
+              background: "transparent",
+              color: "#4C1D95",
+              border: 0,
+              borderRadius: "50%",
+              width: 32,
+              height: 32,
+              fontSize: 18,
+              lineHeight: 1,
+              cursor: "pointer",
+              flex: "none",
+              display: "grid",
+              placeItems: "center"
             }}
           >
-            📊 Analytics
+            ⋮
           </button>
+        )}
+      </div>
+      {(onAnalytics || onDelete) && (
+        <div style={{ padding: "4px 12px 0", display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {onAnalytics && (
+            <button
+              type="button"
+              className="card-analytics-btn"
+              onClick={e => {
+                e.stopPropagation();
+                onAnalytics();
+              }}
+            >
+              📊 Analytics
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              className="card-analytics-btn"
+              style={{
+                background: "#FEE2E2",
+                color: "#B91C1C",
+                borderColor: "#FECACA"
+              }}
+              onClick={e => {
+                e.stopPropagation();
+                onDelete();
+              }}
+            >
+              🗑 Delete
+            </button>
+          )}
         </div>
       )}
     </article>
@@ -208,6 +258,8 @@ export default function ChannelProfile({
   onBack,
   onOpenVideo,
   onOpenShort,
+  onMoreVideo,
+  onDeleteVideo,
   onAnalytics,
   onRequireLogin,
   onLogout
@@ -819,6 +871,8 @@ export default function ChannelProfile({
                 fmtTime={fmtTime}
                 onOpen={() => onOpenVideo(v)}
                 onAnalytics={isOwner && onAnalytics ? () => onAnalytics(v) : undefined}
+                onMore={onMoreVideo ? () => onMoreVideo(v) : undefined}
+                onDelete={isOwner && v.user_id === currentUserId && onDeleteVideo ? () => onDeleteVideo(v) : undefined}
               />
             ))
           )}
@@ -836,6 +890,7 @@ export default function ChannelProfile({
                 <div
                   key={v.id}
                   className="shelfcard"
+                  style={{ position: "relative" }}
                   onClick={() => onOpenShort(v, shortVideos)}
                 >
                   <SmartCardThumb
@@ -845,6 +900,35 @@ export default function ChannelProfile({
                     ownerUserId={v.user_id}
                     title={v.title}
                   />
+                  {isOwner && v.user_id === currentUserId && onDeleteVideo && (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${v.title}`}
+                      title="Delete Short"
+                      onClick={e => {
+                        e.stopPropagation();
+                        onDeleteVideo(v);
+                      }}
+                      style={{
+                        position: "absolute",
+                        top: 7,
+                        right: 7,
+                        background: "rgba(185,28,28,0.92)",
+                        color: "#FFFFFF",
+                        border: "1px solid rgba(255,255,255,0.28)",
+                        borderRadius: "50%",
+                        width: 30,
+                        height: 30,
+                        fontSize: 13,
+                        display: "grid",
+                        placeItems: "center",
+                        cursor: "pointer",
+                        zIndex: 3
+                      }}
+                    >
+                      🗑
+                    </button>
+                  )}
                   <div className="shelftitle">
                     <div className="shelf-name" style={{ color: "#ffffff", textShadow: "0 1px 2px rgba(0,0,0,0.55)" }}>{v.title}</div>
                     <div className="shelf-views" style={{ color: "#e4e4e7" }}>{fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"}</div>
