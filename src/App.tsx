@@ -2061,7 +2061,7 @@ export default function App() {
     if (!clean) return;
     setSearch(clean);
     setShowSearch(true);
-    setPlaying(null);
+    if (playing) setMiniPlayer(true);
     setShortsOpen(false);
     setShowUpload(false);
     setShowAuth(false);
@@ -2095,7 +2095,7 @@ export default function App() {
   const openInfoPage = (page: InfoPageKey | null) => {
     setInfoPage(page);
     setMobileDrawerOpen(false);
-    setPlaying(null);
+    if (playing) setMiniPlayer(true);
     setShortsOpen(false);
     setShowUpload(false);
     setShowAuth(false);
@@ -5465,9 +5465,7 @@ export default function App() {
                 creatorName={creator.name}
                 avatarUrl={creator.avatarUrl || undefined}
                 onOpenChannel={() => {
-                  setSelectedChannel({ id: post.user_id, name: creator.name });
-                  setPlaying(null);
-                  window.scrollTo(0, 0);
+                  openChannel({ user_id: post.user_id, channel_name: creator.name });
                 }}
               />
             );
@@ -5515,9 +5513,7 @@ export default function App() {
             creatorName={creator.name}
             avatarUrl={creator.avatarUrl || undefined}
             onOpenChannel={() => {
-              setSelectedChannel({ id: post.user_id, name: creator.name });
-              setPlaying(null);
-              window.scrollTo(0, 0);
+              openChannel({ user_id: post.user_id, channel_name: creator.name });
             }}
           />
         );
@@ -7343,8 +7339,8 @@ export default function App() {
             onChange={e => {
               const val = e.target.value;
               setSearch(val);
-              if (val.trim() && (playing || shortsOpen || showUpload || showAuth || active === "Live" || active === "Series")) {
-                setPlaying(null);
+              if (val.trim() && ((playing && !miniPlayer) || shortsOpen || showUpload || showAuth || active === "Live" || active === "Series")) {
+                if (playing && !miniPlayer) setMiniPlayer(true);
                 setShortsOpen(false);
                 setShowUpload(false);
                 setShowAuth(false);
@@ -8837,6 +8833,10 @@ export default function App() {
                   setShowAuth(false);
                   setShowPlaylists(false);
                   setShowYouTab(false);
+                  setShowSearch(false);
+                  setShowSettings(false);
+                  setShortsOpen(false);
+                  setInfoPage(null);
                   window.scrollTo(0, 0);
                 }}
                 onClose={() => {
@@ -9224,6 +9224,8 @@ export default function App() {
                 position: "fixed", inset: 0, zIndex: 45,
                 background: "rgba(0,0,0,0.8)", overflowY: "auto",
                 display: "grid", placeItems: "center"
+              } : miniPlayer ? {
+                paddingBottom: "calc(142px + env(safe-area-inset-bottom, 0px))"
               } : undefined}
             >
               <div style={{ maxWidth: 550, width: "100%", background: "#FFFFFF", border: "1px solid #E9D5FF", padding: 20, borderRadius: 14, boxShadow: "0 10px 28px rgba(109,40,217,0.12)" }}>
@@ -9937,7 +9939,7 @@ export default function App() {
                 );
               })()}
 
-              <div style={{ height: "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
+              <div style={{ height: miniPlayer ? "142px" : "110px", width: "100%", flexShrink: 0 }} aria-hidden="true" />
 
               {videos.length === 0 && !loading && loadError && (
                 <button
@@ -10465,7 +10467,7 @@ export default function App() {
             setShowPostComposer(false);
             setPostsRefreshKey(k => k + 1);
             setChannelInitialTab("posts");
-            setPlaying(null);
+            if (playing) setMiniPlayer(true);
             setShortsOpen(false);
             setShowUpload(false);
             setShowAuth(false);
