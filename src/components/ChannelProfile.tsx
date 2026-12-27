@@ -595,15 +595,6 @@ export default function ChannelProfile({
 
   return (
     <section className="ch-page">
-      <div className="ch-topbar">
-        <button type="button" className="topicon" onClick={onBack} aria-label="Back">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M19 12H5" />
-            <path d="M12 19l-7-7 7-7" />
-          </svg>
-        </button>
-      </div>
-
       <div
         className="ch-banner"
         style={{
@@ -623,6 +614,35 @@ export default function ChannelProfile({
         ) : (
           <div className="ch-banner-glow" />
         )}
+
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back"
+          style={{
+            position: "absolute",
+            top: 10,
+            left: 10,
+            zIndex: 4,
+            width: 36,
+            height: 36,
+            borderRadius: "50%",
+            background: "rgba(0,0,0,0.4)",
+            backdropFilter: "blur(6px)",
+            WebkitBackdropFilter: "blur(6px)",
+            color: "#FFFFFF",
+            border: "1px solid rgba(255,255,255,0.22)",
+            display: "grid",
+            placeItems: "center",
+            cursor: "pointer",
+            padding: 0
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M19 12H5" />
+            <path d="M12 19l-7-7 7-7" />
+          </svg>
+        </button>
 
         {isOwner && onEditProfile && (
           <button
