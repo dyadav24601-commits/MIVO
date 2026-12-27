@@ -13,6 +13,13 @@ import {
   sendYouTubeCommand,
   subscribeYouTubeIframe
 } from "../lib/youtube";
+import {
+  clearMediaSession,
+  isAudioUrl,
+  saveLastPlaybackState,
+  syncMediaSession,
+  type RepeatMode
+} from "../lib/audioMedia";
 import { MivoThumbFallback } from "./VideoThumbFallback";
 
 export type QualityOption = "Auto" | "1080p" | "720p" | "480p" | "360p";
@@ -86,6 +93,7 @@ const fmtTime = (s: number) => {
 };
 
 type Props = {
+  videoId?: string;
   src: string;
   poster?: string;
   title?: string;
@@ -94,6 +102,16 @@ type Props = {
   autoPlay?: boolean;
   autoplayNext?: boolean;
   onToggleAutoplay?: () => void;
+  audioOnly?: boolean;
+  onToggleAudioOnly?: () => void;
+  repeatMode?: RepeatMode;
+  onCycleRepeat?: () => void;
+  shuffle?: boolean;
+  onToggleShuffle?: () => void;
+  hasNext?: boolean;
+  hasPrev?: boolean;
+  onNext?: () => void;
+  onPrev?: () => void;
   minimized?: boolean;
   onMinimize?: () => void;
   onExpand?: () => void;
@@ -130,6 +148,7 @@ const bareBtn: React.CSSProperties = {
 const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
   (
     {
+      videoId,
       src,
       poster,
       title,
@@ -137,6 +156,16 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       autoPlay,
       autoplayNext,
       onToggleAutoplay,
+      audioOnly = false,
+      onToggleAudioOnly,
+      repeatMode = "off",
+      onCycleRepeat,
+      shuffle = false,
+      onToggleShuffle,
+      hasNext = false,
+      hasPrev = false,
+      onNext,
+      onPrev,
       minimized = false,
       onMinimize,
       onExpand,
@@ -146,7 +175,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     ref
   ) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const videoRef = useRef<HTMLVideoElement>(null);
+    const videoRef = useRef<HTMLMediaElement>(null);
     const ytIframeRef = useRef<HTMLIFrameElement>(null);
     const hideTimerRef = useRef<number | null>(null);
     const tapTimerRef = useRef<number | null>(null);
@@ -155,6 +184,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const seekAccumRef = useRef(0);
     const scrubbingRef = useRef(false);
     const userPausedRef = useRef(false);
+    const externalPauseRef = useRef(false);
     const ytPlayingRef = useRef(false);
     const ytTimeRef = useRef(0);
     const ytDurationRef = useRef(0);
@@ -173,6 +203,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     useImperativeHandle(ref, () => videoRef.current as HTMLVideoElement);
 
     const youtubeId = extractYouTubeVideoId(src);
+    const isAudioFile = !youtubeId && isAudioUrl(src);
+    const effectiveAudioMode = isAudioFile || audioOnly;
     const { src: resolvedPoster, fallback: posterFallback } = resolveCleanThumbnail(poster, src);
 
     const [playing, setPlaying] = useState(false);
@@ -245,10 +277,138 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       curtainVisibleRef.current = curtainVisible;
     }, [curtainVisible]);
 
+    const effectiveLoop = loopVideo || repeatMode === "one";
+
     useEffect(() => {
-      loopRef.current = loopVideo;
-      if (videoRef.current) videoRef.current.loop = loopVideo;
-    }, [loopVideo]);
+      loopRef.current = effectiveLoop;
+      if (videoRef.current) videoRef.current.loop = effectiveLoop;
+    }, [effectiveLoop]);
+
+    // Sync lock-screen notification metadata, Bluetooth/headphone controls, and progress bar
+    useEffect(() => {
+      const seekAbsolute = (sec: number) => {
+        const clamped = Math.max(0, sec);
+        setCurrentTime(clamped);
+        if (youtubeId) {
+          ytTimeRef.current = clamped;
+          sendYouTubeCommand(ytIframeRef.current, "seekTo", [clamped, true]);
+        } else if (videoRef.current) {
+          videoRef.current.currentTime = clamped;
+        }
+      };
+
+      syncMediaSession({
+        title: title || "MIVO",
+        artist: channelName || "MIVO Creator",
+        album: isAudioFile ? "MIVO Music" : "MIVO",
+        artworkUrl: resolvedPoster || poster,
+        isPlaying: playing,
+        duration,
+        position: currentTime,
+        playbackRate,
+        onPlay: () => {
+          userPausedRef.current = false;
+          externalPauseRef.current = false;
+          if (youtubeId) {
+            sendYouTubeCommand(ytIframeRef.current, "playVideo");
+            ytPlayingRef.current = true;
+            setPlaying(true);
+          } else if (videoRef.current) {
+            videoRef.current.play().catch(() => {});
+          }
+        },
+        onPause: () => {
+          userPausedRef.current = true;
+          externalPauseRef.current = false;
+          if (youtubeId) {
+            sendYouTubeCommand(ytIframeRef.current, "pauseVideo");
+            ytPlayingRef.current = false;
+            setPlaying(false);
+          } else if (videoRef.current) {
+            videoRef.current.pause();
+          }
+        },
+        onPrevious: hasPrev && onPrev ? () => onPrev() : () => seekAbsolute(0),
+        onNext: hasNext && onNext ? () => onNext() : undefined,
+        onSeekBackward: () => seekAbsolute(currentTime - 10),
+        onSeekForward: () => seekAbsolute(currentTime + 10),
+        onSeekTo: sec => seekAbsolute(sec),
+        onStop: onClose
+          ? () => {
+              userPausedRef.current = true;
+              onClose();
+            }
+          : undefined
+      });
+    }, [
+      title,
+      channelName,
+      isAudioFile,
+      resolvedPoster,
+      poster,
+      playing,
+      duration,
+      currentTime,
+      playbackRate,
+      youtubeId,
+      hasPrev,
+      onPrev,
+      hasNext,
+      onNext,
+      onClose
+    ]);
+
+    useEffect(() => {
+      return () => {
+        clearMediaSession();
+      };
+    }, []);
+
+    // Persist playback position when minimizing, locking screen, or closing app
+    useEffect(() => {
+      const persistNow = () => {
+        if (!videoId) return;
+        const pos = youtubeId ? ytTimeRef.current : (videoRef.current?.currentTime || currentTime);
+        const dur = youtubeId ? ytDurationRef.current : (videoRef.current?.duration || duration);
+        saveLastPlaybackState({
+          videoId,
+          title: title || "",
+          currentTime: pos,
+          duration: dur,
+          wasPlaying: playing,
+          updatedAt: Date.now()
+        });
+      };
+
+      const onVisibility = () => {
+        if (document.visibilityState === "hidden") {
+          persistNow();
+        } else if (
+          document.visibilityState === "visible" &&
+          externalPauseRef.current &&
+          !userPausedRef.current &&
+          !youtubeId &&
+          videoRef.current &&
+          videoRef.current.paused
+        ) {
+          // Attempt polite resume when returning after an OS/call interruption
+          videoRef.current.play().then(() => {
+            externalPauseRef.current = false;
+          }).catch(() => {
+            // Browser blocked auto-resume after call; user can tap Play or Bluetooth button
+          });
+        }
+      };
+
+      window.addEventListener("pagehide", persistNow);
+      window.addEventListener("beforeunload", persistNow);
+      document.addEventListener("visibilitychange", onVisibility);
+      return () => {
+        window.removeEventListener("pagehide", persistNow);
+        window.removeEventListener("beforeunload", persistNow);
+        document.removeEventListener("visibilitychange", onVisibility);
+      };
+    }, [videoId, title, youtubeId, playing, currentTime, duration]);
 
     useEffect(() => {
       settingsOpenRef.current = settingsOpen;
@@ -1358,15 +1518,103 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 transition: pinchingRef.current ? "none" : "transform 0.2s ease"
               }}
             />
+          ) : isAudioFile ? (
+            <audio
+              key={src}
+              ref={videoRef as React.RefObject<HTMLAudioElement>}
+              src={src}
+              autoPlay={autoPlay}
+              loop={effectiveLoop}
+              preload="metadata"
+              aria-label={title || "Audio player"}
+              onLoadStart={() => setBuffering(true)}
+              onLoadedData={() => setBuffering(false)}
+              onWaiting={() => setBuffering(true)}
+              onCanPlay={e => {
+                setBuffering(false);
+                const a = e.currentTarget;
+                if (!userMutedRef.current) {
+                  a.muted = false;
+                  a.volume = 1.0;
+                }
+                if (autoPlay && a.paused && !userPausedRef.current) {
+                  a.play()
+                    .then(() => setAutoplayBlocked(false))
+                    .catch(() => setAutoplayBlocked(true));
+                }
+              }}
+              onPlaying={e => {
+                if (!userMutedRef.current) {
+                  e.currentTarget.muted = false;
+                  e.currentTarget.volume = 1.0;
+                }
+                externalPauseRef.current = false;
+                setIsStarted(true);
+                setAutoplayBlocked(false);
+                setBuffering(false);
+                setPlaying(true);
+              }}
+              onPlay={e => {
+                if (!userMutedRef.current) {
+                  e.currentTarget.muted = false;
+                  e.currentTarget.volume = 1.0;
+                  mutedRef.current = false;
+                  setMuted(false);
+                }
+                externalPauseRef.current = false;
+                setIsStarted(true);
+                setAutoplayBlocked(false);
+                setPlaying(true);
+              }}
+              onPause={() => {
+                setBuffering(false);
+                setPlaying(false);
+                if (!userPausedRef.current && !document.hidden) {
+                  externalPauseRef.current = true;
+                } else if (!userPausedRef.current) {
+                  externalPauseRef.current = true;
+                }
+                clearHideTimer();
+                setControlsVisible(true);
+              }}
+              onError={() => setBuffering(false)}
+              onLoadedMetadata={e => {
+                const a = e.currentTarget;
+                if (!userMutedRef.current) {
+                  a.muted = false;
+                  a.volume = 1.0;
+                }
+                a.playbackRate = playbackRate;
+                a.loop = effectiveLoop;
+                setDuration(a.duration || 0);
+              }}
+              onTimeUpdate={e => {
+                const a = e.currentTarget;
+                if (!scrubbingRef.current) {
+                  setCurrentTime(a.currentTime || 0);
+                }
+                if (a.buffered && a.buffered.length > 0) {
+                  setBufferedEnd(a.buffered.end(a.buffered.length - 1));
+                }
+              }}
+              onEnded={() => {
+                if (loopRef.current) return;
+                setBuffering(false);
+                setPlaying(false);
+                setControlsVisible(true);
+                clearHideTimer();
+                onEnded?.();
+              }}
+            />
           ) : (
             <video
               key={src}
-              ref={videoRef}
+              ref={videoRef as React.RefObject<HTMLVideoElement>}
               src={src}
               poster={resolvedPoster || poster}
               playsInline
               autoPlay={autoPlay}
-              loop={loopVideo}
+              loop={effectiveLoop}
               preload="metadata"
               aria-label={title || "Video player"}
               style={{
@@ -1374,7 +1622,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 inset: 0,
                 width: "100%",
                 height: "100%",
-                display: "block",
+                display: audioOnly ? "none" : "block",
                 background: "#000",
                 objectFit: effectiveFullscreen && fillScreen ? "cover" : "contain",
                 transformOrigin: "center center",
@@ -1405,11 +1653,12 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   e.currentTarget.muted = false;
                   e.currentTarget.volume = 1.0;
                 }
+                externalPauseRef.current = false;
                 setIsStarted(true);
                 setAutoplayBlocked(false);
                 setBuffering(false);
                 setPlaying(true);
-                if (!settingsOpenRef.current) scheduleHide();
+                if (!settingsOpenRef.current && !audioOnly) scheduleHide();
               }}
               onPlay={e => {
                 if (!userMutedRef.current) {
@@ -1418,14 +1667,18 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   mutedRef.current = false;
                   setMuted(false);
                 }
+                externalPauseRef.current = false;
                 setIsStarted(true);
                 setAutoplayBlocked(false);
                 setPlaying(true);
-                if (!settingsOpenRef.current) scheduleHide();
+                if (!settingsOpenRef.current && !audioOnly) scheduleHide();
               }}
               onPause={() => {
                 setBuffering(false);
                 setPlaying(false);
+                if (!userPausedRef.current) {
+                  externalPauseRef.current = true;
+                }
                 clearHideTimer();
                 setControlsVisible(true);
               }}
@@ -1437,7 +1690,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   v.volume = 1.0;
                 }
                 v.playbackRate = playbackRate;
-                v.loop = loopVideo;
+                v.loop = effectiveLoop;
                 setDuration(v.duration || 0);
               }}
               onTimeUpdate={e => {
@@ -1459,15 +1712,215 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               }}
             />
           )}
+
+          {/* Sleek cover image inside Mini Player for MP3/Audio Mode */}
+          {minimized && effectiveAudioMode && (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                background: "linear-gradient(135deg, #4C1D95, #1E1B4B)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                zIndex: 5
+              }}
+            >
+              {resolvedPoster && !posterFailed ? (
+                <img
+                  src={resolvedPoster}
+                  alt={title || "Audio"}
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  onError={() => setPosterFailed(true)}
+                />
+              ) : (
+                <span style={{ fontSize: 22 }} aria-hidden="true">🎧</span>
+              )}
+            </div>
+          )}
+
+          {/* Audio Mode / MP3 Disc Overlay (keeps media element mounted for seamless background audio) */}
+          {!minimized && effectiveAudioMode && (
+            <div
+              className="yt-audio-overlay"
+              style={{ zIndex: 14 }}
+              onClick={e => e.stopPropagation()}
+            >
+              {resolvedPoster && !posterFailed ? (
+                <div
+                  className={`yt-audio-disc${playing ? " spin" : ""}`}
+                  style={{ overflow: "hidden", padding: 0, width: 72, height: 72 }}
+                >
+                  <img
+                    src={resolvedPoster}
+                    alt={title || "Audio cover"}
+                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    onError={() => setPosterFailed(true)}
+                  />
+                </div>
+              ) : (
+                <div className={`yt-audio-disc${playing ? " spin" : ""}`} aria-hidden="true">
+                  🎧
+                </div>
+              )}
+              <div className="yt-audio-title">{title || "Audio playing"}</div>
+              <div className="yt-audio-sub">
+                {channelName || "MIVO Music"} · {isAudioFile ? "Audio Track" : "Audio Mode"}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
+                {onToggleShuffle && (
+                  <button
+                    type="button"
+                    onClick={onToggleShuffle}
+                    aria-label="Toggle shuffle"
+                    title={shuffle ? "Shuffle On" : "Shuffle Off"}
+                    style={{
+                      background: shuffle ? "rgba(124,58,237,0.45)" : "rgba(255,255,255,0.12)",
+                      border: `1px solid ${shuffle ? "#a78bfa" : "rgba(255,255,255,0.2)"}`,
+                      color: shuffle ? "#ddd6fe" : "#fff",
+                      borderRadius: "50%",
+                      width: 34,
+                      height: 34,
+                      fontSize: 14,
+                      cursor: "pointer"
+                    }}
+                  >
+                    🔀
+                  </button>
+                )}
+                {onPrev && (
+                  <button
+                    type="button"
+                    onClick={onPrev}
+                    disabled={!hasPrev}
+                    aria-label="Previous track"
+                    style={{
+                      background: "rgba(255,255,255,0.14)",
+                      border: "1px solid rgba(255,255,255,0.22)",
+                      color: "#fff",
+                      borderRadius: "50%",
+                      width: 36,
+                      height: 36,
+                      fontSize: 14,
+                      cursor: hasPrev ? "pointer" : "default",
+                      opacity: hasPrev ? 1 : 0.4
+                    }}
+                  >
+                    ⏮
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label={playing ? "Pause" : "Play"}
+                  style={{
+                    background: "linear-gradient(135deg, #7C3AED, #4F46E5)",
+                    border: "1px solid rgba(255,255,255,0.3)",
+                    color: "#fff",
+                    borderRadius: "50%",
+                    width: 44,
+                    height: 44,
+                    display: "grid",
+                    placeItems: "center",
+                    cursor: "pointer"
+                  }}
+                >
+                  {playing ? (
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                      <rect x="6" y="4" width="4" height="16" rx="1" />
+                      <rect x="14" y="4" width="4" height="16" rx="1" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  )}
+                </button>
+                {onNext && (
+                  <button
+                    type="button"
+                    onClick={onNext}
+                    disabled={!hasNext}
+                    aria-label="Next track"
+                    style={{
+                      background: "rgba(255,255,255,0.14)",
+                      border: "1px solid rgba(255,255,255,0.22)",
+                      color: "#fff",
+                      borderRadius: "50%",
+                      width: 36,
+                      height: 36,
+                      fontSize: 14,
+                      cursor: hasNext ? "pointer" : "default",
+                      opacity: hasNext ? 1 : 0.4
+                    }}
+                  >
+                    ⏭
+                  </button>
+                )}
+                {onCycleRepeat && (
+                  <button
+                    type="button"
+                    onClick={onCycleRepeat}
+                    aria-label={`Repeat mode: ${repeatMode}`}
+                    title={`Repeat: ${repeatMode}`}
+                    style={{
+                      background: repeatMode !== "off" ? "rgba(124,58,237,0.45)" : "rgba(255,255,255,0.12)",
+                      border: `1px solid ${repeatMode !== "off" ? "#a78bfa" : "rgba(255,255,255,0.2)"}`,
+                      color: repeatMode !== "off" ? "#ddd6fe" : "#fff",
+                      borderRadius: "50%",
+                      width: 34,
+                      height: 34,
+                      fontSize: 13,
+                      cursor: "pointer"
+                    }}
+                  >
+                    {repeatMode === "one" ? "🔂" : "🔁"}
+                  </button>
+                )}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
+                {!isAudioFile && onToggleAudioOnly && (
+                  <button type="button" className="yt-audio-exit" onClick={onToggleAudioOnly}>
+                    Video Mode
+                  </button>
+                )}
+                {onMinimize && (
+                  <button type="button" className="yt-audio-exit" onClick={onMinimize}>
+                    Mini Player
+                  </button>
+                )}
+              </div>
+              {youtubeId && (
+                <div style={{ fontSize: 10.5, color: "#cbd5e1", maxWidth: "90%", lineHeight: 1.3 }}>
+                  Note: YouTube limits background/lock-screen audio in browsers. Use MP3 uploads for full lock-screen playback.
+                </div>
+              )}
+            </div>
+          )}
           </div>
 
           {minimized ? (
             <>
               <div className="yt-mini-info">
-                <div className="yt-mini-title">{title || "Playing video"}</div>
+                <div className="yt-mini-title">
+                  {effectiveAudioMode ? "🎧 " : ""}
+                  {title || "Playing media"}
+                </div>
                 {channelName && <div className="yt-mini-ch">{channelName}</div>}
               </div>
               <div className="yt-mini-actions" onClick={e => e.stopPropagation()}>
+                {onPrev && (
+                  <button
+                    type="button"
+                    className="yt-mini-btn"
+                    onClick={onPrev}
+                    disabled={!hasPrev}
+                    aria-label="Previous"
+                    style={{ width: 32, height: 32, fontSize: 14, opacity: hasPrev ? 1 : 0.35 }}
+                  >
+                    ⏮
+                  </button>
+                )}
                 <button
                   type="button"
                   className="yt-mini-btn"
@@ -1485,6 +1938,18 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                     </svg>
                   )}
                 </button>
+                {onNext && (
+                  <button
+                    type="button"
+                    className="yt-mini-btn"
+                    onClick={onNext}
+                    disabled={!hasNext}
+                    aria-label="Next"
+                    style={{ width: 32, height: 32, fontSize: 14, opacity: hasNext ? 1 : 0.35 }}
+                  >
+                    ⏭
+                  </button>
+                )}
                 <button
                   type="button"
                   className="yt-mini-btn"
@@ -1768,6 +2233,37 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   gap: 12
                 }}
               >
+                {/* Audio Mode toggle (only audio plays, video hidden) */}
+                {!isAudioFile && onToggleAudioOnly && (
+                  <button
+                    type="button"
+                    aria-label={audioOnly ? "Switch to video mode" : "Switch to audio mode"}
+                    title={audioOnly ? "Video Mode" : "Audio Mode"}
+                    onClick={e => {
+                      e.stopPropagation();
+                      onToggleAudioOnly();
+                      showToast(audioOnly ? "Video mode" : "Audio mode");
+                    }}
+                    style={{
+                      background: audioOnly ? "rgba(124,58,237,0.85)" : "rgba(0,0,0,0.45)",
+                      border: "1px solid rgba(255,255,255,0.28)",
+                      color: "#fff",
+                      borderRadius: 999,
+                      padding: "3px 8px",
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      cursor: "pointer",
+                      ...iconShadow
+                    }}
+                  >
+                    <span aria-hidden="true">🎧</span>
+                    <span>{audioOnly ? "Video" : "Audio"}</span>
+                  </button>
+                )}
+
                 {/* YouTube-style Autoplay pill toggle */}
                 <button
                   type="button"
@@ -2276,6 +2772,65 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                       {loopVideo ? "On" : "Off"}
                     </span>
                   </button>
+
+                  {!isAudioFile && onToggleAudioOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleAudioOnly();
+                        closeSettingsSheet();
+                      }}
+                      style={sheetRowStyle}
+                    >
+                      <span style={sheetIconStyle} aria-hidden="true">🎧</span>
+                      <span style={sheetLabelStyle}>Audio Mode (audio only)</span>
+                      <span style={{ ...sheetValueStyle, color: audioOnly ? "#a78bfa" : "#a1a1aa" }}>
+                        {audioOnly ? "On" : "Off"}
+                      </span>
+                    </button>
+                  )}
+
+                  {onCycleRepeat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCycleRepeat();
+                        showToast(
+                          repeatMode === "off"
+                            ? "Repeat: All"
+                            : repeatMode === "all"
+                              ? "Repeat: One"
+                              : "Repeat: Off"
+                        );
+                      }}
+                      style={sheetRowStyle}
+                    >
+                      <span style={sheetIconStyle} aria-hidden="true">
+                        {repeatMode === "one" ? "🔂" : "🔁"}
+                      </span>
+                      <span style={sheetLabelStyle}>Repeat</span>
+                      <span style={{ ...sheetValueStyle, color: repeatMode !== "off" ? "#a78bfa" : "#a1a1aa" }}>
+                        {repeatMode === "one" ? "One" : repeatMode === "all" ? "All" : "Off"}
+                      </span>
+                    </button>
+                  )}
+
+                  {onToggleShuffle && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleShuffle();
+                        showToast(shuffle ? "Shuffle off" : "Shuffle on");
+                      }}
+                      style={sheetRowStyle}
+                    >
+                      <span style={sheetIconStyle} aria-hidden="true">🔀</span>
+                      <span style={sheetLabelStyle}>Shuffle queue</span>
+                      <span style={{ ...sheetValueStyle, color: shuffle ? "#a78bfa" : "#a1a1aa" }}>
+                        {shuffle ? "On" : "Off"}
+                      </span>
+                    </button>
+                  )}
 
                   {/* 5. Lock screen */}
                   <button

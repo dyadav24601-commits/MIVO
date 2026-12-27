@@ -70,6 +70,17 @@ import {
 } from "./lib/youtube";
 import { usePwaInstall } from "./lib/usePwaInstall";
 import {
+  getNextQueueIndex,
+  getPrevQueueIndex,
+  isAudioFile,
+  isAudioUrl,
+  loadBgAudioPrefs,
+  nextRepeatMode,
+  readAudioFileDuration,
+  saveBgAudioPrefs,
+  type RepeatMode
+} from "./lib/audioMedia";
+import {
   getAccountSession,
   loadSavedAccounts,
   loadSettings,
@@ -2147,12 +2158,21 @@ export default function App() {
       return true;
     }
   });
+  const [playbackQueue, setPlaybackQueue] = useState<Video[]>([]);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>(() => loadBgAudioPrefs().repeatMode);
+  const [shuffle, setShuffle] = useState<boolean>(() => loadBgAudioPrefs().shuffle);
+  const [audioMode, setAudioMode] = useState<boolean>(() => loadBgAudioPrefs().audioMode);
+  const playHistoryIdsRef = useRef<string[]>([]);
 
   useEffect(() => {
     try {
       localStorage.setItem("mivo_autoplay_next", String(autoplayNext));
     } catch {}
   }, [autoplayNext]);
+
+  useEffect(() => {
+    saveBgAudioPrefs({ repeatMode, shuffle, audioMode });
+  }, [repeatMode, shuffle, audioMode]);
 
   const viewed = useRef<Set<string>>(new Set());
   const deepLinked = useRef(false);
@@ -3244,8 +3264,9 @@ export default function App() {
   const onPickVideo = (selected: File | null) => {
     clearVideo();
     if (!selected) return;
-    if (!selected.type.startsWith("video/")) {
-      setUploadMsg("सही वीडियो फाइल चुनें (MP4 / WebM / MOV)।");
+    const pickedAudio = isAudioFile(selected);
+    if (!pickedAudio && !selected.type.startsWith("video/")) {
+      setUploadMsg("सही वीडियो या ऑडियो फाइल चुनें (MP4 / WebM / MOV / MP3 / M4A / WAV / OGG)।");
       return;
     }
     if (selected.size > MAX_UPLOAD_BYTES) {
@@ -3254,6 +3275,15 @@ export default function App() {
     }
     setUploadMsg("");
     setFile(selected);
+    if (pickedAudio) {
+      setUploadKind("audio");
+      setUploadCategory(prev => (prev === "Comedy" ? "Music" : prev));
+      setTitle(prev => {
+        if (prev.trim()) return prev;
+        return selected.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+      });
+      return;
+    }
     const reqId = ++autoThumbReqRef.current;
     try {
       const objectUrl = URL.createObjectURL(selected);
@@ -3562,6 +3592,8 @@ export default function App() {
       return;
     }
 
+    const pickedAudioUpload = !isYoutubeMode && isAudioFile(file);
+
     if (isYoutubeMode) {
       if (!youtubeVideoId) {
         setUploadProgress(0);
@@ -3571,12 +3603,12 @@ export default function App() {
     } else {
       if (!file) {
         setUploadProgress(0);
-        setUploadMsg("पहले कोई वीडियो फाइल चुनें।");
+        setUploadMsg(uploadKind === "audio" ? "पहले कोई MP3 / ऑडियो फाइल चुनें।" : "पहले कोई वीडियो फाइल चुनें।");
         return;
       }
-      if (!file.type.startsWith("video/")) {
+      if (!pickedAudioUpload && !file.type.startsWith("video/")) {
         setUploadProgress(0);
-        setUploadMsg("सही वीडियो फाइल चुनें (MP4 / WebM / MOV)।");
+        setUploadMsg("सही वीडियो या ऑडियो फाइल चुनें (MP4 / WebM / MOV / MP3 / M4A / WAV / OGG)।");
         return;
       }
       if (file.size > MAX_UPLOAD_BYTES) {
@@ -3618,7 +3650,13 @@ export default function App() {
     uploadInFlightRef.current = true;
     setBusy(true);
     setUploadProgress(isYoutubeMode ? 25 : 2);
-    setUploadMsg(isYoutubeMode ? "Preparing YouTube link..." : "Uploading video...");
+    setUploadMsg(
+      isYoutubeMode
+        ? "Preparing YouTube link..."
+        : pickedAudioUpload
+          ? "Uploading audio..."
+          : "Uploading video..."
+    );
 
     let uploadedVideoPath: string | null = null;
     let uploadedThumbPath: string | null = null;
@@ -3640,7 +3678,7 @@ export default function App() {
       if (isYoutubeMode && youtubeVideoId) {
         finalVideoUrl = getYouTubeWatchUrl(youtubeVideoId, isShortYt);
       } else if (file) {
-        const folder = uploadKind === "short" ? "shorts" : "long";
+        const folder = pickedAudioUpload ? "audio" : uploadKind === "short" ? "shorts" : "long";
         const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const videoPath = `${activeUid}/${folder}/${Date.now()}-${safeName}`;
 
@@ -3648,13 +3686,13 @@ export default function App() {
           "videos",
           videoPath,
           file,
-          file.type || "video/mp4",
+          file.type || (pickedAudioUpload ? "audio/mpeg" : "video/mp4"),
           pct => setUploadProgress(Math.max(2, Math.round(pct * 0.78)))
         );
 
         if (uploadError) {
           setUploadProgress(0);
-          setUploadMsg("Video upload error: " + uploadError.message);
+          setUploadMsg((pickedAudioUpload ? "Audio upload error: " : "Video upload error: ") + uploadError.message);
           return;
         }
         uploadedVideoPath = videoPath;
@@ -3665,10 +3703,10 @@ export default function App() {
         finalVideoUrl = videoPublicData.publicUrl;
       }
 
-      // Use custom thumbnail if selected; otherwise auto-capture a frame at 1.0s for direct uploads
+      // Use custom thumbnail/cover if selected; otherwise auto-capture a frame at 1.0s for direct video uploads
       let thumbToUpload: File | null = thumbFile;
       let isAutoThumb = false;
-      if (!thumbToUpload && !isYoutubeMode && file) {
+      if (!thumbToUpload && !isYoutubeMode && !pickedAudioUpload && file) {
         setUploadMsg("Generating thumbnail...");
         thumbToUpload = autoThumbFile || (await captureVideoThumbnailBlob(file, 1.0));
         isAutoThumb = Boolean(thumbToUpload);
@@ -3708,33 +3746,44 @@ export default function App() {
       }
 
       setUploadProgress(isYoutubeMode ? 75 : 92);
-      setUploadMsg("Reading video details...");
+      setUploadMsg(pickedAudioUpload ? "Reading audio details..." : "Reading video details...");
 
-      let isShortUpload = isYoutubeMode ? isShortYt : uploadKind === "short";
+      let isShortUpload = pickedAudioUpload ? false : isYoutubeMode ? isShortYt : uploadKind === "short";
       let detectedDurationSec = 0;
       if (!isYoutubeMode && file) {
-        try {
-          const dur = await readDuration(file);
-          if (Number.isFinite(dur) && dur > 0) {
-            detectedDurationSec = Math.round(dur);
-          }
-          if (isShortUpload && dur > 60) {
-            isShortUpload = false;
-          }
-        } catch {
-          // If local file metadata could not be read, try probing the uploaded URL below
-        }
-        if (detectedDurationSec <= 0 && finalVideoUrl) {
+        if (pickedAudioUpload) {
           try {
-            const probed = await Promise.race([
-              probeDirectVideoDuration(finalVideoUrl),
-              new Promise<number>(resolve => window.setTimeout(() => resolve(0), 4000))
-            ]);
-            if (Number.isFinite(probed) && probed > 0) {
-              detectedDurationSec = Math.round(probed);
+            const dur = await readAudioFileDuration(file);
+            if (Number.isFinite(dur) && dur > 0) {
+              detectedDurationSec = Math.round(dur);
             }
           } catch {
-            // Optional fallback; continue publishing cleanly
+            // Optional duration metadata
+          }
+        } else {
+          try {
+            const dur = await readDuration(file);
+            if (Number.isFinite(dur) && dur > 0) {
+              detectedDurationSec = Math.round(dur);
+            }
+            if (isShortUpload && dur > 60) {
+              isShortUpload = false;
+            }
+          } catch {
+            // If local file metadata could not be read, try probing the uploaded URL below
+          }
+          if (detectedDurationSec <= 0 && finalVideoUrl) {
+            try {
+              const probed = await Promise.race([
+                probeDirectVideoDuration(finalVideoUrl),
+                new Promise<number>(resolve => window.setTimeout(() => resolve(0), 4000))
+              ]);
+              if (Number.isFinite(probed) && probed > 0) {
+                detectedDurationSec = Math.round(probed);
+              }
+            } catch {
+              // Optional fallback; continue publishing cleanly
+            }
           }
         }
       } else {
@@ -4363,13 +4412,26 @@ export default function App() {
     return true;
   };
 
-  const playVideo = async (video: Video, source?: TrafficSource, opts?: { skipHistory?: boolean }) => {
+  const playVideo = async (
+    video: Video,
+    source?: TrafficSource,
+    opts?: { skipHistory?: boolean; queue?: Video[]; keepMini?: boolean }
+  ) => {
     if (!opts?.skipHistory && (!playing || playing.id !== video.id || miniPlayer)) {
       captureNavSnapshot();
       pushNavState("video");
     }
+    if (playing && playing.id !== video.id) {
+      playHistoryIdsRef.current = [playing.id, ...playHistoryIdsRef.current.filter(id => id !== playing.id)].slice(0, 30);
+    }
+    if (opts?.queue && opts.queue.length > 0) {
+      setPlaybackQueue(opts.queue.filter(v => !v.is_short));
+    }
+    if (isAudioUrl(video.video_url)) {
+      setAudioMode(true);
+    }
     setPlaying(video);
-    setMiniPlayer(false);
+    if (!opts?.keepMini) setMiniPlayer(false);
     setShortsOpen(false);
     setShowComments(false);
     setShowUpload(false);
@@ -4381,7 +4443,9 @@ export default function App() {
     setWatchMoreOpen(false);
     resetActions();
     setMessage("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!opts?.keepMini) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
 
     setAiOpen(false);
     setAiNote("");
@@ -4411,7 +4475,8 @@ export default function App() {
       pushNavState("channel");
     }
     setSelectedChannel({ id: v.user_id, name: channelNameOf(v) });
-    setPlaying(null);
+    // Keep playing media alive in the persistent Mini Player when visiting a channel
+    if (playing) setMiniPlayer(true);
     setShortsOpen(false);
     setShowComments(false);
     setShowUpload(false);
@@ -4477,7 +4542,7 @@ export default function App() {
 
   const openVideo = (video: Video, source?: Video[]) => {
     if (video.is_short) openShorts(video, source);
-    else playVideo(video);
+    else playVideo(video, undefined, source && source.length > 0 ? { queue: source } : undefined);
   };
 
   const closeShorts = () => {
@@ -5113,7 +5178,12 @@ export default function App() {
       pushNavState("profile");
     }
     setActive(tab);
-    setPlaying(null);
+    if (tab === "Shorts") {
+      setPlaying(null);
+      setMiniPlayer(false);
+    } else if (playing) {
+      setMiniPlayer(true);
+    }
     setShortsOpen(false);
     setShowComments(false);
     setShowUpload(false);
@@ -5281,6 +5351,47 @@ export default function App() {
   const relatedVideos = playing
     ? videos.filter(v => v.id !== playing.id && !v.is_short && isPublishedPublic(v))
     : [];
+
+  const activeQueue = playing
+    ? (playbackQueue.length > 0 && playbackQueue.some(v => v.id === playing.id)
+        ? playbackQueue
+        : [playing, ...relatedVideos])
+    : [];
+  const activeQueueIndex = playing ? activeQueue.findIndex(v => v.id === playing.id) : -1;
+  const hasNextTrack =
+    activeQueue.length > 1 || (activeQueue.length === 1 && repeatMode === "all");
+  const hasPrevTrack =
+    activeQueue.length > 1 || playHistoryIdsRef.current.length > 0 || repeatMode === "all";
+
+  const playNextTrack = (fromEnded = false) => {
+    if (!playing || activeQueue.length === 0) return;
+    if (fromEnded && repeatMode === "off" && !autoplayNext) return;
+    const nextIdx = getNextQueueIndex(activeQueue.length, activeQueueIndex, repeatMode, shuffle);
+    if (nextIdx < 0) return;
+    const nextTrack = activeQueue[nextIdx];
+    if (!nextTrack) return;
+    void playVideo(nextTrack, undefined, {
+      skipHistory: true,
+      keepMini: miniPlayer
+    });
+  };
+
+  const playPrevTrack = () => {
+    if (!playing || activeQueue.length === 0) return;
+    // Prefer real previously played track (great when Shuffle is enabled)
+    while (playHistoryIdsRef.current.length > 0) {
+      const prevId = playHistoryIdsRef.current.shift();
+      const found = videos.find(v => v.id === prevId && !v.is_short);
+      if (found && found.id !== playing.id) {
+        void playVideo(found, undefined, { skipHistory: true, keepMini: miniPlayer });
+        return;
+      }
+    }
+    const prevIdx = getPrevQueueIndex(activeQueue.length, activeQueueIndex, repeatMode);
+    if (prevIdx >= 0 && activeQueue[prevIdx]) {
+      void playVideo(activeQueue[prevIdx], undefined, { skipHistory: true, keepMini: miniPlayer });
+    }
+  };
 
   const getShortsSlice = (shelfIdx: number, maxCount = 6) => {
     if (!shortsF.length) return [];
@@ -7857,14 +7968,14 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Video Format Switcher: Long Video (16:9) vs Shorts (9:16) */}
+                {/* Video / Audio Format Switcher: Long Video (16:9) vs Shorts (9:16) vs Audio (MP3) */}
                 <div
                   role="tablist"
-                  aria-label="Video format"
+                  aria-label="Upload format"
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: 8,
+                    gridTemplateColumns: "1fr 1fr 1fr",
+                    gap: 6,
                     marginBottom: 10,
                     background: "#F5F3FF",
                     padding: 4,
@@ -7875,29 +7986,29 @@ export default function App() {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={uploadKind !== "short"}
+                    aria-selected={uploadKind === "long"}
                     disabled={busy}
                     onClick={() => setUploadKind("long")}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      gap: 6,
-                      padding: "9px 10px",
+                      gap: 4,
+                      padding: "9px 6px",
                       borderRadius: 9,
-                      fontSize: 12.5,
+                      fontSize: 11.5,
                       fontWeight: 700,
                       border: 0,
                       cursor: "pointer",
-                      background: uploadKind !== "short" ? "linear-gradient(90deg, #7C3AED 0%, #6366F1 100%)" : "transparent",
-                      color: uploadKind !== "short" ? "#fff" : "#a1a1aa",
+                      background: uploadKind === "long" ? "linear-gradient(90deg, #7C3AED 0%, #6366F1 100%)" : "transparent",
+                      color: uploadKind === "long" ? "#fff" : "#5B21B6",
                       transition: "all 0.2s ease"
                     }}
                   >
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="2" y="5" width="20" height="14" rx="2.5" />
                     </svg>
-                    Long Video (16:9)
+                    Video
                   </button>
                   <button
                     type="button"
@@ -7909,22 +8020,52 @@ export default function App() {
                       display: "inline-flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      gap: 6,
-                      padding: "9px 10px",
+                      gap: 4,
+                      padding: "9px 6px",
                       borderRadius: 9,
-                      fontSize: 12.5,
+                      fontSize: 11.5,
                       fontWeight: 700,
                       border: 0,
                       cursor: "pointer",
                       background: uploadKind === "short" ? "linear-gradient(90deg, #7C3AED 0%, #6366F1 100%)" : "transparent",
-                      color: uploadKind === "short" ? "#fff" : "#a1a1aa",
+                      color: uploadKind === "short" ? "#fff" : "#5B21B6",
                       transition: "all 0.2s ease"
                     }}
                   >
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="6" y="2" width="12" height="20" rx="2.5" />
                     </svg>
-                    Shorts (9:16)
+                    Shorts
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={uploadKind === "audio"}
+                    disabled={busy}
+                    onClick={() => {
+                      setUploadKind("audio");
+                      setUploadSource("file");
+                      setUploadCategory(prev => (prev === "Comedy" ? "Music" : prev));
+                      setUploadMsg("");
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 4,
+                      padding: "9px 6px",
+                      borderRadius: 9,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      border: 0,
+                      cursor: "pointer",
+                      background: uploadKind === "audio" ? "linear-gradient(90deg, #7C3AED 0%, #6366F1 100%)" : "transparent",
+                      color: uploadKind === "audio" ? "#fff" : "#5B21B6",
+                      transition: "all 0.2s ease"
+                    }}
+                  >
+                    <span aria-hidden="true">🎧</span>
+                    Audio (MP3)
                   </button>
                 </div>
 
@@ -8331,18 +8472,26 @@ export default function App() {
                 ) : (
                   <div style={{ marginBottom: 14 }}>
                     <label style={{ display: "block", fontSize: 13, color: "#4C1D95", fontWeight: 600, marginBottom: 6 }}>
-                      Video File (MP4 / WebM / MOV, max 20 MB)
+                      {uploadKind === "audio"
+                        ? "Audio File (MP3 / M4A / WAV / OGG, max 20 MB)"
+                        : "Video / Audio File (MP4 / WebM / MOV / MP3, max 20 MB)"}
                     </label>
                     <input
                       ref={fileRef}
                       type="file"
-                      accept="video/*"
+                      accept={
+                        uploadKind === "audio"
+                          ? "audio/*,.mp3,.m4a,.wav,.ogg,.aac,.opus"
+                          : "video/*,audio/*,.mp3,.m4a,.wav,.ogg"
+                      }
                       disabled={busy}
                       style={{ width: "100%", color: "#0F0F0F", fontSize: 13 }}
                       onChange={e => onPickVideo(e.target.files?.[0] || null)}
                     />
                     <p style={{ color: "#6B7280", fontSize: 11.5, margin: "6px 0 0" }}>
-                      A thumbnail is automatically captured at 1.0s. Tap &quot;Change Thumbnail&quot; above to pick a custom cover.
+                      {uploadKind === "audio"
+                        ? "Supports background & lock-screen audio playback. Tap \"Change Thumbnail\" above to add cover art."
+                        : "A thumbnail is automatically captured at 1.0s for videos. Tap \"Change Thumbnail\" above to pick a custom cover."}
                     </p>
                     {file && (
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
@@ -8660,6 +8809,7 @@ export default function App() {
               <YTVideoPlayer
                 key={playing.id}
                 ref={playerRef}
+                videoId={playing.id}
                 src={playing.video_url}
                 poster={playing.thumbnail_url || undefined}
                 title={playing.title}
@@ -8668,6 +8818,16 @@ export default function App() {
                 autoPlay
                 autoplayNext={autoplayNext}
                 onToggleAutoplay={() => setAutoplayNext(a => !a)}
+                audioOnly={audioMode || isAudioUrl(playing.video_url)}
+                onToggleAudioOnly={() => setAudioMode(prev => !prev)}
+                repeatMode={repeatMode}
+                onCycleRepeat={() => setRepeatMode(prev => nextRepeatMode(prev))}
+                shuffle={shuffle}
+                onToggleShuffle={() => setShuffle(prev => !prev)}
+                hasNext={hasNextTrack}
+                hasPrev={hasPrevTrack}
+                onNext={() => playNextTrack(false)}
+                onPrev={playPrevTrack}
                 minimized={miniPlayer}
                 onMinimize={() => setMiniPlayer(true)}
                 onExpand={() => {
@@ -8676,21 +8836,20 @@ export default function App() {
                   setShowUpload(false);
                   setShowAuth(false);
                   setShowPlaylists(false);
+                  setShowYouTab(false);
                   window.scrollTo(0, 0);
                 }}
                 onClose={() => {
                   const wasMini = miniPlayer;
                   setPlaying(null);
                   setMiniPlayer(false);
+                  setPlaybackQueue([]);
+                  playHistoryIdsRef.current = [];
                   if (!wasMini) restoreNavSnapshot();
                 }}
                 onSave={loadPlaylists}
                 onReport={openReport}
-                onEnded={() => {
-                  if (autoplayNext && relatedVideos.length > 0) {
-                    playVideo(relatedVideos[0], undefined, { skipHistory: true });
-                  }
-                }}
+                onEnded={() => playNextTrack(true)}
               />
               </div>
 
@@ -9091,7 +9250,70 @@ export default function App() {
                         ) : plVideos.length === 0 ? (
                           <p style={{ color: "#aaa", fontSize: 13 }}>इस playlist में अभी कोई वीडियो नहीं है।</p>
                         ) : (
-                          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                          <>
+                            <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                style={{
+                                  ...button,
+                                  margin: 0,
+                                  padding: "8px 16px",
+                                  background: "linear-gradient(135deg, #7C3AED, #4F46E5)",
+                                  borderRadius: 20,
+                                  fontWeight: 700,
+                                  fontSize: 13
+                                }}
+                                onClick={() => {
+                                  const playable = plVideos.filter(x => !x.is_short);
+                                  if (playable.length === 0) return;
+                                  setShuffle(false);
+                                  setShowPlaylists(false);
+                                  void playVideo(playable[0], undefined, { queue: playable });
+                                }}
+                              >
+                                ▶ Play All
+                              </button>
+                              <button
+                                type="button"
+                                style={{
+                                  ...button,
+                                  margin: 0,
+                                  padding: "8px 16px",
+                                  background: "#EDE9FE",
+                                  color: "#4C1D95",
+                                  borderRadius: 20,
+                                  fontWeight: 700,
+                                  fontSize: 13
+                                }}
+                                onClick={() => {
+                                  const playable = plVideos.filter(x => !x.is_short);
+                                  if (playable.length === 0) return;
+                                  const startIdx = Math.floor(Math.random() * playable.length);
+                                  setShuffle(true);
+                                  setShowPlaylists(false);
+                                  void playVideo(playable[startIdx], undefined, { queue: playable });
+                                }}
+                              >
+                                🔀 Shuffle
+                              </button>
+                              <button
+                                type="button"
+                                style={{
+                                  ...button,
+                                  margin: 0,
+                                  padding: "8px 14px",
+                                  background: repeatMode !== "off" ? "#DDD6FE" : "#F5F3FF",
+                                  color: "#4C1D95",
+                                  borderRadius: 20,
+                                  fontWeight: 600,
+                                  fontSize: 12.5
+                                }}
+                                onClick={() => setRepeatMode(prev => nextRepeatMode(prev))}
+                              >
+                                {repeatMode === "one" ? "🔂 Repeat: One" : repeatMode === "all" ? "🔁 Repeat: All" : "🔁 Repeat: Off"}
+                              </button>
+                            </div>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                             {plVideos.map(v => (
                               <div
                                 key={v.id}
@@ -9114,10 +9336,11 @@ export default function App() {
                                   }}
                                 >
                                   <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                    {isAudioUrl(v.video_url) ? "🎧 " : ""}
                                     {v.title}
                                   </div>
-                                  <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 2 }}>
-                                    {v.is_short ? "Short" : "Video"} · {fmtCount(v.views, "view", "views")}
+                                  <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
+                                    {isAudioUrl(v.video_url) ? "Audio" : v.is_short ? "Short" : "Video"} · {fmtCount(v.views, "view", "views")}
                                   </div>
                                 </div>
                                 <button
@@ -9130,6 +9353,7 @@ export default function App() {
                               </div>
                             ))}
                           </div>
+                          </>
                         )}
 
                         <button
@@ -10268,7 +10492,7 @@ export default function App() {
         />
       )}
 
-      {showYouTab && userId && !selectedChannel && !playing && !shortsOpen && !showUpload && !showAuth && !showPlaylists && (
+      {showYouTab && userId && !selectedChannel && !(playing && !miniPlayer) && !shortsOpen && !showUpload && !showAuth && !showPlaylists && (
         <div style={{ position: "fixed", inset: 0, bottom: 56, zIndex: 25, overflowY: "auto", background: "#FFFFFF" }}>
           <YouProfileTab
             userId={userId}
