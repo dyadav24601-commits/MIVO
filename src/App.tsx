@@ -1643,7 +1643,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             right: 0,
             zIndex: 8,
             display: "flex",
-            alignItems: "center",
+            alignItems: "flex-start",
             justifyContent: "space-between",
             padding: "calc(10px + env(safe-area-inset-top, 0px)) 12px 0",
             pointerEvents: "none"
@@ -1655,6 +1655,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             aria-label="Close shorts"
             style={{
               pointerEvents: "auto",
+              marginTop: 46,
               width: 36,
               height: 36,
               borderRadius: "50%",
