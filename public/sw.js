@@ -1,10 +1,10 @@
-const CACHE_NAME = "mivo-static-v61";
+const CACHE_NAME = "mivo-static-v62";
 const CORE_ASSETS = [
   "/",
   "/index.html",
-  "/manifest.json?v=5",
-  "/icon-192.png?v=2",
-  "/icon-512.png?v=2",
+  "/manifest.json?v=6",
+  "/icon-192.png?v=3",
+  "/icon-512.png?v=3",
   "/apple-touch-icon.png?v=2",
   "/favicon.svg?v=2",
   "/favicon.ico?v=2"

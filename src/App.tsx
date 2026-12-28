@@ -1919,20 +1919,9 @@ export default function App() {
   const [loading, setLoading] = useState(
     () => !(typeof navigator !== "undefined" && navigator.onLine === false) && (initialCachedRef.current?.length ?? 0) === 0
   );
-  const [splashMounted, setSplashMounted] = useState(true);
-  const [splashVisible, setSplashVisible] = useState(true);
   const retryTimerRef = useRef<number | null>(null);
   const videosCountRef = useRef(initialCachedRef.current.length);
   videosCountRef.current = videos.length;
-
-  useEffect(() => {
-    const fadeTimer = window.setTimeout(() => setSplashVisible(false), 180);
-    const hideTimer = window.setTimeout(() => setSplashMounted(false), 400);
-    return () => {
-      window.clearTimeout(fadeTimer);
-      window.clearTimeout(hideTimer);
-    };
-  }, []);
 
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState("");
@@ -6160,43 +6149,15 @@ export default function App() {
           pointerEvents: "none"
         }}
       />
-      {splashMounted && (
-        <div
-          aria-hidden={!splashVisible}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "#ffffff",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9999,
-            opacity: splashVisible ? 1 : 0,
-            transition: "opacity 0.18s ease",
-            pointerEvents: splashVisible ? "auto" : "none"
-          }}
-        >
-          <img
-            src="/icon-192.png?v=2"
-            width={76}
-            height={76}
-            alt="MIVO"
-            style={{
-              width: 76,
-              height: 76,
-              borderRadius: 19,
-              display: "block"
-            }}
-          />
-        </div>
-      )}
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }
         html {
           width: 100%;
-          max-width: 100vw;
+          max-width: 100%;
           overflow-x: hidden;
           overflow-y: auto;
+          position: relative;
+          overscroll-behavior-x: none;
           -webkit-overflow-scrolling: touch;
           -webkit-text-size-adjust: 100%;
           text-size-adjust: 100%;
@@ -6208,9 +6169,11 @@ export default function App() {
         }
         body {
           width: 100%;
-          max-width: 100vw;
+          max-width: 100%;
           overflow-x: hidden;
           overflow-y: visible;
+          position: relative;
+          overscroll-behavior-x: none;
           -webkit-overflow-scrolling: touch;
           -webkit-text-size-adjust: 100%;
           text-size-adjust: 100%;
@@ -6222,11 +6185,13 @@ export default function App() {
         }
         #root {
           width: 100%;
-          max-width: 100vw;
+          max-width: 100%;
           min-height: 100dvh;
           height: auto;
-          overflow-x: clip;
+          overflow-x: hidden;
           overflow-y: visible;
+          position: relative;
+          overscroll-behavior-x: none;
           margin: 0;
           padding: 0;
           background: #ffffff;
@@ -7716,8 +7681,12 @@ export default function App() {
         }
         /* ===== Smooth Home Scrolling & Watch/Shorts Pull-to-Refresh Guard ===== */
         html {
+          width:100%;
+          max-width:100%;
           overflow-x:hidden;
           overflow-y:auto;
+          position:relative;
+          overscroll-behavior-x:none;
           -webkit-overflow-scrolling:touch;
           -webkit-text-size-adjust:100%;
           text-size-adjust:100%;
@@ -7725,8 +7694,12 @@ export default function App() {
           touch-action:manipulation;
         }
         body {
+          width:100%;
+          max-width:100%;
           overflow-x:hidden;
           overflow-y:visible;
+          position:relative;
+          overscroll-behavior-x:none;
           -webkit-overflow-scrolling:touch;
           -webkit-text-size-adjust:100%;
           text-size-adjust:100%;
@@ -7734,8 +7707,12 @@ export default function App() {
           touch-action:manipulation;
         }
         #root {
-          overflow-x:clip;
+          width:100%;
+          max-width:100%;
+          overflow-x:hidden;
           overflow-y:visible;
+          position:relative;
+          overscroll-behavior-x:none;
           overscroll-behavior-y:auto !important;
         }
         .layout, .main, .feed {
