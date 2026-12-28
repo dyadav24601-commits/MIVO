@@ -1407,8 +1407,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               style={{
                 position: "absolute",
                 left: 12,
-                bottom: 10,
-                zIndex: 6,
+                bottom: 24,
+                zIndex: 8,
                 fontSize: 11.5,
                 fontWeight: 600,
                 color: "rgba(255,255,255,0.95)",
@@ -1427,14 +1427,17 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
             <div
               className="shortbar-track"
               style={{
-                left: 0,
-                right: 0,
-                bottom: 0,
+                left: 12,
+                right: 12,
+                bottom: 12,
                 height: 3.5,
+                borderRadius: 999,
+                overflow: "visible",
+                zIndex: 9,
                 background: "rgba(255,255,255,0.28)"
               }}
             >
-              <div className="shortbar" style={{ width: pct + "%", position: "relative" }}>
+              <div className="shortbar" style={{ width: pct + "%", position: "relative", borderRadius: 999 }}>
                 <span
                   aria-hidden="true"
                   style={{
@@ -1488,16 +1491,16 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 onChange={handleShortSeek}
                 style={{
                   position: "absolute",
-                  left: 0,
-                  right: 0,
+                  left: 12,
+                  right: 12,
                   bottom: 0,
-                  width: "100%",
+                  width: "calc(100% - 24px)",
                   height: 28,
                   margin: 0,
                   opacity: 0,
                   cursor: "pointer",
                   touchAction: "none",
-                  zIndex: 8
+                  zIndex: 10
                 }}
               />
             )}
@@ -6660,12 +6663,12 @@ export default function App() {
           pointer-events:auto;
         }
         .shortbar-track {
-          position:absolute; left:0; right:0; bottom:0;
-          height:2.5px; background:rgba(255,255,255,0.26);
-          z-index:6; pointer-events:none;
+          position:absolute; left:12px; right:12px; bottom:12px;
+          height:3.5px; border-radius:999px; background:rgba(255,255,255,0.26);
+          overflow:visible; z-index:9; pointer-events:none;
         }
         .shortbar {
-          height:100%; background:#7C3AED;
+          height:100%; background:#7C3AED; border-radius:999px;
         }
         .sheet {
           position:fixed; left:0; right:0; bottom:0;
@@ -6842,7 +6845,7 @@ export default function App() {
           100% { transform:translate(-50%,-50%) scale(1.22); opacity:0; }
         }
         .rail {
-          position:absolute; right:10px; bottom:24px;
+          position:absolute; right:10px; bottom:44px;
           display:flex; flex-direction:column;
           align-items:center; gap:14px; z-index:4;
           pointer-events:none;
@@ -6856,7 +6859,7 @@ export default function App() {
         }
         .rail-ico.active { background:transparent; color:#a78bfa; }
         .shortinfo {
-          position:absolute; left:12px; right:0; bottom:24px;
+          position:absolute; left:12px; right:0; bottom:44px;
           padding-right:64px;
           z-index:4; pointer-events:none;
           text-shadow:0 1px 4px rgba(0,0,0,.95);
@@ -6865,12 +6868,12 @@ export default function App() {
           .rail {
             flex-direction:row;
             right:12px;
-            bottom:22px;
+            bottom:42px;
             gap:10px;
           }
           .rail button { min-width:38px; font-size:9.5px; }
           .rail-ico { width:30px; height:30px; }
-          .shortinfo { padding-right:250px; bottom:22px; }
+          .shortinfo { padding-right:250px; bottom:42px; }
         }
         .short-ch-row {
           display:flex; align-items:center; gap:8px;
