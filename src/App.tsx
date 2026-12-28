@@ -6172,19 +6172,19 @@ export default function App() {
             justifyContent: "center",
             zIndex: 9999,
             opacity: splashVisible ? 1 : 0,
-            transition: "opacity 0.2s ease",
+            transition: "opacity 0.18s ease",
             pointerEvents: splashVisible ? "auto" : "none"
           }}
         >
           <img
             src="/icon-192.png?v=2"
-            width={88}
-            height={88}
+            width={76}
+            height={76}
             alt="MIVO"
             style={{
-              width: 88,
-              height: 88,
-              borderRadius: 22,
+              width: 76,
+              height: 76,
+              borderRadius: 19,
               display: "block"
             }}
           />
@@ -6195,10 +6195,12 @@ export default function App() {
         html {
           width: 100%;
           max-width: 100vw;
-          overflow-x: clip;
+          overflow-x: hidden;
           overflow-y: auto;
           -webkit-overflow-scrolling: touch;
-          touch-action: auto;
+          -webkit-text-size-adjust: 100%;
+          text-size-adjust: 100%;
+          touch-action: manipulation;
           margin: 0;
           padding: 0;
           background: #ffffff;
@@ -6207,10 +6209,12 @@ export default function App() {
         body {
           width: 100%;
           max-width: 100vw;
-          overflow-x: clip;
+          overflow-x: hidden;
           overflow-y: visible;
           -webkit-overflow-scrolling: touch;
-          touch-action: auto;
+          -webkit-text-size-adjust: 100%;
+          text-size-adjust: 100%;
+          touch-action: manipulation;
           margin: 0;
           padding: 0;
           background: #ffffff;
@@ -7712,18 +7716,22 @@ export default function App() {
         }
         /* ===== Smooth Home Scrolling & Watch/Shorts Pull-to-Refresh Guard ===== */
         html {
-          overflow-x:clip;
+          overflow-x:hidden;
           overflow-y:auto;
           -webkit-overflow-scrolling:touch;
+          -webkit-text-size-adjust:100%;
+          text-size-adjust:100%;
           overscroll-behavior-y:auto !important;
-          touch-action:auto;
+          touch-action:manipulation;
         }
         body {
-          overflow-x:clip;
+          overflow-x:hidden;
           overflow-y:visible;
           -webkit-overflow-scrolling:touch;
+          -webkit-text-size-adjust:100%;
+          text-size-adjust:100%;
           overscroll-behavior-y:auto !important;
-          touch-action:auto;
+          touch-action:manipulation;
         }
         #root {
           overflow-x:clip;
