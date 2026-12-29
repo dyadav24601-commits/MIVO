@@ -19,6 +19,20 @@ function loadCache(): Record<string, number> {
 
 const cache: Record<string, number> = typeof window !== "undefined" ? loadCache() : {};
 
+/**
+ * Shared classification rule so Profile Dashboard and Public Channel
+ * always agree on uploaded Videos vs Shorts counts.
+ */
+export function isEffectiveShortVideo(
+  v: { id: string; is_short: boolean; video_url: string; duration?: number | null },
+  ytId?: string | null
+): boolean {
+  if (!v.is_short) return false;
+  const knownDur = Number(v.duration || 0) > 0 ? Number(v.duration) : getCachedDuration(v.id, ytId);
+  if (typeof knownDur === "number" && knownDur > 60) return false;
+  return true;
+}
+
 function flushCache() {
   try {
     localStorage.setItem(DURATION_CACHE_KEY, JSON.stringify(cache));

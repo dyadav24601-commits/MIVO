@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { supabase, fetchChannelSubCount } from "../lib/supabase";
 import type { ChannelVideo } from "./ChannelProfile";
 import { MicIcon } from "./VoiceSearchModal";
 import { SmartCardThumb } from "./VideoThumbFallback";
 import { isOwnerEmail } from "../lib/ownerAnalytics";
+import { extractYouTubeVideoId } from "../lib/youtube";
+import { isEffectiveShortVideo } from "../lib/durations";
 
 type Props = {
   userId: string;
@@ -34,6 +36,7 @@ type Props = {
   onDeleteVideo?: (v: ChannelVideo) => void;
   onTurnOffIncognito: () => void;
   subscriberCount?: number;
+  onSubCountChange?: (count: number) => void;
   onOpenMonetization?: () => void;
   onOpenOwnerDashboard?: () => void;
   canInstallApp?: boolean;
@@ -55,12 +58,14 @@ function VideoThumb({
   video,
   alt,
   aspectRatio = "16 / 9",
-  compact = false
+  compact = false,
+  eager = true
 }: {
   video: ChannelVideo;
   alt: string;
   aspectRatio?: string;
   compact?: boolean;
+  eager?: boolean;
 }) {
   return (
     <SmartCardThumb
@@ -71,6 +76,7 @@ function VideoThumb({
       title={alt || video.title}
       aspectRatio={aspectRatio}
       compact={compact}
+      eager={eager}
     />
   );
 }
@@ -123,6 +129,7 @@ export default function YouProfileTab({
   onDeleteVideo,
   onTurnOffIncognito,
   subscriberCount = 0,
+  onSubCountChange,
   onOpenMonetization,
   onOpenOwnerDashboard,
   canInstallApp = false,
@@ -133,11 +140,42 @@ export default function YouProfileTab({
   onBackfillThumbnails
 }: Props) {
   const [likedIds, setLikedIds] = useState<string[]>([]);
+  const [liveSubCount, setLiveSubCount] = useState(Math.max(0, Math.floor(subscriberCount || 0)));
   const [showLikedShortsList, setShowLikedShortsList] = useState(false);
   const [activeTab, setActiveTab] = useState<"videos" | "shorts" | "history" | "saved">("videos");
   const [backfillBusy, setBackfillBusy] = useState(false);
   const [backfillStatus, setBackfillStatus] = useState("");
   const [menuVideo, setMenuVideo] = useState<ChannelVideo | null>(null);
+
+  useEffect(() => {
+    setLiveSubCount(Math.max(0, Math.floor(subscriberCount || 0)));
+  }, [subscriberCount]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    const syncSubs = async () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      const res = await fetchChannelSubCount(userId);
+      if (!cancelled && res.ok) {
+        const clean = Math.max(0, res.count);
+        setLiveSubCount(clean);
+        onSubCountChange?.(clean);
+      }
+    };
+    void syncSubs();
+    const onFocusOrOnline = () => {
+      if (document.visibilityState === "hidden") return;
+      void syncSubs();
+    };
+    window.addEventListener("online", onFocusOrOnline);
+    document.addEventListener("visibilitychange", onFocusOrOnline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", onFocusOrOnline);
+      document.removeEventListener("visibilitychange", onFocusOrOnline);
+    };
+  }, [userId, onSubCountChange]);
 
   useEffect(() => {
     if (!menuVideo) return;
@@ -200,8 +238,8 @@ export default function YouProfileTab({
     .filter((v): v is ChannelVideo => Boolean(v));
 
   const myUploads = videos.filter(v => v.user_id === userId);
-  const myLongVideos = myUploads.filter(v => !v.is_short);
-  const myShortVideos = myUploads.filter(v => v.is_short);
+  const myLongVideos = myUploads.filter(v => !isEffectiveShortVideo(v, extractYouTubeVideoId(v.video_url)));
+  const myShortVideos = myUploads.filter(v => isEffectiveShortVideo(v, extractYouTubeVideoId(v.video_url)));
 
   const fmtDur = (raw?: number | null) => {
     const s = Math.round(Number(raw || 0));
@@ -221,7 +259,7 @@ export default function YouProfileTab({
     }
   };
 
-  const safeSubs = Math.max(0, Math.floor(subscriberCount || 0));
+  const safeSubs = Math.max(0, Math.floor(liveSubCount || 0));
   const levelLabel = safeSubs >= 100 ? "Level 2 • Partner Ready" : `Level 1 • ${fmt(safeSubs)}/100 Subs`;
   const displayHandle = handle.startsWith("@") ? handle : `@${handle}`;
 
@@ -377,17 +415,22 @@ export default function YouProfileTab({
         </div>
       )}
 
-      {/* 1. Privacy-Safe Profile Header (no plain-text email!) */}
+      {/* 1. Privacy-Safe Profile Header (no plain-text email!) — tap avatar/name to open Public Channel */}
       <div style={{ padding: "20px 16px 14px", display: "flex", alignItems: "center", gap: 16 }}>
-        <div
+        <button
+          type="button"
+          onClick={onViewChannel}
+          aria-label={`Open ${displayName} public channel`}
           style={{
             width: 76,
             height: 76,
             borderRadius: "50%",
             padding: 3,
+            border: 0,
             background: "linear-gradient(135deg, #7C3AED 0%, #6366F1 60%, #A855F7 100%)",
             boxShadow: "0 0 20px rgba(124, 58, 237, 0.25)",
-            flex: "none"
+            flex: "none",
+            cursor: "pointer"
           }}
         >
           {avatarUrl ? (
@@ -395,6 +438,7 @@ export default function YouProfileTab({
               src={avatarUrl}
               alt={displayName}
               referrerPolicy="no-referrer"
+              onError={e => { e.currentTarget.style.display = "none"; }}
               style={{
                 width: "100%",
                 height: "100%",
@@ -424,9 +468,20 @@ export default function YouProfileTab({
               {cleanInitial(displayName)}
             </div>
           )}
-        </div>
+        </button>
 
-        <div style={{ minWidth: 0, flex: 1 }}>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onViewChannel}
+          onKeyDown={e => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onViewChannel();
+            }
+          }}
+          style={{ minWidth: 0, flex: 1, cursor: "pointer" }}
+        >
           <h1
             style={{
               margin: 0,
@@ -869,7 +924,7 @@ export default function YouProfileTab({
                       aspectRatio: "9 / 16",
                       borderRadius: 12,
                       overflow: "hidden",
-                      background: "#1E1B4B",
+                      background: "#F5F3FF",
                       border: "1px solid #EDE9FE",
                       cursor: "pointer"
                     }}

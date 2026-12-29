@@ -6,7 +6,8 @@ import {
   getCachedDuration,
   saveCachedDuration,
   fetchYouTubeDuration,
-  persistDurationToSupabase
+  persistDurationToSupabase,
+  isEffectiveShortVideo
 } from "../lib/durations";
 import type { CommunityPost } from "./CommunityPostModal";
 import SubscriptionBellButton from "./SubscriptionBellButton";
@@ -43,6 +44,8 @@ type Props = {
   videos: ChannelVideo[];
   isOwner: boolean;
   currentUserId: string | null;
+  subscriberCount?: number;
+  onSubCountChange?: (count: number) => void;
   userEmail?: string;
   historyIds?: string[];
   watchLaterIds?: string[];
@@ -126,6 +129,8 @@ function ChannelVideoCard({
           thumbnailUrl={video.thumbnail_url}
           ownerUserId={video.user_id}
           title={video.title}
+          aspectRatio="16 / 9"
+          eager={true}
           onDuration={d => {
             if (d > 0) {
               const secs = Math.round(d);
@@ -225,6 +230,8 @@ export default function ChannelProfile({
   videos,
   isOwner,
   currentUserId,
+  subscriberCount,
+  onSubCountChange,
   historyIds = [],
   watchLaterIds = [],
   initialTab,
@@ -247,7 +254,14 @@ export default function ChannelProfile({
   onRequireLogin
 }: Props) {
   const [tab, setTab] = useState<TabId>(initialTab || "videos");
-  const [subCount, setSubCount] = useState(0);
+  const [subCount, setSubCount] = useState(() =>
+    typeof subscriberCount === "number" && subscriberCount >= 0 ? Math.floor(subscriberCount) : 0
+  );
+  useEffect(() => {
+    if (typeof subscriberCount === "number" && subscriberCount >= 0) {
+      setSubCount(Math.floor(subscriberCount));
+    }
+  }, [subscriberCount]);
   const [subscribed, setSubscribed] = useState(false);
   const [subError, setSubError] = useState("");
   const subBusyRef = useRef(false);
@@ -291,16 +305,8 @@ export default function ChannelProfile({
   }, [currentUserId, channelId, postsRefreshKey]);
 
   const channelVideos = videos.filter(v => v.user_id === channelId);
-  const isEffectiveShort = (v: ChannelVideo) => {
-    if (!v.is_short) return false;
-    const ytId = extractYouTubeVideoId(v.video_url);
-    const dur = Number(v.duration || 0) > 0 ? Number(v.duration) : getCachedDuration(v.id, ytId);
-    if (typeof dur === "number" && dur > 60) return false;
-    return true;
-  };
-
-  const longVideos = channelVideos.filter(v => !isEffectiveShort(v));
-  const shortVideos = channelVideos.filter(v => isEffectiveShort(v));
+  const longVideos = channelVideos.filter(v => !isEffectiveShortVideo(v, extractYouTubeVideoId(v.video_url)));
+  const shortVideos = channelVideos.filter(v => isEffectiveShortVideo(v, extractYouTubeVideoId(v.video_url)));
   const totalViews = channelVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
   const shortsViews = shortVideos.reduce((sum, v) => sum + Number(v.views || 0), 0);
   const totalWatchHours = totalWatchSec / 3600;
@@ -537,7 +543,11 @@ export default function ChannelProfile({
 
     const load = async () => {
       const subRes = await fetchChannelSubCount(channelId);
-      if (!cancelled && subRes.ok) setSubCount(subRes.count);
+      if (!cancelled && subRes.ok) {
+        const clean = Math.max(0, subRes.count);
+        setSubCount(clean);
+        onSubCountChange?.(clean);
+      }
 
       if (currentUserId && currentUserId !== channelId) {
         const { data, error } = await sb
@@ -567,7 +577,7 @@ export default function ChannelProfile({
       document.removeEventListener("visibilitychange", onSync);
       window.clearInterval(timer);
     };
-  }, [channelId, currentUserId]);
+  }, [channelId, currentUserId, onSubCountChange]);
 
   const toggleSub = async () => {
     const sb = supabase;
@@ -613,7 +623,11 @@ export default function ChannelProfile({
 
       // Always sync exact subscriber count via privacy-safe aggregate RPC
       const subRes = await fetchChannelSubCount(channelId);
-      if (subRes.ok) setSubCount(subRes.count);
+      if (subRes.ok) {
+        const clean = Math.max(0, subRes.count);
+        setSubCount(clean);
+        onSubCountChange?.(clean);
+      }
     } catch (err) {
       setSubError(err instanceof Error ? err.message : "Could not update subscription.");
     } finally {
@@ -961,6 +975,8 @@ export default function ChannelProfile({
                     thumbnailUrl={v.thumbnail_url}
                     ownerUserId={v.user_id}
                     title={v.title}
+                    aspectRatio="9 / 16"
+                    eager={true}
                   />
                   {(isOwner && v.user_id === currentUserId || onMoreVideo) && (
                     <button
@@ -1391,7 +1407,7 @@ export default function ChannelProfile({
                       {v.title}
                     </div>
                     <div style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
-                      {isEffectiveShort(v) ? "Short" : "Long video"} · {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"} · {timeAgo(v.created_at)}
+                      {isEffectiveShortVideo(v, extractYouTubeVideoId(v.video_url)) ? "Short" : "Long video"} · {fmt(v.views || 0)} {Number(v.views || 0) === 1 ? "view" : "views"} · {timeAgo(v.created_at)}
                     </div>
                   </div>
                   <button

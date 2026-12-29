@@ -134,15 +134,22 @@ export function SmartCardThumb({
   onDuration?: (dur: number) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [fallbackStep, setFallbackStep] = useState(0);
   const [healedUrl, setHealedUrl] = useState<string | null>(() => getHealedThumbnailUrl(videoId));
   const [healFailed, setHealFailed] = useState(false);
 
-  const isYt = Boolean(extractYouTubeVideoId(videoUrl));
+  const ytId = extractYouTubeVideoId(videoUrl);
+  const isYt = Boolean(ytId);
   const { src: rawThumb, fallback: thumbFallback } = resolveCleanThumbnail(thumbnailUrl, videoUrl);
-  const thumb = rawThumb || healedUrl || null;
+  const ytMqFallback = ytId ? `https://img.youtube.com/vi/${encodeURIComponent(ytId)}/mqdefault.jpg` : null;
+  const candidateSrcs = [rawThumb || healedUrl || null, thumbFallback, ytMqFallback].filter(
+    (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
+  );
+  const activeThumb = candidateSrcs[fallbackStep] || null;
 
   useEffect(() => {
     setFailed(false);
+    setFallbackStep(0);
     setHealFailed(false);
     setHealedUrl(getHealedThumbnailUrl(videoId));
   }, [videoId, videoUrl, thumbnailUrl]);
@@ -152,6 +159,7 @@ export function SmartCardThumb({
     return subscribeThumbnailHealed(videoId, url => {
       setHealedUrl(url);
       setFailed(false);
+      setFallbackStep(0);
       setHealFailed(false);
     });
   }, [videoId]);
@@ -167,49 +175,55 @@ export function SmartCardThumb({
     if (rawThumb && !failed) return;
     if (healedUrl && !failed) return;
     let cancelled = false;
+    // Safety timeout so a stalled video metadata/frame capture never leaves a blank box
+    const timeoutId = window.setTimeout(() => {
+      if (!cancelled) setHealFailed(true);
+    }, 8000);
     void autoHealVideoThumbnail({
       videoId,
       videoUrl,
       ownerUserId,
       seekSeconds: 0.5
     }).then(url => {
+      window.clearTimeout(timeoutId);
       if (cancelled) return;
       if (url) {
         setHealedUrl(url);
         setFailed(false);
+        setFallbackStep(0);
       } else {
         setHealFailed(true);
       }
     });
     return () => {
       cancelled = true;
+      window.clearTimeout(timeoutId);
     };
   }, [videoId, videoUrl, ownerUserId, isYt, isOfflineNow, rawThumb, healedUrl, failed]);
 
-  if (thumb && !failed) {
+  const advanceOrFail = () => {
+    if (fallbackStep + 1 < candidateSrcs.length) {
+      setFallbackStep(s => s + 1);
+    } else {
+      setFailed(true);
+    }
+  };
+
+  if (activeThumb && !failed) {
     return (
       <img
-        src={thumb}
+        key={activeThumb}
+        src={activeThumb}
         alt={title}
         loading={eager ? "eager" : "lazy"}
         decoding={eager ? "sync" : "async"}
         onLoad={e => {
           const nw = e.currentTarget.naturalWidth;
-          if (thumbFallback && (nw === 0 || nw === 120) && e.currentTarget.src !== thumbFallback) {
-            e.currentTarget.src = thumbFallback;
-          } else if ((nw === 0 || nw === 120) && !thumbFallback) {
-            setFailed(true);
-          } else if (nw === 120 && e.currentTarget.src === thumbFallback) {
-            setFailed(true);
+          if (nw === 0 || (isYt && nw === 120)) {
+            advanceOrFail();
           }
         }}
-        onError={e => {
-          if (thumbFallback && e.currentTarget.src !== thumbFallback) {
-            e.currentTarget.src = thumbFallback;
-          } else {
-            setFailed(true);
-          }
-        }}
+        onError={advanceOrFail}
         style={{
           width: "100%",
           height: "100%",

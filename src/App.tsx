@@ -3008,8 +3008,6 @@ export default function App() {
         const meta = u.user_metadata as
           | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; picture?: string; banner_url?: string; website_url?: string; social_links?: { instagram?: string; youtube?: string; twitter?: string } }
           | undefined;
-        const displayName =
-          meta?.full_name || meta?.name || (u.email ? u.email.split("@")[0] : handleOf(u.id));
         setUserId(u.id);
         setUserEmail(u.email ?? "");
         setUserDisplayName(meta?.full_name || meta?.name || "");
@@ -3020,7 +3018,8 @@ export default function App() {
         setUserWebsiteUrl(meta?.website_url || "");
         setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
         setActive("Your Channel");
-        setSelectedChannel({ id: u.id, name: displayName });
+        setSelectedChannel(null);
+        setShowYouTab(true);
         loadMySubCount(u.id);
       }
       setMessage("नया password सेव हो गया! अब आप अपने account में लॉग-इन हैं।");
@@ -3178,7 +3177,6 @@ export default function App() {
         const meta = u.user_metadata as
           | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; picture?: string }
           | undefined;
-        const displayName = meta?.full_name || meta?.name || (u.email ? u.email.split("@")[0] : handleOf(u.id));
         setUserId(u.id);
         setUserEmail(u.email ?? cleanEmail);
         setUserDisplayName(meta?.full_name || meta?.name || "");
@@ -3186,7 +3184,8 @@ export default function App() {
         setUserUsername(meta?.username || "");
         setUserAbout(meta?.about || "");
         setActive("Your Channel");
-        setSelectedChannel({ id: u.id, name: displayName });
+        setSelectedChannel(null);
+        setShowYouTab(true);
         loadMySubCount(u.id);
       }
       setShowAuth(false);
@@ -7139,7 +7138,7 @@ export default function App() {
         .ch-vcard { min-width:0; }
         .ch-vthumb { position:relative; aspect-ratio:16/9; background:#1c1c24; overflow:hidden; cursor:pointer; }
         @media(min-width:701px) { .ch-vthumb { border-radius:12px; } }
-        .ch-vthumb video { width:100%; height:100%; object-fit:cover; display:block; }
+        .ch-vthumb img, .ch-vthumb video { width:100%; height:100%; object-fit:cover; display:block; }
         .ch-vmeta { display:flex; align-items:flex-start; gap:8px; padding:10px 12px 2px; }
         .ch-vtext { flex:1; min-width:0; cursor:pointer; }
         .ch-vtitle {
@@ -9952,6 +9951,8 @@ export default function App() {
                 videos={videos}
                 isOwner={selectedChannel.id === userId}
                 currentUserId={userId}
+                subscriberCount={selectedChannel.id === userId ? mySubCount : undefined}
+                onSubCountChange={selectedChannel.id === userId ? setMySubCount : undefined}
                 userEmail={userEmail}
                 historyIds={history}
                 watchLaterIds={watchLater}
@@ -9966,7 +9967,15 @@ export default function App() {
                 timeAgo={timeAgo}
                 fmtTime={fmtTime}
                 onBack={() => {
-                  if (!restoreNavSnapshot()) setSelectedChannel(null);
+                  const wasOwnChannel = Boolean(userId && selectedChannel.id === userId);
+                  if (!restoreNavSnapshot()) {
+                    setSelectedChannel(null);
+                    if (wasOwnChannel) {
+                      setActive("Your Channel");
+                      setShowYouTab(true);
+                      loadMySubCount(userId);
+                    }
+                  }
                 }}
                 onOpenVideo={v => playVideo(v)}
                 onOpenShort={(v, list) => openShorts(v, list)}
@@ -11282,6 +11291,7 @@ export default function App() {
             channelNameOf={v => channelNameOf(v as Video)}
             fmt={fmt}
             subscriberCount={mySubCount}
+            onSubCountChange={setMySubCount}
             unreadNotifs={unreadNotifsCount}
             onOpenMonetization={openMonetization}
             onOpenOwnerDashboard={isOwnerEmail(userEmail) ? openOwnerDashboard : undefined}
