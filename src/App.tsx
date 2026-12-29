@@ -58,6 +58,7 @@ import {
   subscribeAnyThumbnailHealed,
   subscribeThumbnailHealed
 } from "./lib/thumbnails";
+import { uploadToIdriveS3 } from "./lib/s3Upload";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -3662,71 +3663,20 @@ export default function App() {
     setAnalyticsVideo(v);
   };
 
-  // Upload file to Supabase Storage with real-time XHR progress (falls back cleanly to SDK upload)
-  const uploadToStorageWithProgress = async (
-    bucket: string,
-    path: string,
+  // Upload video/audio/thumbnail directly to IDrive e2 (S3-compatible) with real-time XHR progress
+  const uploadMediaToS3 = async (
+    folder: "long" | "shorts" | "audio" | "thumbnails",
     blob: File,
     contentType: string,
     onProgress: (pct: number) => void
-  ): Promise<{ error: { message: string } | null }> => {
-    const sb = supabase;
-    if (!sb) return { error: { message: "Supabase configured नहीं है।" } };
-    const sbUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/+$/, "");
-    const sbKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
-
-    if (sbUrl && sbKey) {
-      try {
-        const { data: sessionData } = await sb.auth.getSession();
-        const token = sessionData?.session?.access_token;
-        if (token) {
-          const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-          const endpoint = `${sbUrl}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`;
-          const xhrResult = await new Promise<{ ok: boolean; status: number; message: string }>(resolve => {
-            const xhr = new XMLHttpRequest();
-            xhr.open("POST", endpoint, true);
-            xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-            xhr.setRequestHeader("apikey", sbKey);
-            xhr.setRequestHeader("x-upsert", "false");
-            xhr.setRequestHeader("cache-control", "public, max-age=31536000, immutable");
-            xhr.setRequestHeader("Content-Type", contentType);
-            xhr.upload.onprogress = evt => {
-              if (evt.lengthComputable && evt.total > 0) {
-                onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
-              }
-            };
-            xhr.onload = () => {
-              if (xhr.status >= 200 && xhr.status < 300) {
-                onProgress(100);
-                resolve({ ok: true, status: xhr.status, message: "" });
-              } else {
-                let msg = `Upload failed (${xhr.status})`;
-                try {
-                  const parsed = JSON.parse(xhr.responseText);
-                  msg = parsed?.message || parsed?.error || msg;
-                } catch {}
-                resolve({ ok: false, status: xhr.status, message: msg });
-              }
-            };
-            xhr.timeout = 90000;
-            xhr.onerror = () => resolve({ ok: false, status: 0, message: "Network error during upload." });
-            xhr.ontimeout = () => resolve({ ok: false, status: 0, message: "Upload timed out. Please check your internet connection and try again." });
-            xhr.onabort = () => resolve({ ok: false, status: 0, message: "Upload was cancelled or interrupted. Please try again." });
-            xhr.send(blob);
-          });
-          if (xhrResult.ok) return { error: null };
-          return { error: { message: xhrResult.message } };
-        }
-      } catch {
-        // Fall through to standard SDK upload
-      }
-    }
-
-    const { error } = await sb.storage
-      .from(bucket)
-      .upload(path, blob, { contentType, cacheControl: "31536000", upsert: false });
-    if (!error) onProgress(100);
-    return { error: error ? { message: error.message } : null };
+  ): Promise<{ publicUrl: string | null; key: string | null; error: { message: string } | null }> => {
+    return uploadToIdriveS3({
+      folder,
+      file: blob,
+      fileName: blob.name,
+      contentType,
+      onProgress
+    });
   };
 
   const wasRecentlySavedVideo = async (
@@ -3831,9 +3781,6 @@ export default function App() {
           : "Uploading video..."
     );
 
-    let uploadedVideoPath: string | null = null;
-    let uploadedThumbPath: string | null = null;
-
     try {
       // Ensure we have an active, non-expired auth session before writing
       const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
@@ -3852,42 +3799,28 @@ export default function App() {
         finalVideoUrl = getYouTubeWatchUrl(youtubeVideoId, isShortYt);
       } else if (file) {
         const folder = pickedAudioUpload ? "audio" : uploadKind === "short" ? "shorts" : "long";
-        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const videoPath = `${activeUid}/${folder}/${Date.now()}-${safeName}`;
 
         const uploadContentType = pickedAudioUpload
           ? normalizeAudioMimeType(file)
           : file.type || "video/mp4";
 
-        const { error: uploadError } = await uploadToStorageWithProgress(
-          "videos",
-          videoPath,
-          file,
-          uploadContentType,
-          pct => setUploadProgress(Math.max(2, Math.round(pct * 0.78)))
-        );
+        const { publicUrl: uploadedVideoUrl, error: uploadError } =
+          await uploadMediaToS3(
+            folder,
+            file,
+            uploadContentType,
+            pct => setUploadProgress(Math.max(2, Math.round(pct * 0.78)))
+          );
 
-        if (uploadError) {
+        if (uploadError || !uploadedVideoUrl) {
           setUploadProgress(0);
-          const lowerErr = (uploadError.message || "").toLowerCase();
-          const sqlHint =
-            pickedAudioUpload &&
-            (lowerErr.includes("mime") || lowerErr.includes("not supported") || lowerErr.includes("415") || lowerErr.includes("size") || lowerErr.includes("413"))
-              ? " (Supabase SQL Editor mein supabase/allow_audio_uploads.sql ek baar run karein.)"
-              : "";
           setUploadMsg(
             (pickedAudioUpload ? "Audio upload error: " : "Video upload error: ") +
-              uploadError.message +
-              sqlHint
+              (uploadError?.message || "Upload failed.")
           );
           return;
         }
-        uploadedVideoPath = videoPath;
-
-        const { data: videoPublicData } = supabase.storage
-          .from("videos")
-          .getPublicUrl(videoPath);
-        finalVideoUrl = videoPublicData.publicUrl;
+        finalVideoUrl = uploadedVideoUrl;
       }
 
       // Use custom thumbnail/cover if selected; otherwise auto-capture a frame at 1.0s for direct video uploads
@@ -3901,34 +3834,24 @@ export default function App() {
 
       if (thumbToUpload) {
         setUploadMsg(isAutoThumb ? "Uploading auto thumbnail..." : "Uploading thumbnail...");
-        const safeThumbName = thumbToUpload.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const thumbPath = `${activeUid}/thumbnails/${Date.now()}-${safeThumbName}`;
 
-        const { error: thumbError } = await uploadToStorageWithProgress(
-          "videos",
-          thumbPath,
-          thumbToUpload,
-          thumbToUpload.type || "image/jpeg",
-          pct => setUploadProgress((isYoutubeMode ? 55 : 78) + Math.round(pct * (isYoutubeMode ? 0.3 : 0.16)))
-        );
+        const { publicUrl: uploadedThumbUrl, error: thumbError } =
+          await uploadMediaToS3(
+            "thumbnails",
+            thumbToUpload,
+            thumbToUpload.type || "image/jpeg",
+            pct => setUploadProgress((isYoutubeMode ? 55 : 78) + Math.round(pct * (isYoutubeMode ? 0.3 : 0.16)))
+          );
 
-        if (thumbError) {
+        if (thumbError || !uploadedThumbUrl) {
           if (!isAutoThumb) {
-            if (uploadedVideoPath) {
-              await supabase.storage.from("videos").remove([uploadedVideoPath]).catch(() => {});
-            }
             setUploadProgress(0);
-            setUploadMsg("Thumbnail upload error: " + thumbError.message);
+            setUploadMsg("Thumbnail upload error: " + (thumbError?.message || "Upload failed."));
             return;
           }
           // If auto-generated thumbnail upload fails transiently, still publish video
         } else {
-          uploadedThumbPath = thumbPath;
-
-          const { data: thumbPublicData } = supabase.storage
-            .from("videos")
-            .getPublicUrl(thumbPath);
-          thumbnailUrl = thumbPublicData.publicUrl;
+          thumbnailUrl = uploadedThumbUrl;
         }
       }
 
@@ -4063,10 +3986,6 @@ export default function App() {
             return;
           }
         }
-        const toRemove = [uploadedVideoPath, uploadedThumbPath].filter((p): p is string => Boolean(p));
-        if (toRemove.length > 0) {
-          await supabase.storage.from("videos").remove(toRemove).catch(() => {});
-        }
         setUploadProgress(0);
         setUploadMsg("Save error: " + formatPublishError(error));
         return;
@@ -4097,8 +4016,6 @@ export default function App() {
     if (!supabase || !userId) return "Supabase is not configured.";
 
     studioPublishInFlightRef.current = true;
-    let uploadedVideoPath: string | null = null;
-    let uploadedThumbPath: string | null = null;
 
     try {
       const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
@@ -4107,39 +4024,29 @@ export default function App() {
         return "Save error: Your login session expired. Please sign in again and retry.";
       }
 
-      const safeName = payload.videoFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const videoPath = `${activeUid}/shorts/${Date.now()}-${safeName}`;
       onProgress(5, "Uploading Short...");
 
-      const { error: vErr } = await uploadToStorageWithProgress(
-        "videos",
-        videoPath,
+      const { publicUrl: finalVideoUrl, error: vErr } = await uploadMediaToS3(
+        "shorts",
         payload.videoFile,
         payload.videoFile.type || "video/webm",
         pct => onProgress(Math.max(5, Math.round(pct * 0.78)), "Uploading Short...")
       );
-      if (vErr) return "Video upload error: " + vErr.message;
-      uploadedVideoPath = videoPath;
-
-      const { data: pubVideo } = supabase.storage.from("videos").getPublicUrl(videoPath);
-      const finalVideoUrl = pubVideo.publicUrl;
+      if (vErr || !finalVideoUrl) {
+        return "Video upload error: " + (vErr?.message || "Upload failed.");
+      }
 
       let thumbnailUrl: string | null = null;
       if (payload.thumbnailFile) {
         onProgress(80, "Uploading thumbnail...");
-        const safeThumbName = payload.thumbnailFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const thumbPath = `${activeUid}/thumbnails/${Date.now()}-${safeThumbName}`;
-        const { error: tErr } = await uploadToStorageWithProgress(
-          "videos",
-          thumbPath,
+        const { publicUrl: uploadedThumbUrl, error: tErr } = await uploadMediaToS3(
+          "thumbnails",
           payload.thumbnailFile,
           payload.thumbnailFile.type || "image/jpeg",
           pct => onProgress(80 + Math.round(pct * 0.14), "Uploading thumbnail...")
         );
-        if (!tErr) {
-          uploadedThumbPath = thumbPath;
-          const { data: pubThumb } = supabase.storage.from("videos").getPublicUrl(thumbPath);
-          thumbnailUrl = pubThumb.publicUrl;
+        if (!tErr && uploadedThumbUrl) {
+          thumbnailUrl = uploadedThumbUrl;
         }
       }
 
@@ -4190,10 +4097,6 @@ export default function App() {
             await loadVideos();
             return null;
           }
-        }
-        const toRemove = [uploadedVideoPath, uploadedThumbPath].filter((p): p is string => Boolean(p));
-        if (toRemove.length > 0) {
-          await supabase.storage.from("videos").remove(toRemove).catch(() => {});
         }
         return "Save error: " + formatPublishError(error);
       }

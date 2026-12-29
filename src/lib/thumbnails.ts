@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { extractYouTubeVideoId } from "./youtube";
+import { uploadToIdriveS3 } from "./s3Upload";
 
 const DEFAULT_MAX_THUMB_BYTES = 40 * 1024; // 40 KB target for ultra-fast, low-egress thumbnails
 const STORAGE_CACHE_PREFIX = "mivo_auto_thumb_v1_";
@@ -268,53 +269,21 @@ export const captureVideoThumbnailFromUrl = (
 };
 
 async function uploadThumbnailFileToSupabase(
-  ownerUserId: string,
+  _ownerUserId: string,
   videoId: string,
   thumbFile: File
 ): Promise<string | null> {
   const sb = supabase;
   if (!sb) return null;
 
-  const path = `${ownerUserId}/thumbnails/auto-${videoId}-${Date.now()}.jpg`;
-  const sbUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/+$/, "");
-  const sbKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+  const { publicUrl, error } = await uploadToIdriveS3({
+    folder: "thumbnails",
+    file: thumbFile,
+    fileName: `auto-${videoId}-${Date.now()}.jpg`,
+    contentType: "image/jpeg"
+  });
 
-  let uploaded = false;
-  if (sbUrl && sbKey) {
-    try {
-      const { data: sessionData } = await sb.auth.getSession();
-      const token = sessionData?.session?.access_token;
-      if (token) {
-        uploaded = await new Promise<boolean>(resolve => {
-          const xhr = new XMLHttpRequest();
-          xhr.open("POST", `${sbUrl}/storage/v1/object/videos/${path.split("/").map(encodeURIComponent).join("/")}`, true);
-          xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-          xhr.setRequestHeader("apikey", sbKey);
-          xhr.setRequestHeader("x-upsert", "true");
-          xhr.setRequestHeader("cache-control", "public, max-age=31536000, immutable");
-          xhr.setRequestHeader("Content-Type", "image/jpeg");
-          xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-          xhr.onerror = () => resolve(false);
-          xhr.send(thumbFile);
-        });
-      }
-    } catch {
-      uploaded = false;
-    }
-  }
-
-  if (!uploaded) {
-    const { error } = await sb.storage.from("videos").upload(path, thumbFile, {
-      contentType: "image/jpeg",
-      cacheControl: "31536000",
-      upsert: true
-    });
-    if (error) return null;
-  }
-
-  const { data: pub } = sb.storage.from("videos").getPublicUrl(path);
-  const publicUrl = pub?.publicUrl;
-  if (!publicUrl) return null;
+  if (error || !publicUrl) return null;
 
   const { error: dbErr } = await sb
     .from("videos")
@@ -336,8 +305,8 @@ async function uploadThumbnailFileToSupabase(
  * One-time auto-heal for existing direct videos/Shorts missing `thumbnail_url`.
  * - Deduplicates per `videoId` and serializes remote probes (max 1 at a time).
  * - Compresses frame to JPEG (< 40 KB).
- * - When the logged-in user owns the video, uploads permanently to Supabase Storage
- *   with `Cache-Control: public, max-age=31536000, immutable` and updates `videos.thumbnail_url`.
+ * - When the logged-in user owns the video, uploads permanently to IDrive e2 S3
+ *   with `ACL: "public-read"` and updates `videos.thumbnail_url`.
  * - Otherwise caches the lightweight JPEG in-memory for the current session so the real
  *   thumbnail shows immediately with zero RLS errors or repeated downloads.
  */
