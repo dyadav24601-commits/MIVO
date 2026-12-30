@@ -1,7 +1,7 @@
 // Browser-side helper for uploading videos, Shorts, audio, and thumbnails of any size
 // directly to IDrive e2 (S3-compatible) via authenticated presigned URLs from /api/s3-upload.
-// Uses fast single PUT for smaller files and chunked S3 Multipart Upload (with per-chunk
-// retry and real-time byte-level progress) for large files (> 16 MB).
+// Uses fast single PUT for files under 100 MB and chunked S3 Multipart Upload (with
+// per-chunk retry and real-time byte-level progress) for files 100 MB and larger.
 
 import { supabase } from "./supabase";
 
@@ -13,17 +13,6 @@ export type S3UploadResult = {
   error: { message: string } | null;
 };
 
-type S3Diagnostics = {
-  keyPrefix?: string;
-  endpointHost?: string;
-  region?: string;
-  bucket?: string;
-  looksSwapped?: boolean;
-  accessKeyLen?: number;
-  secretKeyLen?: number;
-  endpointIsGenericRoot?: boolean;
-};
-
 type PresignResponse = {
   uploadUrl?: string;
   publicUrl?: string;
@@ -32,7 +21,6 @@ type PresignResponse = {
   cacheControl?: string;
   acl?: string;
   signedHeaders?: string[];
-  diagnostics?: S3Diagnostics;
   error?: string;
 };
 
@@ -44,14 +32,12 @@ type MultipartInitResponse = {
   cacheControl?: string;
   acl?: string;
   partSize?: number;
-  diagnostics?: S3Diagnostics;
   error?: string;
 };
 
 type MultipartPartResponse = {
   uploadUrl?: string;
   signedHeaders?: string[];
-  diagnostics?: S3Diagnostics;
   error?: string;
 };
 
@@ -129,7 +115,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function callS3Api<T>(token: string, payload: Record<string, unknown>): Promise<{ ok: boolean; status: number; data: T | null; errorMsg: string }> {
+async function callS3Api<T>(
+  token: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; status: number; data: T | null; errorMsg: string }> {
   try {
     const res = await fetch("/api/s3-upload", {
       method: "POST",
@@ -145,9 +134,7 @@ async function callS3Api<T>(token: string, payload: Record<string, unknown>): Pr
         ok: false,
         status: res.status,
         data,
-        errorMsg:
-          data?.error ||
-          `S3 upload URL नहीं मिल सका (${res.status})। Vercel में IDRIVE_* environment variables चेक करें।`
+        errorMsg: data?.error || `Upload could not start (${res.status}). Please try again.`
       };
     }
     return { ok: true, status: res.status, data, errorMsg: "" };
@@ -158,39 +145,16 @@ async function callS3Api<T>(token: string, payload: Record<string, unknown>): Pr
       data: null,
       errorMsg:
         err instanceof Error
-          ? `S3 upload API error: ${err.message}`
-          : "S3 upload API से संपर्क नहीं हो सका।"
+          ? `Upload error: ${err.message}`
+          : "Could not reach the upload server. Please check your internet connection."
     };
   }
-}
-
-function formatDiagnosticsSuffix(d?: S3Diagnostics): string {
-  if (!d) return "";
-  const parts: string[] = [];
-  if (d.keyPrefix) parts.push(`key=${d.keyPrefix}`);
-  if (typeof d.accessKeyLen === "number" && typeof d.secretKeyLen === "number") {
-    parts.push(`keyLen=${d.accessKeyLen}/secLen=${d.secretKeyLen}`);
-  }
-  if (d.endpointHost) parts.push(`host=${d.endpointHost}`);
-  if (d.region) parts.push(`region=${d.region}`);
-  if (d.bucket) parts.push(`bucket=${d.bucket}`);
-  const hints: string[] = [];
-  if (d.looksSwapped) {
-    hints.push("HINT: Access Key and Secret Key look SWAPPED in Vercel env vars");
-  }
-  if (d.endpointIsGenericRoot) {
-    hints.push("HINT: IDRIVE_ENDPOINT is generic idrivee2.com — copy your exact bucket cluster endpoint from IDrive e2 dashboard");
-  }
-  const diag = parts.length > 0 ? ` [${parts.join(" | ")}]` : "";
-  const hintText = hints.length > 0 ? ` (${hints.join("; ")})` : "";
-  return `${diag}${hintText}`;
 }
 
 function xhrPutBlob(params: {
   url: string;
   body: Blob;
   headers: Array<[string, string]>;
-  diagnostics?: S3Diagnostics;
   onLoaded?: (loaded: number) => void;
 }): Promise<{ ok: boolean; status: number; etag: string; message: string }> {
   return new Promise(resolve => {
@@ -212,11 +176,10 @@ function xhrPutBlob(params: {
         params.onLoaded?.(params.body.size);
         resolve({ ok: true, status: xhr.status, etag, message: "" });
       } else {
-        const diag = formatDiagnosticsSuffix(params.diagnostics);
-        let detail = `IDrive e2 upload failed (${xhr.status})${diag}`;
+        let detail = `Upload failed (${xhr.status}). Please try again.`;
         const msgMatch = (xhr.responseText || "").match(/<Message>([^<]+)<\/Message>/i);
         if (msgMatch?.[1]) {
-          detail = `IDrive e2 upload failed (${xhr.status}): ${msgMatch[1]}${diag}`;
+          detail = `Upload failed (${xhr.status}): ${msgMatch[1]}`;
         }
         resolve({ ok: false, status: xhr.status, etag: "", message: detail });
       }
@@ -229,7 +192,7 @@ function xhrPutBlob(params: {
         ok: false,
         status: 0,
         etag: "",
-        message: `IDrive e2 से नेटवर्क/CORS एरर आया। कृपया बकेट CORS सेटिंग और इंटरनेट चेक करें।${formatDiagnosticsSuffix(params.diagnostics)}`
+        message: "Network error during upload. Please check your internet connection and try again."
       });
     xhr.onabort = () =>
       resolve({
@@ -282,7 +245,6 @@ async function uploadSinglePut(params: {
     url: presign.uploadUrl,
     body: file,
     headers,
-    diagnostics: presign.diagnostics,
     onLoaded: loaded => {
       if (onProgress) {
         onProgress(Math.min(100, Math.round((loaded / totalSize) * 100)));
@@ -320,7 +282,7 @@ async function uploadMultipartChunked(params: {
     return {
       publicUrl: null,
       key: null,
-      error: { message: initRes.errorMsg || "Failed to start chunked upload." }
+      error: { message: initRes.errorMsg || "Failed to start large file upload." }
     };
   }
 
@@ -357,7 +319,7 @@ async function uploadMultipartChunked(params: {
       });
       const partUrl = partUrlRes.data?.uploadUrl;
       if (!partUrlRes.ok || !partUrl) {
-        lastError = partUrlRes.errorMsg || "Failed to get upload URL for chunk.";
+        lastError = partUrlRes.errorMsg || "Failed to prepare upload chunk.";
         if (attempt < MAX_CHUNK_RETRIES) await sleep(800 * attempt);
         continue;
       }
@@ -366,7 +328,6 @@ async function uploadMultipartChunked(params: {
         url: partUrl,
         body: chunk,
         headers: [],
-        diagnostics: partUrlRes.data?.diagnostics || init.diagnostics,
         onLoaded: loaded => {
           if (onProgress && totalBytes > 0) {
             const overall = Math.min(99, Math.round(((uploadedBefore + loaded) / totalBytes) * 100));
@@ -377,15 +338,12 @@ async function uploadMultipartChunked(params: {
 
       if (res.ok) {
         if (!res.etag) {
-          // CORS ExposeHeaders doesn't expose ETag yet — abort cleanly so caller can fall back to single PUT
           await abortUpload();
           return {
             publicUrl: null,
             key: null,
             missingEtagCors: true,
-            error: {
-              message: "IDrive e2 CORS ExposeHeaders must include ETag for multipart uploads."
-            }
+            error: { message: "Switching to direct upload..." }
           };
         }
         partEtag = res.etag;
@@ -430,7 +388,7 @@ async function uploadMultipartChunked(params: {
     return {
       publicUrl: null,
       key: null,
-      error: { message: completeRes.errorMsg || "Could not finalize multipart upload." }
+      error: { message: completeRes.errorMsg || "Could not finalize upload." }
     };
   }
 
@@ -453,7 +411,7 @@ export async function uploadToIdriveS3(params: {
   const { folder, file, onProgress, onStatus } = params;
   const sb = supabase;
   if (!sb) {
-    return { publicUrl: null, key: null, error: { message: "Supabase Auth configured नहीं है।" } };
+    return { publicUrl: null, key: null, error: { message: "Authentication is not configured." } };
   }
 
   const { data: sessionData, error: sessionErr } = await sb.auth.getSession();
@@ -472,8 +430,8 @@ export async function uploadToIdriveS3(params: {
     .trim()
     .toLowerCase();
 
-  // Large files use chunked S3 Multipart Upload with per-chunk retry
-  if (file.size > MULTIPART_THRESHOLD_BYTES) {
+  // Large files (>= 100 MB) use chunked S3 Multipart Upload with per-chunk retry
+  if (file.size >= MULTIPART_THRESHOLD_BYTES) {
     const multiRes = await uploadMultipartChunked({
       token,
       folder,

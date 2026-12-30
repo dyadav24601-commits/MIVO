@@ -1,12 +1,11 @@
 // Vercel Serverless Function: POST /api/s3-upload
 // Issues short-lived IDrive e2 (S3-compatible) presigned URLs for authenticated users
 // to upload videos, Shorts, audio, or thumbnails directly from the browser with
-// ACL: "public-read". Supports both single PUT and S3 Multipart (chunked) uploads
-// so files of any size upload reliably without hitting Vercel's 4.5 MB body limit.
+// ACL: "public-read". Supports both single PUT (< 100 MB) and S3 Multipart (chunked)
+// uploads so files of any size upload reliably without hitting Vercel's 4.5 MB body limit.
 
 import {
   S3Client,
-  HeadBucketCommand,
   PutObjectCommand,
   CreateMultipartUploadCommand,
   UploadPartCommand,
@@ -112,17 +111,6 @@ const MAX_S3_PARTS = 10000;
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
 const OBJECT_ACL = "public-read" as const;
 
-type S3Diagnostics = {
-  keyPrefix: string;
-  endpointHost: string;
-  region: string;
-  bucket: string;
-  accessKeyLen: number;
-  secretKeyLen: number;
-  looksSwapped: boolean;
-  endpointIsGenericRoot: boolean;
-};
-
 function cleanEnv(name: string): string {
   const raw = process.env[name] || "";
   return raw
@@ -138,21 +126,6 @@ function cleanEnvAny(names: string[]): string {
     if (val) return val;
   }
   return "";
-}
-
-function getEndpointHost(endpoint: string): string {
-  try {
-    return new URL(endpoint).host;
-  } catch {
-    return endpoint;
-  }
-}
-
-function maskKeyPrefix(accessKeyId: string): string {
-  const k = accessKeyId.trim();
-  if (!k) return "(empty)";
-  if (k.length <= 6) return `${k.slice(0, 2)}*** (len ${k.length})`;
-  return `${k.slice(0, 6)}... (len ${k.length})`;
 }
 
 function normalizeEndpoint(raw: string): string {
@@ -173,12 +146,9 @@ function normalizeEndpoint(raw: string): string {
 function extractRegionSlug(value: string): string | null {
   const v = value.trim();
   if (!v) return null;
-  // Exact IDrive e2 pattern: s3.<region>.idrivee2.com
   const idriveMatch = v.match(/s3\.([a-z0-9-]+)\.idrivee2\.com/i);
   if (idriveMatch?.[1]) return idriveMatch[1].toLowerCase();
-  // Clean standalone AWS/S3 region slug (rejects URLs/hostnames like http://idrivee2.com)
   if (/^[a-z]{2}(?:-[a-z]+)+-\d$/i.test(v)) return v.toLowerCase();
-  // Fallback slug embedded inside a hostname (e.g. abc.ap-southeast-2.idrivee2-1.com)
   const embeddedMatch = v.match(/\b([a-z]{2}(?:-[a-z]+)+-\d)\b/i);
   if (embeddedMatch?.[1]) return embeddedMatch[1].toLowerCase();
   return null;
@@ -189,11 +159,7 @@ function resolveRegion(envRegion: string, endpoint: string): string {
   return extractRegionSlug(endpoint) || extractRegionSlug(envRegion) || "ap-southeast-2";
 }
 
-function formatS3Error(
-  context: string,
-  err: unknown,
-  meta: S3Diagnostics
-): { message: string; code: string; statusCode?: number; diagnostics: S3Diagnostics } {
+function formatUserS3Error(context: string, err: unknown): { userMessage: string; code: string; statusCode?: number; raw: string } {
   const e = (err || {}) as {
     name?: string;
     Code?: string;
@@ -202,24 +168,19 @@ function formatS3Error(
     $metadata?: { httpStatusCode?: number };
     $response?: { statusCode?: number };
   };
-  const code = String(e.Code || e.code || e.name || "UnknownS3Error").trim();
+  const code = String(e.Code || e.code || e.name || "S3Error").trim();
   const statusCode = e.$metadata?.httpStatusCode ?? e.$response?.statusCode;
-  const rawMsg =
+  const raw =
     err instanceof Error
       ? err.message
       : typeof e.message === "string"
         ? e.message
         : String(err || "Unknown error");
-  const statusLabel = statusCode ? `HTTP ${statusCode}` : "no HTTP status";
-  const hints: string[] = [];
-  if (meta.looksSwapped) hints.push("Access Key & Secret Key look SWAPPED in Vercel env vars");
-  if (meta.endpointIsGenericRoot) hints.push("IDRIVE_ENDPOINT is generic idrivee2.com (use exact bucket cluster endpoint)");
-  const hintSuffix = hints.length > 0 ? ` (${hints.join("; ")})` : "";
   return {
     code,
     statusCode,
-    diagnostics: meta,
-    message: `${context} [${code} | ${statusLabel} | key=${meta.keyPrefix} | keyLen=${meta.accessKeyLen}/secLen=${meta.secretKeyLen} | region=${meta.region} | bucket=${meta.bucket} | host=${meta.endpointHost}]${hintSuffix}: ${rawMsg}`
+    raw,
+    userMessage: `${context}: ${raw}`
   };
 }
 
@@ -367,8 +328,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return r204.json({});
   }
 
-  if (req.method !== "POST" && req.method !== "GET") {
-    return res.status(405).json({ error: "Method not allowed. Use GET or POST." });
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed. Use POST." });
   }
 
   const origin = getHeader(req, "origin");
@@ -377,137 +338,30 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(403).json({ error: "Forbidden origin." });
   }
 
-  const rawEnvRegion = cleanEnvAny(["IDRIVE_REGION", "AWS_REGION"]);
-  const accessKeyId = cleanEnvAny(["IDRIVE_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"]);
-  const secretAccessKey = cleanEnvAny(["IDRIVE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"]);
-  const endpoint = normalizeEndpoint(cleanEnvAny(["IDRIVE_ENDPOINT", "IDRIVE_S3_ENDPOINT"]));
-  const endpointRegionSlug = extractRegionSlug(endpoint);
-  const envRegionSlug = extractRegionSlug(rawEnvRegion);
-  const region = resolveRegion(rawEnvRegion, endpoint);
-  const regionSource: "endpoint" | "env" | "default" = endpointRegionSlug
-    ? "endpoint"
-    : envRegionSlug
-      ? "env"
-      : "default";
-  const bucket = cleanEnvAny(["IDRIVE_BUCKET_NAME", "IDRIVE_BUCKET"]) || "mivo-videos";
-  const endpointHost = getEndpointHost(endpoint);
-  const endpointHostLower = endpointHost.toLowerCase();
-  const endpointIsGenericRoot =
-    endpointHostLower === "idrivee2.com" || endpointHostLower === "www.idrivee2.com";
-  const looksSwapped = accessKeyId.length > 0 && secretAccessKey.length > 0 && accessKeyId.length > secretAccessKey.length;
-  const s3Meta: S3Diagnostics = {
-    keyPrefix: maskKeyPrefix(accessKeyId),
-    endpointHost,
-    region,
-    bucket,
-    accessKeyLen: accessKeyId.length,
-    secretKeyLen: secretAccessKey.length,
-    looksSwapped,
-    endpointIsGenericRoot
-  };
-
-  const missing: string[] = [];
-  if (!accessKeyId) missing.push("IDRIVE_ACCESS_KEY_ID");
-  if (!secretAccessKey) missing.push("IDRIVE_SECRET_ACCESS_KEY");
-  if (!endpoint) missing.push("IDRIVE_ENDPOINT");
-
   const supabaseUrl = cleanEnv("SUPABASE_URL") || cleanEnv("VITE_SUPABASE_URL");
   const supabaseApiKey =
     cleanEnv("SUPABASE_SERVICE_ROLE_KEY") ||
     cleanEnv("SUPABASE_ANON_KEY") ||
     cleanEnv("VITE_SUPABASE_ANON_KEY");
-
-  // GET /api/s3-upload: safe runtime health check (never exposes full keys or secrets)
-  if (req.method === "GET") {
-    const baseHealth = {
-      ok: true,
-      service: "s3-upload",
-      configured: missing.length === 0,
-      missing,
-      envLoaded: {
-        IDRIVE_ACCESS_KEY_ID: Boolean(cleanEnv("IDRIVE_ACCESS_KEY_ID")),
-        IDRIVE_SECRET_ACCESS_KEY: Boolean(cleanEnv("IDRIVE_SECRET_ACCESS_KEY")),
-        IDRIVE_ENDPOINT: Boolean(cleanEnv("IDRIVE_ENDPOINT")),
-        IDRIVE_REGION: Boolean(cleanEnv("IDRIVE_REGION")),
-        IDRIVE_BUCKET_NAME: Boolean(cleanEnv("IDRIVE_BUCKET_NAME")),
-        IDRIVE_BUCKET: Boolean(cleanEnv("IDRIVE_BUCKET")),
-        AWS_ACCESS_KEY_ID: Boolean(cleanEnv("AWS_ACCESS_KEY_ID")),
-        AWS_SECRET_ACCESS_KEY: Boolean(cleanEnv("AWS_SECRET_ACCESS_KEY")),
-        AWS_REGION: Boolean(cleanEnv("AWS_REGION"))
-      },
-      accessKeyLen: accessKeyId.length,
-      secretKeyLen: secretAccessKey.length,
-      looksSwapped,
-      endpointScheme: endpoint.startsWith("https://") ? "https" : endpoint ? "other" : "missing",
-      endpointIsGenericRoot,
-      endpointHasRegionSlug: Boolean(endpointRegionSlug),
-      regionRawWasUrl: /^https?:\/\//i.test(rawEnvRegion) || rawEnvRegion.includes("/"),
-      regionResolved: region,
-      regionSource,
-      forcePathStyle: true
-    };
-
-    const authHeaderGet = getHeader(req, "authorization");
-    const bearerGet = authHeaderGet.startsWith("Bearer ") ? authHeaderGet.slice(7).trim() : "";
-    if (!bearerGet || !supabaseUrl || !supabaseApiKey || missing.length > 0) {
-      return res.status(200).json(baseHealth);
-    }
-
-    // Authenticated GET additionally runs a live HeadBucket probe and returns masked key/host diagnostics
-    const baseUrlGet = supabaseUrl.replace(/\/rest\/v1\/?$/i, "").replace(/\/+$/, "");
-    try {
-      const userRes = await fetch(`${baseUrlGet}/auth/v1/user`, {
-        headers: {
-          apikey: supabaseApiKey,
-          Authorization: `Bearer ${bearerGet}`,
-          "User-Agent": "mivo-vercel-api/1.0"
-        }
-      });
-      if (!userRes.ok) {
-        return res.status(200).json(baseHealth);
-      }
-    } catch {
-      return res.status(200).json(baseHealth);
-    }
-
-    const probeClient = new S3Client({
-      region,
-      endpoint,
-      forcePathStyle: true,
-      credentials: { accessKeyId, secretAccessKey },
-      requestChecksumCalculation: "WHEN_REQUIRED",
-      responseChecksumValidation: "WHEN_REQUIRED"
-    });
-    let headBucket: { ok: boolean; code?: string; statusCode?: number; message?: string } = { ok: false };
-    try {
-      await probeClient.send(new HeadBucketCommand({ Bucket: bucket }));
-      headBucket = { ok: true };
-    } catch (err) {
-      const detail = formatS3Error("HeadBucket failed", err, s3Meta);
-      headBucket = {
-        ok: false,
-        code: detail.code,
-        statusCode: detail.statusCode,
-        message: detail.message
-      };
-    }
-
-    return res.status(200).json({
-      ...baseHealth,
-      diagnostics: s3Meta,
-      headBucket
-    });
-  }
-
   if (!supabaseUrl || !supabaseApiKey) {
     return res.status(503).json({
-      error: "Server auth is not configured (missing SUPABASE_URL / API key)."
+      error: "Server auth is not configured."
     });
   }
 
+  const accessKeyId = cleanEnvAny(["IDRIVE_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"]);
+  const secretAccessKey = cleanEnvAny(["IDRIVE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"]);
+  const endpoint = normalizeEndpoint(cleanEnvAny(["IDRIVE_ENDPOINT", "IDRIVE_S3_ENDPOINT"]));
+  const region = resolveRegion(cleanEnvAny(["IDRIVE_REGION", "AWS_REGION"]), endpoint);
+  const bucket = cleanEnvAny(["IDRIVE_BUCKET_NAME", "IDRIVE_BUCKET"]) || "mivo-videos";
+
+  const missing: string[] = [];
+  if (!accessKeyId) missing.push("IDRIVE_ACCESS_KEY_ID");
+  if (!secretAccessKey) missing.push("IDRIVE_SECRET_ACCESS_KEY");
+  if (!endpoint) missing.push("IDRIVE_ENDPOINT");
   if (missing.length > 0) {
     return res.status(503).json({
-      error: `IDrive e2 S3 configured नहीं है। Vercel Environment Variables में जोड़ें: ${missing.join(", ")}`
+      error: "Upload storage is not configured on the server."
     });
   }
 
@@ -591,18 +445,12 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       const uploadUrl = await getSignedUrl(s3, cmd, { expiresIn: 1800 });
       return res.status(200).json({
         uploadUrl,
-        signedHeaders: extractSignedHeaders(uploadUrl),
-        diagnostics: s3Meta
+        signedHeaders: extractSignedHeaders(uploadUrl)
       });
     } catch (err) {
-      const detail = formatS3Error("Failed to sign upload chunk URL", err, s3Meta);
-      console.error("[s3-upload] multipart-part failed:", detail);
-      return res.status(500).json({
-        error: detail.message,
-        code: detail.code,
-        statusCode: detail.statusCode,
-        diagnostics: detail.diagnostics
-      });
+      const detail = formatUserS3Error("Could not prepare upload chunk", err);
+      console.error("[s3-upload] multipart-part failed:", detail.code, detail.statusCode, detail.raw);
+      return res.status(500).json({ error: detail.userMessage });
     }
   }
 
@@ -642,9 +490,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         key
       });
     } catch (err) {
-      const detail = formatS3Error("Failed to finalize chunked video upload", err, s3Meta);
-      console.error("[s3-upload] multipart-complete failed:", detail);
-      return res.status(500).json({ error: detail.message, code: detail.code, statusCode: detail.statusCode });
+      const detail = formatUserS3Error("Could not finalize upload", err);
+      console.error("[s3-upload] multipart-complete failed:", detail.code, detail.statusCode, detail.raw);
+      return res.status(500).json({ error: detail.userMessage });
     }
   }
 
@@ -711,7 +559,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         })
       );
       if (!initRes.UploadId) {
-        return res.status(500).json({ error: "IDrive e2 did not return a multipart uploadId." });
+        return res.status(500).json({ error: "Could not start large file upload. Please try again." });
       }
       return res.status(200).json({
         uploadId: initRes.UploadId,
@@ -720,18 +568,12 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         contentType,
         cacheControl: CACHE_CONTROL,
         acl: OBJECT_ACL,
-        partSize,
-        diagnostics: s3Meta
+        partSize
       });
     } catch (err) {
-      const detail = formatS3Error("Failed to initialize chunked upload on IDrive e2", err, s3Meta);
-      console.error("[s3-upload] multipart-init failed:", detail);
-      return res.status(500).json({
-        error: detail.message,
-        code: detail.code,
-        statusCode: detail.statusCode,
-        diagnostics: detail.diagnostics
-      });
+      const detail = formatUserS3Error("Could not start upload", err);
+      console.error("[s3-upload] multipart-init failed:", detail.code, detail.statusCode, detail.raw);
+      return res.status(500).json({ error: detail.userMessage });
     }
   }
 
@@ -753,17 +595,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       contentType,
       cacheControl: CACHE_CONTROL,
       acl: OBJECT_ACL,
-      signedHeaders: extractSignedHeaders(uploadUrl),
-      diagnostics: s3Meta
+      signedHeaders: extractSignedHeaders(uploadUrl)
     });
   } catch (err) {
-    const detail = formatS3Error("Failed to generate IDrive e2 upload URL", err, s3Meta);
-    console.error("[s3-upload] presign failed:", detail);
-    return res.status(500).json({
-      error: detail.message,
-      code: detail.code,
-      statusCode: detail.statusCode,
-      diagnostics: detail.diagnostics
-    });
+    const detail = formatUserS3Error("Could not prepare upload URL", err);
+    console.error("[s3-upload] presign failed:", detail.code, detail.statusCode, detail.raw);
+    return res.status(500).json({ error: detail.userMessage });
   }
 }
