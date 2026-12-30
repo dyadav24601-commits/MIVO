@@ -13,6 +13,13 @@ export type S3UploadResult = {
   error: { message: string } | null;
 };
 
+type S3Diagnostics = {
+  keyPrefix?: string;
+  endpointHost?: string;
+  region?: string;
+  bucket?: string;
+};
+
 type PresignResponse = {
   uploadUrl?: string;
   publicUrl?: string;
@@ -21,6 +28,7 @@ type PresignResponse = {
   cacheControl?: string;
   acl?: string;
   signedHeaders?: string[];
+  diagnostics?: S3Diagnostics;
   error?: string;
 };
 
@@ -32,12 +40,14 @@ type MultipartInitResponse = {
   cacheControl?: string;
   acl?: string;
   partSize?: number;
+  diagnostics?: S3Diagnostics;
   error?: string;
 };
 
 type MultipartPartResponse = {
   uploadUrl?: string;
   signedHeaders?: string[];
+  diagnostics?: S3Diagnostics;
   error?: string;
 };
 
@@ -150,10 +160,21 @@ async function callS3Api<T>(token: string, payload: Record<string, unknown>): Pr
   }
 }
 
+function formatDiagnosticsSuffix(d?: S3Diagnostics): string {
+  if (!d) return "";
+  const parts: string[] = [];
+  if (d.keyPrefix) parts.push(`key=${d.keyPrefix}`);
+  if (d.endpointHost) parts.push(`host=${d.endpointHost}`);
+  if (d.region) parts.push(`region=${d.region}`);
+  if (d.bucket) parts.push(`bucket=${d.bucket}`);
+  return parts.length > 0 ? ` [${parts.join(" | ")}]` : "";
+}
+
 function xhrPutBlob(params: {
   url: string;
   body: Blob;
   headers: Array<[string, string]>;
+  diagnostics?: S3Diagnostics;
   onLoaded?: (loaded: number) => void;
 }): Promise<{ ok: boolean; status: number; etag: string; message: string }> {
   return new Promise(resolve => {
@@ -175,10 +196,11 @@ function xhrPutBlob(params: {
         params.onLoaded?.(params.body.size);
         resolve({ ok: true, status: xhr.status, etag, message: "" });
       } else {
-        let detail = `IDrive e2 upload failed (${xhr.status})`;
+        const diag = formatDiagnosticsSuffix(params.diagnostics);
+        let detail = `IDrive e2 upload failed (${xhr.status})${diag}`;
         const msgMatch = (xhr.responseText || "").match(/<Message>([^<]+)<\/Message>/i);
         if (msgMatch?.[1]) {
-          detail = `IDrive e2 upload failed (${xhr.status}): ${msgMatch[1]}`;
+          detail = `IDrive e2 upload failed (${xhr.status}): ${msgMatch[1]}${diag}`;
         }
         resolve({ ok: false, status: xhr.status, etag: "", message: detail });
       }
@@ -191,7 +213,7 @@ function xhrPutBlob(params: {
         ok: false,
         status: 0,
         etag: "",
-        message: "IDrive e2 से नेटवर्क/CORS एरर आया। कृपया बकेट CORS सेटिंग और इंटरनेट चेक करें।"
+        message: `IDrive e2 से नेटवर्क/CORS एरर आया। कृपया बकेट CORS सेटिंग और इंटरनेट चेक करें।${formatDiagnosticsSuffix(params.diagnostics)}`
       });
     xhr.onabort = () =>
       resolve({
@@ -244,6 +266,7 @@ async function uploadSinglePut(params: {
     url: presign.uploadUrl,
     body: file,
     headers,
+    diagnostics: presign.diagnostics,
     onLoaded: loaded => {
       if (onProgress) {
         onProgress(Math.min(100, Math.round((loaded / totalSize) * 100)));
@@ -327,6 +350,7 @@ async function uploadMultipartChunked(params: {
         url: partUrl,
         body: chunk,
         headers: [],
+        diagnostics: partUrlRes.data?.diagnostics || init.diagnostics,
         onLoaded: loaded => {
           if (onProgress && totalBytes > 0) {
             const overall = Math.min(99, Math.round(((uploadedBefore + loaded) / totalBytes) * 100));
@@ -354,6 +378,10 @@ async function uploadMultipartChunked(params: {
       }
 
       lastError = res.message;
+      // Do not waste retries on auth/permission failures (403)
+      if (res.status === 403) {
+        break;
+      }
       if (attempt < MAX_CHUNK_RETRIES) {
         onStatus?.(`Retrying part ${partNumber}/${totalParts} (${attempt}/${MAX_CHUNK_RETRIES})...`);
         await sleep(1000 * attempt);

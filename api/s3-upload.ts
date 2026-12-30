@@ -111,8 +111,43 @@ const MAX_S3_PARTS = 10000;
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
 const OBJECT_ACL = "public-read" as const;
 
+type S3Diagnostics = {
+  keyPrefix: string;
+  endpointHost: string;
+  region: string;
+  bucket: string;
+};
+
 function cleanEnv(name: string): string {
-  return (process.env[name] || "").trim().replace(/^["']|["']$/g, "").trim();
+  const raw = process.env[name] || "";
+  return raw
+    .replace(/[\r\n\t\u00A0\u200B-\u200D\uFEFF]/g, "")
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .trim();
+}
+
+function cleanEnvAny(names: string[]): string {
+  for (const name of names) {
+    const val = cleanEnv(name);
+    if (val) return val;
+  }
+  return "";
+}
+
+function getEndpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return endpoint;
+  }
+}
+
+function maskKeyPrefix(accessKeyId: string): string {
+  const k = accessKeyId.trim();
+  if (!k) return "(empty)";
+  if (k.length <= 6) return `${k.slice(0, 2)}*** (len ${k.length})`;
+  return `${k.slice(0, 6)}... (len ${k.length})`;
 }
 
 function normalizeEndpoint(raw: string): string {
@@ -145,14 +180,15 @@ function extractRegionSlug(value: string): string | null {
 }
 
 function resolveRegion(envRegion: string, endpoint: string): string {
-  return extractRegionSlug(envRegion) || extractRegionSlug(endpoint) || "ap-southeast-2";
+  // Prefer the exact region embedded in IDRIVE_ENDPOINT so a mismatched IDRIVE_REGION cannot break signing
+  return extractRegionSlug(endpoint) || extractRegionSlug(envRegion) || "ap-southeast-2";
 }
 
 function formatS3Error(
   context: string,
   err: unknown,
-  meta: { endpoint: string; region: string; bucket: string }
-): { message: string; code: string; statusCode?: number; endpointHost: string } {
+  meta: S3Diagnostics
+): { message: string; code: string; statusCode?: number; diagnostics: S3Diagnostics } {
   const e = (err || {}) as {
     name?: string;
     Code?: string;
@@ -169,16 +205,12 @@ function formatS3Error(
       : typeof e.message === "string"
         ? e.message
         : String(err || "Unknown error");
-  let endpointHost = meta.endpoint;
-  try {
-    endpointHost = new URL(meta.endpoint).host;
-  } catch {}
   const statusLabel = statusCode ? `HTTP ${statusCode}` : "no HTTP status";
   return {
     code,
     statusCode,
-    endpointHost,
-    message: `${context} [${code} | ${statusLabel} | region=${meta.region} | bucket=${meta.bucket} | host=${endpointHost}]: ${rawMsg}`
+    diagnostics: meta,
+    message: `${context} [${code} | ${statusLabel} | key=${meta.keyPrefix} | region=${meta.region} | bucket=${meta.bucket} | host=${meta.endpointHost}]: ${rawMsg}`
   };
 }
 
@@ -347,15 +379,20 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     });
   }
 
-  const accessKeyId = cleanEnv("IDRIVE_ACCESS_KEY_ID");
-  const secretAccessKey = cleanEnv("IDRIVE_SECRET_ACCESS_KEY");
-  const endpoint = normalizeEndpoint(cleanEnv("IDRIVE_ENDPOINT"));
+  const accessKeyId = cleanEnvAny(["IDRIVE_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"]);
+  const secretAccessKey = cleanEnvAny(["IDRIVE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"]);
+  const endpoint = normalizeEndpoint(cleanEnvAny(["IDRIVE_ENDPOINT", "IDRIVE_S3_ENDPOINT"]));
   const region = resolveRegion(
-    cleanEnv("IDRIVE_REGION") || cleanEnv("AWS_REGION"),
+    cleanEnvAny(["IDRIVE_REGION", "AWS_REGION"]),
     endpoint
   );
-  const bucket = cleanEnv("IDRIVE_BUCKET_NAME") || "mivo-videos";
-  const s3Meta = { endpoint, region, bucket };
+  const bucket = cleanEnvAny(["IDRIVE_BUCKET_NAME", "IDRIVE_BUCKET"]) || "mivo-videos";
+  const s3Meta: S3Diagnostics = {
+    keyPrefix: maskKeyPrefix(accessKeyId),
+    endpointHost: getEndpointHost(endpoint),
+    region,
+    bucket
+  };
 
   const missing: string[] = [];
   if (!accessKeyId) missing.push("IDRIVE_ACCESS_KEY_ID");
@@ -447,12 +484,18 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       const uploadUrl = await getSignedUrl(s3, cmd, { expiresIn: 1800 });
       return res.status(200).json({
         uploadUrl,
-        signedHeaders: extractSignedHeaders(uploadUrl)
+        signedHeaders: extractSignedHeaders(uploadUrl),
+        diagnostics: s3Meta
       });
     } catch (err) {
       const detail = formatS3Error("Failed to sign upload chunk URL", err, s3Meta);
       console.error("[s3-upload] multipart-part failed:", detail);
-      return res.status(500).json({ error: detail.message, code: detail.code, statusCode: detail.statusCode });
+      return res.status(500).json({
+        error: detail.message,
+        code: detail.code,
+        statusCode: detail.statusCode,
+        diagnostics: detail.diagnostics
+      });
     }
   }
 
@@ -570,7 +613,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         contentType,
         cacheControl: CACHE_CONTROL,
         acl: OBJECT_ACL,
-        partSize
+        partSize,
+        diagnostics: s3Meta
       });
     } catch (err) {
       const detail = formatS3Error("Failed to initialize chunked upload on IDrive e2", err, s3Meta);
@@ -579,9 +623,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         error: detail.message,
         code: detail.code,
         statusCode: detail.statusCode,
-        endpointHost: detail.endpointHost,
-        region,
-        bucket
+        diagnostics: detail.diagnostics
       });
     }
   }
@@ -604,7 +646,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       contentType,
       cacheControl: CACHE_CONTROL,
       acl: OBJECT_ACL,
-      signedHeaders: extractSignedHeaders(uploadUrl)
+      signedHeaders: extractSignedHeaders(uploadUrl),
+      diagnostics: s3Meta
     });
   } catch (err) {
     const detail = formatS3Error("Failed to generate IDrive e2 upload URL", err, s3Meta);
@@ -613,9 +656,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       error: detail.message,
       code: detail.code,
       statusCode: detail.statusCode,
-      endpointHost: detail.endpointHost,
-      region,
-      bucket
+      diagnostics: detail.diagnostics
     });
   }
 }
