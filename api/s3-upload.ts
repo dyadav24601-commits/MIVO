@@ -128,6 +128,27 @@ function cleanEnvAny(names: string[]): string {
   return "";
 }
 
+function cleanEnvFirstWithName(names: string[]): { name: string; value: string } {
+  for (const name of names) {
+    const val = cleanEnv(name);
+    if (val) return { name, value: val };
+  }
+  return { name: "", value: "" };
+}
+
+function isGenericOrDefaultIdriveHost(endpointUrl: string): boolean {
+  try {
+    const host = new URL(endpointUrl).host.toLowerCase();
+    return (
+      host === "idrivee2.com" ||
+      host === "www.idrivee2.com" ||
+      host === "s3.ap-southeast-2.idrivee2.com"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function normalizeEndpoint(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
@@ -136,17 +157,34 @@ function normalizeEndpoint(raw: string): string {
     : `https://${trimmed}`;
   try {
     const parsed = new URL(withHttps);
-    // Always force https:// and keep only origin so trailing paths don't break S3Client signing
+    // Preserve the exact configured custom host with https:// (strip only accidental trailing path)
     return `https://${parsed.host}`;
   } catch {
     return withHttps;
   }
 }
 
+function resolveEndpoint(names: string[]): { source: string; endpoint: string } {
+  let fallback: { source: string; endpoint: string } | null = null;
+  for (const name of names) {
+    const raw = cleanEnv(name);
+    if (!raw) continue;
+    const normalized = normalizeEndpoint(raw);
+    if (!normalized) continue;
+    if (!fallback) fallback = { source: name, endpoint: normalized };
+    // If a custom cluster endpoint (e.g. https://<id>.<region>.idrivee2-xx.com) is set on any alias,
+    // prefer it over generic/stale root or default hosts.
+    if (!isGenericOrDefaultIdriveHost(normalized)) {
+      return { source: name, endpoint: normalized };
+    }
+  }
+  return fallback || { source: "", endpoint: "" };
+}
+
 function extractRegionSlug(value: string): string | null {
   const v = value.trim();
   if (!v) return null;
-  const idriveMatch = v.match(/s3\.([a-z0-9-]+)\.idrivee2\.com/i);
+  const idriveMatch = v.match(/s3\.([a-z0-9-]+)\.idrivee2(?:-\d+)?\.com/i);
   if (idriveMatch?.[1]) return idriveMatch[1].toLowerCase();
   if (/^[a-z]{2}(?:-[a-z]+)+-\d$/i.test(v)) return v.toLowerCase();
   const embeddedMatch = v.match(/\b([a-z]{2}(?:-[a-z]+)+-\d)\b/i);
@@ -155,7 +193,7 @@ function extractRegionSlug(value: string): string | null {
 }
 
 function resolveRegion(envRegion: string, endpoint: string): string {
-  // Prefer the exact region embedded in IDRIVE_ENDPOINT so a mismatched IDRIVE_REGION cannot break signing
+  // Prefer the exact region embedded in the configured endpoint so signing matches the endpoint host
   return extractRegionSlug(endpoint) || extractRegionSlug(envRegion) || "ap-southeast-2";
 }
 
@@ -349,11 +387,34 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     });
   }
 
-  const accessKeyId = cleanEnvAny(["IDRIVE_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"]);
-  const secretAccessKey = cleanEnvAny(["IDRIVE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"]);
-  const endpoint = normalizeEndpoint(cleanEnvAny(["IDRIVE_ENDPOINT", "IDRIVE_S3_ENDPOINT"]));
-  const region = resolveRegion(cleanEnvAny(["IDRIVE_REGION", "AWS_REGION"]), endpoint);
-  const bucket = cleanEnvAny(["IDRIVE_BUCKET_NAME", "IDRIVE_BUCKET"]) || "mivo-videos";
+  const accessKeyEntry = cleanEnvFirstWithName([
+    "IDRIVE_ACCESS_KEY_ID",
+    "IDRIVE_E2_ACCESS_KEY_ID",
+    "AWS_ACCESS_KEY_ID"
+  ]);
+  const secretKeyEntry = cleanEnvFirstWithName([
+    "IDRIVE_SECRET_ACCESS_KEY",
+    "IDRIVE_E2_SECRET_ACCESS_KEY",
+    "AWS_SECRET_ACCESS_KEY"
+  ]);
+  const endpointEntry = resolveEndpoint([
+    "IDRIVE_ENDPOINT",
+    "IDRIVE_S3_ENDPOINT",
+    "IDRIVE_E2_ENDPOINT",
+    "IDRIVE_ENDPOINT_URL",
+    "AWS_ENDPOINT_URL",
+    "AWS_ENDPOINT_URL_S3",
+    "S3_ENDPOINT"
+  ]);
+  const accessKeyId = accessKeyEntry.value;
+  const secretAccessKey = secretKeyEntry.value;
+  const endpoint = endpointEntry.endpoint;
+  const region = resolveRegion(
+    cleanEnvAny(["IDRIVE_REGION", "IDRIVE_E2_REGION", "AWS_REGION"]),
+    endpoint
+  );
+  const bucket =
+    cleanEnvAny(["IDRIVE_BUCKET_NAME", "IDRIVE_BUCKET", "IDRIVE_E2_BUCKET"]) || "mivo-videos";
 
   const missing: string[] = [];
   if (!accessKeyId) missing.push("IDRIVE_ACCESS_KEY_ID");
@@ -412,6 +473,15 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   }
 
   const action: UploadAction = body.action || "presign";
+  console.info("[s3-upload] resolved target:", {
+    action,
+    endpointSource: endpointEntry.source,
+    endpoint,
+    region,
+    bucket,
+    accessKeySource: accessKeyEntry.name,
+    secretKeySource: secretKeyEntry.name
+  });
   const s3 = new S3Client({
     region,
     endpoint,
