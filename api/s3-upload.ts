@@ -118,23 +118,34 @@ function cleanEnv(name: string): string {
 function normalizeEndpoint(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const withHttps = /^https?:\/\//i.test(trimmed)
+    ? trimmed.replace(/^http:\/\//i, "https://")
+    : `https://${trimmed}`;
   try {
-    const parsed = new URL(withScheme);
-    // Keep only protocol + host so accidental trailing bucket/path doesn't break S3Client signing
-    return parsed.origin;
+    const parsed = new URL(withHttps);
+    // Always force https:// and keep only origin so trailing paths don't break S3Client signing
+    return `https://${parsed.host}`;
   } catch {
-    return withScheme;
+    return withHttps;
   }
 }
 
+function extractRegionSlug(value: string): string | null {
+  const v = value.trim();
+  if (!v) return null;
+  // Exact IDrive e2 pattern: s3.<region>.idrivee2.com
+  const idriveMatch = v.match(/s3\.([a-z0-9-]+)\.idrivee2\.com/i);
+  if (idriveMatch?.[1]) return idriveMatch[1].toLowerCase();
+  // Clean standalone AWS/S3 region slug (rejects URLs/hostnames like http://idrivee2.com)
+  if (/^[a-z]{2}(?:-[a-z]+)+-\d$/i.test(v)) return v.toLowerCase();
+  // Fallback slug embedded inside a hostname (e.g. abc.ap-southeast-2.idrivee2-1.com)
+  const embeddedMatch = v.match(/\b([a-z]{2}(?:-[a-z]+)+-\d)\b/i);
+  if (embeddedMatch?.[1]) return embeddedMatch[1].toLowerCase();
+  return null;
+}
+
 function resolveRegion(envRegion: string, endpoint: string): string {
-  const explicit = envRegion.trim();
-  if (explicit) return explicit;
-  // Detect standard region slugs inside endpoint hostname (e.g. ap-southeast-2, us-east-1, eu-central-1)
-  const match = endpoint.match(/\b([a-z]{2}(?:-[a-z]+)+-\d)\b/i);
-  if (match?.[1]) return match[1].toLowerCase();
-  return "us-east-1";
+  return extractRegionSlug(envRegion) || extractRegionSlug(endpoint) || "ap-southeast-2";
 }
 
 function formatS3Error(
@@ -339,7 +350,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const accessKeyId = cleanEnv("IDRIVE_ACCESS_KEY_ID");
   const secretAccessKey = cleanEnv("IDRIVE_SECRET_ACCESS_KEY");
   const endpoint = normalizeEndpoint(cleanEnv("IDRIVE_ENDPOINT"));
-  const region = resolveRegion(cleanEnv("IDRIVE_REGION"), endpoint);
+  const region = resolveRegion(
+    cleanEnv("IDRIVE_REGION") || cleanEnv("AWS_REGION"),
+    endpoint
+  );
   const bucket = cleanEnv("IDRIVE_BUCKET_NAME") || "mivo-videos";
   const s3Meta = { endpoint, region, bucket };
 
