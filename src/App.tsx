@@ -58,7 +58,7 @@ import {
   subscribeAnyThumbnailHealed,
   subscribeThumbnailHealed
 } from "./lib/thumbnails";
-import { uploadToIdriveS3 } from "./lib/s3Upload";
+import { uploadToIdriveS3, formatFileSize } from "./lib/s3Upload";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -2062,7 +2062,6 @@ export default function App() {
   const [ytMeta, setYtMeta] = useState<YouTubeMetadata | null>(null);
   const ytMetaReqRef = useRef(0);
   const lastAutoTitleRef = useRef("");
-  const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   const [title, setTitle] = useState("");
   const [uploadDescription, setUploadDescription] = useState("");
   const [uploadVisibility, setUploadVisibility] = useState<"public" | "unlisted" | "private" | "schedule">("public");
@@ -3439,12 +3438,9 @@ export default function App() {
     clearVideo();
     if (!selected) return;
     const pickedAudio = isAudioFile(selected);
-    if (!pickedAudio && !selected.type.startsWith("video/")) {
+    const hasVideoExt = /\.(mp4|m4v|webm|mov|3gp|3gpp|ogv|mkv)$/i.test(selected.name || "");
+    if (!pickedAudio && !selected.type.startsWith("video/") && !hasVideoExt) {
       setUploadMsg("सही वीडियो या ऑडियो फाइल चुनें (MP4 / WebM / MOV / MP3 / M4A / WAV / OGG)।");
-      return;
-    }
-    if (selected.size > MAX_UPLOAD_BYTES) {
-      setUploadMsg("Direct upload max 20 MB allowed. For larger videos, paste a YouTube link instead.");
       return;
     }
     setUploadMsg("");
@@ -3663,19 +3659,21 @@ export default function App() {
     setAnalyticsVideo(v);
   };
 
-  // Upload video/audio/thumbnail directly to IDrive e2 (S3-compatible) with real-time XHR progress
+  // Upload video/audio/thumbnail directly to IDrive e2 (S3-compatible) with real-time XHR / chunked progress
   const uploadMediaToS3 = async (
     folder: "long" | "shorts" | "audio" | "thumbnails",
     blob: File,
     contentType: string,
-    onProgress: (pct: number) => void
+    onProgress: (pct: number) => void,
+    onStatus?: (msg: string) => void
   ): Promise<{ publicUrl: string | null; key: string | null; error: { message: string } | null }> => {
     return uploadToIdriveS3({
       folder,
       file: blob,
       fileName: blob.name,
       contentType,
-      onProgress
+      onProgress,
+      onStatus
     });
   };
 
@@ -3729,14 +3727,10 @@ export default function App() {
         setUploadMsg(uploadKind === "audio" ? "पहले कोई MP3 / ऑडियो फाइल चुनें।" : "पहले कोई वीडियो फाइल चुनें।");
         return;
       }
-      if (!pickedAudioUpload && !file.type.startsWith("video/")) {
+      const hasVideoExt = /\.(mp4|m4v|webm|mov|3gp|3gpp|ogv|mkv)$/i.test(file.name || "");
+      if (!pickedAudioUpload && !file.type.startsWith("video/") && !hasVideoExt) {
         setUploadProgress(0);
         setUploadMsg("सही वीडियो या ऑडियो फाइल चुनें (MP4 / WebM / MOV / MP3 / M4A / WAV / OGG)।");
-        return;
-      }
-      if (file.size > MAX_UPLOAD_BYTES) {
-        setUploadProgress(0);
-        setUploadMsg("Direct upload max 20 MB allowed. For larger videos, paste a YouTube link instead.");
         return;
       }
     }
@@ -3809,7 +3803,8 @@ export default function App() {
             folder,
             file,
             uploadContentType,
-            pct => setUploadProgress(Math.max(2, Math.round(pct * 0.78)))
+            pct => setUploadProgress(Math.max(2, Math.round(pct * 0.78))),
+            msg => setUploadMsg(msg)
           );
 
         if (uploadError || !uploadedVideoUrl) {
@@ -4026,11 +4021,16 @@ export default function App() {
 
       onProgress(5, "Uploading Short...");
 
+      let lastShortPct = 5;
       const { publicUrl: finalVideoUrl, error: vErr } = await uploadMediaToS3(
         "shorts",
         payload.videoFile,
         payload.videoFile.type || "video/webm",
-        pct => onProgress(Math.max(5, Math.round(pct * 0.78)), "Uploading Short...")
+        pct => {
+          lastShortPct = Math.max(5, Math.round(pct * 0.78));
+          onProgress(lastShortPct, "Uploading Short...");
+        },
+        msg => onProgress(lastShortPct, msg)
       );
       if (vErr || !finalVideoUrl) {
         return "Video upload error: " + (vErr?.message || "Upload failed.");
@@ -8778,9 +8778,134 @@ export default function App() {
                       color: uploadSource === "file" ? "#ffffff" : "#5B21B6"
                     }}
                   >
-                    Upload File (Max 20 MB)
+                    Upload File
                   </button>
                 </div>
+
+                {/* Large, Prominent File Upload Card (placed immediately above preview player) */}
+                {uploadSource === "file" && (
+                  <div style={{ marginBottom: 14 }}>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="video/*,audio/*,.mp4,.webm,.mov,.mp3,.m4a,.wav,.ogg,.mkv"
+                      disabled={busy}
+                      style={{ display: "none" }}
+                      onChange={e => onPickVideo(e.target.files?.[0] || null)}
+                    />
+                    <div
+                      role="button"
+                      tabIndex={busy ? -1 : 0}
+                      aria-label="Tap to Select Video or Audio File from Gallery"
+                      aria-disabled={busy}
+                      onClick={() => {
+                        if (!busy) fileRef.current?.click();
+                      }}
+                      onKeyDown={e => {
+                        if (!busy && (e.key === "Enter" || e.key === " ")) {
+                          e.preventDefault();
+                          fileRef.current?.click();
+                        }
+                      }}
+                      style={{
+                        width: "100%",
+                        minHeight: 120,
+                        padding: "18px 16px",
+                        borderRadius: 16,
+                        border: "2px dashed #7C3AED",
+                        background: file ? "#F5F3FF" : "#FAF5FF",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        textAlign: "center",
+                        gap: 8,
+                        cursor: busy ? "not-allowed" : "pointer",
+                        opacity: busy ? 0.72 : 1,
+                        boxSizing: "border-box",
+                        transition: "background 0.18s ease, border-color 0.18s ease"
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: "50%",
+                          background: "linear-gradient(135deg, #7C3AED 0%, #4F46E5 100%)",
+                          display: "grid",
+                          placeItems: "center",
+                          color: "#ffffff",
+                          boxShadow: "0 4px 12px rgba(109, 40, 217, 0.28)",
+                          flex: "none"
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="17 8 12 3 7 8" />
+                          <line x1="12" y1="3" x2="12" y2="15" />
+                        </svg>
+                      </div>
+                      <div style={{ fontSize: 14.5, fontWeight: 700, color: "#4C1D95", lineHeight: 1.3 }}>
+                        Tap to Select Video or Audio File from Gallery
+                      </div>
+                      <div style={{ fontSize: 12, color: "#6D28D9", fontWeight: 500 }}>
+                        Supported: MP4, WebM, MOV, MP3 · Any file size
+                      </div>
+                      {file && (
+                        <div
+                          style={{
+                            marginTop: 4,
+                            padding: "6px 12px",
+                            borderRadius: 999,
+                            background: "#EDE9FE",
+                            color: "#4C1D95",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            maxWidth: "100%",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap"
+                          }}
+                        >
+                          {file.name} · {formatFileSize(file.size)}
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        marginTop: 6
+                      }}
+                    >
+                      <p style={{ color: "#6B7280", fontSize: 11.5, margin: 0 }}>
+                        {uploadKind === "audio"
+                          ? "Supports background & lock-screen audio playback. Tap \"Change Thumbnail\" below to add cover art."
+                          : "Thumbnail is auto-captured at 1.0s for videos. Tap \"Change Thumbnail\" below for a custom cover."}
+                      </p>
+                      {file && !busy && (
+                        <button
+                          type="button"
+                          onClick={clearVideo}
+                          style={{
+                            background: "none",
+                            border: 0,
+                            color: "#B91C1C",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            flex: "none",
+                            padding: "2px 4px"
+                          }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Hidden gallery picker for Change Thumbnail button */}
                 <input
@@ -9105,7 +9230,7 @@ export default function App() {
                   );
                 })()}
 
-                {uploadSource === "youtube" ? (
+                {uploadSource === "youtube" && (
                   <div style={{ marginBottom: 14 }}>
                     <label style={{ display: "block", fontSize: 13, color: "#4C1D95", fontWeight: 600, marginBottom: 6 }}>
                       YouTube Video / Shorts Link
@@ -9125,47 +9250,6 @@ export default function App() {
                       <p style={{ color: "#B91C1C", fontSize: 12, margin: "6px 0 0" }}>
                         Could not detect a valid video ID from this link.
                       </p>
-                    )}
-                  </div>
-                ) : (
-                  <div style={{ marginBottom: 14 }}>
-                    <label style={{ display: "block", fontSize: 13, color: "#4C1D95", fontWeight: 600, marginBottom: 6 }}>
-                      {uploadKind === "audio"
-                        ? "Audio File (MP3 / M4A / WAV / OGG, max 20 MB)"
-                        : "Video / Audio File (MP4 / WebM / MOV / MP3, max 20 MB)"}
-                    </label>
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept={
-                        uploadKind === "audio"
-                          ? "audio/*,.mp3,.m4a,.wav,.ogg,.aac,.opus"
-                          : "video/*,audio/*,.mp3,.m4a,.wav,.ogg"
-                      }
-                      disabled={busy}
-                      style={{ width: "100%", color: "#0F0F0F", fontSize: 13 }}
-                      onChange={e => onPickVideo(e.target.files?.[0] || null)}
-                    />
-                    <p style={{ color: "#6B7280", fontSize: 11.5, margin: "6px 0 0" }}>
-                      {uploadKind === "audio"
-                        ? "Supports background & lock-screen audio playback. Tap \"Change Thumbnail\" above to add cover art."
-                        : "A thumbnail is automatically captured at 1.0s for videos. Tap \"Change Thumbnail\" above to pick a custom cover."}
-                    </p>
-                    {file && (
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
-                        <p style={{ color: "#5B21B6", fontSize: 12, fontWeight: 600, margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          Selected: {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)
-                        </p>
-                        {!busy && (
-                          <button
-                            type="button"
-                            onClick={clearVideo}
-                            style={{ background: "none", border: 0, color: "#B91C1C", fontSize: 12, fontWeight: 600, cursor: "pointer", flex: "none" }}
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
                     )}
                   </div>
                 )}

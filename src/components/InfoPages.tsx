@@ -273,7 +273,7 @@ export default function InfoPage({
             <ul style={ulStyle}>
               <li>Watch curated long-form videos and vertical Shorts on any device.</li>
               <li>Publish videos directly by pasting any YouTube or YouTube Shorts link — fast, free, and instant.</li>
-              <li>Upload short original clips (up to 20 MB) or record directly from your camera.</li>
+              <li>Upload original videos, Shorts, and audio files directly or record from your camera.</li>
               <li>Grow your channel with custom banners, bios, community posts, likes, comments, and playlists.</li>
               <li>Use MIVO AI Studio for Hindi captions, summaries, titles, chapters, and Shorts ideas.</li>
             </ul>
@@ -532,8 +532,7 @@ export default function InfoPage({
             <h2 style={h2Style}>2. User Content &amp; Embedded Videos</h2>
             <ul style={ulStyle}>
               <li>
-                You retain ownership of the original content you upload directly to MIVO (up to 20 MB
-                per file for short clips).
+                You retain ownership of the original content you upload directly to MIVO.
               </li>
               <li>
                 By publishing a YouTube or YouTube Shorts link, you confirm that the video is

@@ -1,19 +1,44 @@
 // Vercel Serverless Function: POST /api/s3-upload
-// Issues a short-lived IDrive e2 (S3-compatible) presigned PUT URL for an
-// authenticated user to upload videos, Shorts, audio, or thumbnails directly
-// from the browser with ACL: "public-read". Credentials remain strictly on server.
+// Issues short-lived IDrive e2 (S3-compatible) presigned URLs for authenticated users
+// to upload videos, Shorts, audio, or thumbnails directly from the browser with
+// ACL: "public-read". Supports both single PUT and S3 Multipart (chunked) uploads
+// so files of any size upload reliably without hitting Vercel's 4.5 MB body limit.
 
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import {
+  S3Client,
+  PutObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+type UploadAction =
+  | "presign"
+  | "multipart-init"
+  | "multipart-part"
+  | "multipart-complete"
+  | "multipart-abort";
+
+type MultipartPartInput = {
+  PartNumber?: number;
+  ETag?: string;
+};
 
 type VercelReq = {
   method?: string;
   headers?: Record<string, string | string[] | undefined>;
   body?: {
+    action?: UploadAction;
     folder?: string;
     filename?: string;
     contentType?: string;
     size?: number;
+    key?: string;
+    uploadId?: string;
+    partNumber?: number;
+    parts?: MultipartPartInput[];
   } | string;
 };
 
@@ -34,7 +59,8 @@ const VIDEO_TYPES = new Set([
   "video/quicktime",
   "video/x-m4v",
   "video/3gpp",
-  "video/ogg"
+  "video/ogg",
+  "video/x-matroska"
 ]);
 
 const AUDIO_TYPES = new Set([
@@ -63,6 +89,7 @@ const EXT_TO_MIME: Record<string, string> = {
   "3gp": "video/3gpp",
   "3gpp": "video/3gpp",
   ogv: "video/ogg",
+  mkv: "video/x-matroska",
   mp3: "audio/mpeg",
   mpeg: "audio/mpeg",
   m4a: "audio/mp4",
@@ -78,13 +105,9 @@ const EXT_TO_MIME: Record<string, string> = {
   gif: "image/gif"
 };
 
-const MAX_BYTES_BY_FOLDER: Record<FolderName, number> = {
-  long: 100 * 1024 * 1024,
-  shorts: 100 * 1024 * 1024,
-  audio: 50 * 1024 * 1024,
-  thumbnails: 10 * 1024 * 1024
-};
-
+const DEFAULT_PART_SIZE = 10 * 1024 * 1024; // 10 MB chunks for reliable large uploads
+const MIN_PART_SIZE = 5 * 1024 * 1024; // S3 minimum part size (except last part)
+const MAX_S3_PARTS = 10000;
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
 const OBJECT_ACL = "public-read" as const;
 
@@ -186,6 +209,7 @@ function defaultExtForMime(mime: string): string {
     "video/quicktime": "mov",
     "video/3gpp": "3gp",
     "video/ogg": "ogv",
+    "video/x-matroska": "mkv",
     "audio/mpeg": "mp3",
     "audio/mp4": "m4a",
     "audio/aac": "aac",
@@ -200,6 +224,36 @@ function defaultExtForMime(mime: string): string {
     "image/gif": "gif"
   };
   return map[mime] || "bin";
+}
+
+function computePartSize(totalSize?: number): number {
+  if (typeof totalSize !== "number" || !Number.isFinite(totalSize) || totalSize <= 0) {
+    return DEFAULT_PART_SIZE;
+  }
+  if (Math.ceil(totalSize / DEFAULT_PART_SIZE) <= MAX_S3_PARTS - 100) {
+    return DEFAULT_PART_SIZE;
+  }
+  const scaled = Math.ceil(totalSize / (MAX_S3_PARTS - 100));
+  const mb = 1024 * 1024;
+  return Math.max(MIN_PART_SIZE, Math.ceil(scaled / mb) * mb);
+}
+
+function isOwnedObjectKey(key: string, userId: string): boolean {
+  if (!key || !userId) return false;
+  if (key.includes("..") || key.startsWith("/")) return false;
+  return key.startsWith(`${userId}/`);
+}
+
+function extractSignedHeaders(url: string): string[] {
+  try {
+    const parsed = new URL(url);
+    return (parsed.searchParams.get("X-Amz-SignedHeaders") || "")
+      .split(";")
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
@@ -278,13 +332,128 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(502).json({ error: "Could not verify login session. Please try again." });
   }
 
-  let body: { folder?: string; filename?: string; contentType?: string; size?: number } = {};
+  let body: {
+    action?: UploadAction;
+    folder?: string;
+    filename?: string;
+    contentType?: string;
+    size?: number;
+    key?: string;
+    uploadId?: string;
+    partNumber?: number;
+    parts?: MultipartPartInput[];
+  } = {};
   try {
     body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
   } catch {
     return res.status(400).json({ error: "Invalid JSON body." });
   }
 
+  const action: UploadAction = body.action || "presign";
+  const s3 = new S3Client({
+    region,
+    endpoint,
+    forcePathStyle: true,
+    credentials: { accessKeyId, secretAccessKey },
+    // Prevents AWS SDK v3.729+ from injecting unsupported CRC32 checksum headers into browser PUT URLs
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED"
+  });
+
+  // 1) Sign a single chunk URL for an active multipart upload
+  if (action === "multipart-part") {
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    const uploadId = typeof body.uploadId === "string" ? body.uploadId.trim() : "";
+    const partNumber = typeof body.partNumber === "number" ? Math.floor(body.partNumber) : 0;
+
+    if (!isOwnedObjectKey(key, verifiedUserId) || !uploadId) {
+      return res.status(400).json({ error: "Invalid multipart upload key or uploadId." });
+    }
+    if (partNumber < 1 || partNumber > MAX_S3_PARTS) {
+      return res.status(400).json({ error: "Invalid part number." });
+    }
+
+    try {
+      const cmd = new UploadPartCommand({
+        Bucket: bucket,
+        Key: key,
+        UploadId: uploadId,
+        PartNumber: partNumber
+      });
+      const uploadUrl = await getSignedUrl(s3, cmd, { expiresIn: 1800 });
+      return res.status(200).json({
+        uploadUrl,
+        signedHeaders: extractSignedHeaders(uploadUrl)
+      });
+    } catch (err) {
+      console.error("[s3-upload] multipart-part failed:", err);
+      return res.status(500).json({ error: "Failed to sign upload chunk URL." });
+    }
+  }
+
+  // 2) Finalize a multipart upload once all chunks succeeded
+  if (action === "multipart-complete") {
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    const uploadId = typeof body.uploadId === "string" ? body.uploadId.trim() : "";
+    const rawParts = Array.isArray(body.parts) ? body.parts : [];
+
+    if (!isOwnedObjectKey(key, verifiedUserId) || !uploadId || rawParts.length === 0) {
+      return res.status(400).json({ error: "Invalid multipart completion payload." });
+    }
+
+    const parts = rawParts
+      .map(p => ({
+        PartNumber: typeof p.PartNumber === "number" ? Math.floor(p.PartNumber) : 0,
+        ETag: typeof p.ETag === "string" ? p.ETag.trim() : ""
+      }))
+      .filter(p => p.PartNumber >= 1 && p.PartNumber <= MAX_S3_PARTS && p.ETag.length > 0)
+      .sort((a, b) => a.PartNumber - b.PartNumber);
+
+    if (parts.length !== rawParts.length) {
+      return res.status(400).json({ error: "One or more uploaded chunks are missing an ETag." });
+    }
+
+    try {
+      await s3.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: bucket,
+          Key: key,
+          UploadId: uploadId,
+          MultipartUpload: { Parts: parts }
+        })
+      );
+      return res.status(200).json({
+        publicUrl: buildPublicObjectUrl(endpoint, bucket, key),
+        key
+      });
+    } catch (err) {
+      console.error("[s3-upload] multipart-complete failed:", err);
+      return res.status(500).json({ error: "Failed to finalize chunked video upload." });
+    }
+  }
+
+  // 3) Abort an incomplete multipart upload cleanly on failure/cancel
+  if (action === "multipart-abort") {
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    const uploadId = typeof body.uploadId === "string" ? body.uploadId.trim() : "";
+    if (!isOwnedObjectKey(key, verifiedUserId) || !uploadId) {
+      return res.status(400).json({ error: "Invalid multipart abort payload." });
+    }
+    try {
+      await s3.send(
+        new AbortMultipartUploadCommand({
+          Bucket: bucket,
+          Key: key,
+          UploadId: uploadId
+        })
+      );
+    } catch (err) {
+      console.error("[s3-upload] multipart-abort warning:", err);
+    }
+    return res.status(200).json({ ok: true });
+  }
+
+  // 4) Validate metadata for new upload ("presign" or "multipart-init")
   const folder = (body.folder || "").trim() as FolderName;
   if (!VALID_FOLDERS.has(folder)) {
     return res.status(400).json({ error: "Invalid upload folder." });
@@ -303,34 +472,50 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     });
   }
 
-  const maxBytes = MAX_BYTES_BY_FOLDER[folder];
-  if (typeof body.size === "number") {
-    if (!Number.isFinite(body.size) || body.size <= 0) {
-      return res.status(400).json({ error: "Invalid file size." });
-    }
-    if (body.size > maxBytes) {
-      const maxMb = Math.round(maxBytes / (1024 * 1024));
-      return res.status(413).json({
-        error: `File too large. Maximum allowed for ${folder} is ${maxMb} MB.`
-      });
-    }
+  // Reject only malformed non-positive sizes — no artificial file size cap!
+  if (typeof body.size === "number" && (!Number.isFinite(body.size) || body.size <= 0)) {
+    return res.status(400).json({ error: "Invalid file size." });
   }
 
   const ext = defaultExtForMime(contentType);
   const safeName = sanitizeFilename(rawFilename, ext);
   const key = `${verifiedUserId}/${folder}/${Date.now()}-${safeName}`;
+  const publicUrl = buildPublicObjectUrl(endpoint, bucket, key);
 
+  if (action === "multipart-init") {
+    try {
+      const partSize = computePartSize(body.size);
+      const initRes = await s3.send(
+        new CreateMultipartUploadCommand({
+          Bucket: bucket,
+          Key: key,
+          ContentType: contentType,
+          CacheControl: CACHE_CONTROL,
+          ACL: OBJECT_ACL
+        })
+      );
+      if (!initRes.UploadId) {
+        return res.status(500).json({ error: "IDrive e2 did not return a multipart uploadId." });
+      }
+      return res.status(200).json({
+        uploadId: initRes.UploadId,
+        key,
+        publicUrl,
+        contentType,
+        cacheControl: CACHE_CONTROL,
+        acl: OBJECT_ACL,
+        partSize
+      });
+    } catch (err) {
+      console.error("[s3-upload] multipart-init failed:", err);
+      return res.status(500).json({
+        error: "Failed to initialize chunked upload on IDrive e2."
+      });
+    }
+  }
+
+  // Default: single presigned PUT URL (up to 5 GB per S3 spec, no artificial app limit)
   try {
-    const s3 = new S3Client({
-      region,
-      endpoint,
-      forcePathStyle: true,
-      credentials: { accessKeyId, secretAccessKey },
-      // Prevents AWS SDK v3.729+ from injecting unsupported CRC32 checksum headers into browser PUT URLs
-      requestChecksumCalculation: "WHEN_REQUIRED",
-      responseChecksumValidation: "WHEN_REQUIRED"
-    });
-
     const command = new PutObjectCommand({
       Bucket: bucket,
       Key: key,
@@ -339,15 +524,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       ACL: OBJECT_ACL
     });
 
-    const uploadUrl = await getSignedUrl(s3, command, { expiresIn: 600 });
-    const parsed = new URL(uploadUrl);
-    const signedHeaders = (parsed.searchParams.get("X-Amz-SignedHeaders") || "")
-      .split(";")
-      .map(s => s.trim().toLowerCase())
-      .filter(Boolean);
-
-    const publicUrl = buildPublicObjectUrl(endpoint, bucket, key);
-
+    const uploadUrl = await getSignedUrl(s3, command, { expiresIn: 3600 });
     return res.status(200).json({
       uploadUrl,
       publicUrl,
@@ -355,7 +532,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       contentType,
       cacheControl: CACHE_CONTROL,
       acl: OBJECT_ACL,
-      signedHeaders
+      signedHeaders: extractSignedHeaders(uploadUrl)
     });
   } catch (err) {
     console.error("[s3-upload] presign failed:", err);
