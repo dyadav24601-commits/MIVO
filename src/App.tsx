@@ -5249,6 +5249,21 @@ export default function App() {
     }
   };
 
+  const isQuietPlaylistError = (err: { code?: string; message?: string } | null | undefined): boolean => {
+    if (!err) return false;
+    const code = (err.code || "").trim();
+    const msg = (err.message || "").toLowerCase();
+    return (
+      code === "42501" ||
+      code === "42P01" ||
+      code === "PGRST205" ||
+      code === "PGRST116" ||
+      msg.includes("permission denied") ||
+      msg.includes("does not exist") ||
+      msg.includes("could not find the table")
+    );
+  };
+
   const loadPlaylists = async () => {
     if (!supabase || !requireLogin()) return;
 
@@ -5258,6 +5273,14 @@ export default function App() {
       .order("created_at", { ascending: false });
 
     if (error) {
+      if (isQuietPlaylistError(error)) {
+        console.warn("[playlists] video_playlists unavailable or missing grant:", error.code, error.message);
+        setPlaylists([]);
+        setActivePlaylistId(null);
+        setPlaylistVideoIds([]);
+        setShowPlaylists(true);
+        return;
+      }
       setMessage("Playlists load error: " + error.message);
       return;
     }
@@ -5277,7 +5300,11 @@ export default function App() {
         .select("video_id")
         .eq("playlist_id", playlistId);
       if (error) {
-        setMessage("Playlist videos load error: " + error.message);
+        if (isQuietPlaylistError(error)) {
+          console.warn("[playlists] playlist_videos unavailable or missing grant:", error.code, error.message);
+        } else {
+          setMessage("Playlist videos load error: " + error.message);
+        }
         setPlaylistVideoIds([]);
       } else {
         setPlaylistVideoIds((data || []).map((r: { video_id: string }) => r.video_id));
@@ -10142,7 +10169,7 @@ export default function App() {
                       </button>
 
                       {playlists.length === 0 ? (
-                        <p style={{ color: "#aaa", fontSize: 13, marginTop: 12 }}>
+                        <p style={{ color: "#6B7280", fontSize: 13, marginTop: 12 }}>
                           अभी कोई playlist नहीं है। ऊपर नया नाम लिखकर बनाएँ।
                         </p>
                       ) : (
