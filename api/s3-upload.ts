@@ -6,6 +6,7 @@
 
 import {
   S3Client,
+  HeadBucketCommand,
   PutObjectCommand,
   CreateMultipartUploadCommand,
   UploadPartCommand,
@@ -116,6 +117,10 @@ type S3Diagnostics = {
   endpointHost: string;
   region: string;
   bucket: string;
+  accessKeyLen: number;
+  secretKeyLen: number;
+  looksSwapped: boolean;
+  endpointIsGenericRoot: boolean;
 };
 
 function cleanEnv(name: string): string {
@@ -206,11 +211,15 @@ function formatS3Error(
         ? e.message
         : String(err || "Unknown error");
   const statusLabel = statusCode ? `HTTP ${statusCode}` : "no HTTP status";
+  const hints: string[] = [];
+  if (meta.looksSwapped) hints.push("Access Key & Secret Key look SWAPPED in Vercel env vars");
+  if (meta.endpointIsGenericRoot) hints.push("IDRIVE_ENDPOINT is generic idrivee2.com (use exact bucket cluster endpoint)");
+  const hintSuffix = hints.length > 0 ? ` (${hints.join("; ")})` : "";
   return {
     code,
     statusCode,
     diagnostics: meta,
-    message: `${context} [${code} | ${statusLabel} | key=${meta.keyPrefix} | region=${meta.region} | bucket=${meta.bucket} | host=${meta.endpointHost}]: ${rawMsg}`
+    message: `${context} [${code} | ${statusLabel} | key=${meta.keyPrefix} | keyLen=${meta.accessKeyLen}/secLen=${meta.secretKeyLen} | region=${meta.region} | bucket=${meta.bucket} | host=${meta.endpointHost}]${hintSuffix}: ${rawMsg}`
   };
 }
 
@@ -358,8 +367,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return r204.json({});
   }
 
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed. Use POST." });
+  if (req.method !== "POST" && req.method !== "GET") {
+    return res.status(405).json({ error: "Method not allowed. Use GET or POST." });
   }
 
   const origin = getHeader(req, "origin");
@@ -368,36 +377,134 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return res.status(403).json({ error: "Forbidden origin." });
   }
 
-  const supabaseUrl = cleanEnv("SUPABASE_URL") || cleanEnv("VITE_SUPABASE_URL");
-  const supabaseApiKey =
-    cleanEnv("SUPABASE_SERVICE_ROLE_KEY") ||
-    cleanEnv("SUPABASE_ANON_KEY") ||
-    cleanEnv("VITE_SUPABASE_ANON_KEY");
-  if (!supabaseUrl || !supabaseApiKey) {
-    return res.status(503).json({
-      error: "Server auth is not configured (missing SUPABASE_URL / API key)."
-    });
-  }
-
+  const rawEnvRegion = cleanEnvAny(["IDRIVE_REGION", "AWS_REGION"]);
   const accessKeyId = cleanEnvAny(["IDRIVE_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"]);
   const secretAccessKey = cleanEnvAny(["IDRIVE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"]);
   const endpoint = normalizeEndpoint(cleanEnvAny(["IDRIVE_ENDPOINT", "IDRIVE_S3_ENDPOINT"]));
-  const region = resolveRegion(
-    cleanEnvAny(["IDRIVE_REGION", "AWS_REGION"]),
-    endpoint
-  );
+  const endpointRegionSlug = extractRegionSlug(endpoint);
+  const envRegionSlug = extractRegionSlug(rawEnvRegion);
+  const region = resolveRegion(rawEnvRegion, endpoint);
+  const regionSource: "endpoint" | "env" | "default" = endpointRegionSlug
+    ? "endpoint"
+    : envRegionSlug
+      ? "env"
+      : "default";
   const bucket = cleanEnvAny(["IDRIVE_BUCKET_NAME", "IDRIVE_BUCKET"]) || "mivo-videos";
+  const endpointHost = getEndpointHost(endpoint);
+  const endpointHostLower = endpointHost.toLowerCase();
+  const endpointIsGenericRoot =
+    endpointHostLower === "idrivee2.com" || endpointHostLower === "www.idrivee2.com";
+  const looksSwapped = accessKeyId.length > 0 && secretAccessKey.length > 0 && accessKeyId.length > secretAccessKey.length;
   const s3Meta: S3Diagnostics = {
     keyPrefix: maskKeyPrefix(accessKeyId),
-    endpointHost: getEndpointHost(endpoint),
+    endpointHost,
     region,
-    bucket
+    bucket,
+    accessKeyLen: accessKeyId.length,
+    secretKeyLen: secretAccessKey.length,
+    looksSwapped,
+    endpointIsGenericRoot
   };
 
   const missing: string[] = [];
   if (!accessKeyId) missing.push("IDRIVE_ACCESS_KEY_ID");
   if (!secretAccessKey) missing.push("IDRIVE_SECRET_ACCESS_KEY");
   if (!endpoint) missing.push("IDRIVE_ENDPOINT");
+
+  const supabaseUrl = cleanEnv("SUPABASE_URL") || cleanEnv("VITE_SUPABASE_URL");
+  const supabaseApiKey =
+    cleanEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    cleanEnv("SUPABASE_ANON_KEY") ||
+    cleanEnv("VITE_SUPABASE_ANON_KEY");
+
+  // GET /api/s3-upload: safe runtime health check (never exposes full keys or secrets)
+  if (req.method === "GET") {
+    const baseHealth = {
+      ok: true,
+      service: "s3-upload",
+      configured: missing.length === 0,
+      missing,
+      envLoaded: {
+        IDRIVE_ACCESS_KEY_ID: Boolean(cleanEnv("IDRIVE_ACCESS_KEY_ID")),
+        IDRIVE_SECRET_ACCESS_KEY: Boolean(cleanEnv("IDRIVE_SECRET_ACCESS_KEY")),
+        IDRIVE_ENDPOINT: Boolean(cleanEnv("IDRIVE_ENDPOINT")),
+        IDRIVE_REGION: Boolean(cleanEnv("IDRIVE_REGION")),
+        IDRIVE_BUCKET_NAME: Boolean(cleanEnv("IDRIVE_BUCKET_NAME")),
+        IDRIVE_BUCKET: Boolean(cleanEnv("IDRIVE_BUCKET")),
+        AWS_ACCESS_KEY_ID: Boolean(cleanEnv("AWS_ACCESS_KEY_ID")),
+        AWS_SECRET_ACCESS_KEY: Boolean(cleanEnv("AWS_SECRET_ACCESS_KEY")),
+        AWS_REGION: Boolean(cleanEnv("AWS_REGION"))
+      },
+      accessKeyLen: accessKeyId.length,
+      secretKeyLen: secretAccessKey.length,
+      looksSwapped,
+      endpointScheme: endpoint.startsWith("https://") ? "https" : endpoint ? "other" : "missing",
+      endpointIsGenericRoot,
+      endpointHasRegionSlug: Boolean(endpointRegionSlug),
+      regionRawWasUrl: /^https?:\/\//i.test(rawEnvRegion) || rawEnvRegion.includes("/"),
+      regionResolved: region,
+      regionSource,
+      forcePathStyle: true
+    };
+
+    const authHeaderGet = getHeader(req, "authorization");
+    const bearerGet = authHeaderGet.startsWith("Bearer ") ? authHeaderGet.slice(7).trim() : "";
+    if (!bearerGet || !supabaseUrl || !supabaseApiKey || missing.length > 0) {
+      return res.status(200).json(baseHealth);
+    }
+
+    // Authenticated GET additionally runs a live HeadBucket probe and returns masked key/host diagnostics
+    const baseUrlGet = supabaseUrl.replace(/\/rest\/v1\/?$/i, "").replace(/\/+$/, "");
+    try {
+      const userRes = await fetch(`${baseUrlGet}/auth/v1/user`, {
+        headers: {
+          apikey: supabaseApiKey,
+          Authorization: `Bearer ${bearerGet}`,
+          "User-Agent": "mivo-vercel-api/1.0"
+        }
+      });
+      if (!userRes.ok) {
+        return res.status(200).json(baseHealth);
+      }
+    } catch {
+      return res.status(200).json(baseHealth);
+    }
+
+    const probeClient = new S3Client({
+      region,
+      endpoint,
+      forcePathStyle: true,
+      credentials: { accessKeyId, secretAccessKey },
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED"
+    });
+    let headBucket: { ok: boolean; code?: string; statusCode?: number; message?: string } = { ok: false };
+    try {
+      await probeClient.send(new HeadBucketCommand({ Bucket: bucket }));
+      headBucket = { ok: true };
+    } catch (err) {
+      const detail = formatS3Error("HeadBucket failed", err, s3Meta);
+      headBucket = {
+        ok: false,
+        code: detail.code,
+        statusCode: detail.statusCode,
+        message: detail.message
+      };
+    }
+
+    return res.status(200).json({
+      ...baseHealth,
+      diagnostics: s3Meta,
+      headBucket
+    });
+  }
+
+  if (!supabaseUrl || !supabaseApiKey) {
+    return res.status(503).json({
+      error: "Server auth is not configured (missing SUPABASE_URL / API key)."
+    });
+  }
+
   if (missing.length > 0) {
     return res.status(503).json({
       error: `IDrive e2 S3 configured नहीं है। Vercel Environment Variables में जोड़ें: ${missing.join(", ")}`

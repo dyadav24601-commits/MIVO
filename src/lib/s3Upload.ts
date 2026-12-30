@@ -18,6 +18,10 @@ type S3Diagnostics = {
   endpointHost?: string;
   region?: string;
   bucket?: string;
+  looksSwapped?: boolean;
+  accessKeyLen?: number;
+  secretKeyLen?: number;
+  endpointIsGenericRoot?: boolean;
 };
 
 type PresignResponse = {
@@ -164,10 +168,22 @@ function formatDiagnosticsSuffix(d?: S3Diagnostics): string {
   if (!d) return "";
   const parts: string[] = [];
   if (d.keyPrefix) parts.push(`key=${d.keyPrefix}`);
+  if (typeof d.accessKeyLen === "number" && typeof d.secretKeyLen === "number") {
+    parts.push(`keyLen=${d.accessKeyLen}/secLen=${d.secretKeyLen}`);
+  }
   if (d.endpointHost) parts.push(`host=${d.endpointHost}`);
   if (d.region) parts.push(`region=${d.region}`);
   if (d.bucket) parts.push(`bucket=${d.bucket}`);
-  return parts.length > 0 ? ` [${parts.join(" | ")}]` : "";
+  const hints: string[] = [];
+  if (d.looksSwapped) {
+    hints.push("HINT: Access Key and Secret Key look SWAPPED in Vercel env vars");
+  }
+  if (d.endpointIsGenericRoot) {
+    hints.push("HINT: IDRIVE_ENDPOINT is generic idrivee2.com — copy your exact bucket cluster endpoint from IDrive e2 dashboard");
+  }
+  const diag = parts.length > 0 ? ` [${parts.join(" | ")}]` : "";
+  const hintText = hints.length > 0 ? ` (${hints.join("; ")})` : "";
+  return `${diag}${hintText}`;
 }
 
 function xhrPutBlob(params: {
