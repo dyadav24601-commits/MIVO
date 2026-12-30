@@ -47,7 +47,7 @@ type MultipartCompleteResponse = {
   error?: string;
 };
 
-const MULTIPART_THRESHOLD_BYTES = 16 * 1024 * 1024; // 16 MB
+const MULTIPART_THRESHOLD_BYTES = 100 * 1024 * 1024; // 100 MB (files under 100 MB use fast single presigned PUT)
 const DEFAULT_PART_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const SINGLE_PUT_MAX_S3_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB S3 single-PUT ceiling
 const MAX_CHUNK_RETRIES = 3;

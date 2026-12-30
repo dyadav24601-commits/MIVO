@@ -116,10 +116,59 @@ function cleanEnv(name: string): string {
 }
 
 function normalizeEndpoint(raw: string): string {
-  const trimmed = raw.replace(/\/+$/, "");
+  const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    // Keep only protocol + host so accidental trailing bucket/path doesn't break S3Client signing
+    return parsed.origin;
+  } catch {
+    return withScheme;
+  }
+}
+
+function resolveRegion(envRegion: string, endpoint: string): string {
+  const explicit = envRegion.trim();
+  if (explicit) return explicit;
+  // Detect standard region slugs inside endpoint hostname (e.g. ap-southeast-2, us-east-1, eu-central-1)
+  const match = endpoint.match(/\b([a-z]{2}(?:-[a-z]+)+-\d)\b/i);
+  if (match?.[1]) return match[1].toLowerCase();
+  return "us-east-1";
+}
+
+function formatS3Error(
+  context: string,
+  err: unknown,
+  meta: { endpoint: string; region: string; bucket: string }
+): { message: string; code: string; statusCode?: number; endpointHost: string } {
+  const e = (err || {}) as {
+    name?: string;
+    Code?: string;
+    code?: string;
+    message?: string;
+    $metadata?: { httpStatusCode?: number };
+    $response?: { statusCode?: number };
+  };
+  const code = String(e.Code || e.code || e.name || "UnknownS3Error").trim();
+  const statusCode = e.$metadata?.httpStatusCode ?? e.$response?.statusCode;
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof e.message === "string"
+        ? e.message
+        : String(err || "Unknown error");
+  let endpointHost = meta.endpoint;
+  try {
+    endpointHost = new URL(meta.endpoint).host;
+  } catch {}
+  const statusLabel = statusCode ? `HTTP ${statusCode}` : "no HTTP status";
+  return {
+    code,
+    statusCode,
+    endpointHost,
+    message: `${context} [${code} | ${statusLabel} | region=${meta.region} | bucket=${meta.bucket} | host=${endpointHost}]: ${rawMsg}`
+  };
 }
 
 function buildPublicObjectUrl(endpoint: string, bucket: string, key: string): string {
@@ -290,8 +339,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const accessKeyId = cleanEnv("IDRIVE_ACCESS_KEY_ID");
   const secretAccessKey = cleanEnv("IDRIVE_SECRET_ACCESS_KEY");
   const endpoint = normalizeEndpoint(cleanEnv("IDRIVE_ENDPOINT"));
-  const region = cleanEnv("IDRIVE_REGION") || "ap-southeast-2";
+  const region = resolveRegion(cleanEnv("IDRIVE_REGION"), endpoint);
   const bucket = cleanEnv("IDRIVE_BUCKET_NAME") || "mivo-videos";
+  const s3Meta = { endpoint, region, bucket };
 
   const missing: string[] = [];
   if (!accessKeyId) missing.push("IDRIVE_ACCESS_KEY_ID");
@@ -386,8 +436,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         signedHeaders: extractSignedHeaders(uploadUrl)
       });
     } catch (err) {
-      console.error("[s3-upload] multipart-part failed:", err);
-      return res.status(500).json({ error: "Failed to sign upload chunk URL." });
+      const detail = formatS3Error("Failed to sign upload chunk URL", err, s3Meta);
+      console.error("[s3-upload] multipart-part failed:", detail);
+      return res.status(500).json({ error: detail.message, code: detail.code, statusCode: detail.statusCode });
     }
   }
 
@@ -427,8 +478,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         key
       });
     } catch (err) {
-      console.error("[s3-upload] multipart-complete failed:", err);
-      return res.status(500).json({ error: "Failed to finalize chunked video upload." });
+      const detail = formatS3Error("Failed to finalize chunked video upload", err, s3Meta);
+      console.error("[s3-upload] multipart-complete failed:", detail);
+      return res.status(500).json({ error: detail.message, code: detail.code, statusCode: detail.statusCode });
     }
   }
 
@@ -507,9 +559,15 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         partSize
       });
     } catch (err) {
-      console.error("[s3-upload] multipart-init failed:", err);
+      const detail = formatS3Error("Failed to initialize chunked upload on IDrive e2", err, s3Meta);
+      console.error("[s3-upload] multipart-init failed:", detail);
       return res.status(500).json({
-        error: "Failed to initialize chunked upload on IDrive e2."
+        error: detail.message,
+        code: detail.code,
+        statusCode: detail.statusCode,
+        endpointHost: detail.endpointHost,
+        region,
+        bucket
       });
     }
   }
@@ -535,9 +593,15 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       signedHeaders: extractSignedHeaders(uploadUrl)
     });
   } catch (err) {
-    console.error("[s3-upload] presign failed:", err);
+    const detail = formatS3Error("Failed to generate IDrive e2 upload URL", err, s3Meta);
+    console.error("[s3-upload] presign failed:", detail);
     return res.status(500).json({
-      error: "Failed to generate IDrive e2 upload URL. Check IDRIVE_* credentials, region, and endpoint."
+      error: detail.message,
+      code: detail.code,
+      statusCode: detail.statusCode,
+      endpointHost: detail.endpointHost,
+      region,
+      bucket
     });
   }
 }
