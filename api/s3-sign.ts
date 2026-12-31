@@ -291,7 +291,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           Bucket: bucket,
           Key: key,
           ...(responseContentType ? { ResponseContentType: responseContentType } : {}),
-          ResponseCacheControl: "public, max-age=3600"
+          ResponseCacheControl: "public, max-age=21600, immutable"
         }),
         { expiresIn: PRESIGN_GET_EXPIRES_SEC }
       );
@@ -341,7 +341,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
             Bucket: bucket,
             Key: key,
             ...(responseContentType ? { ResponseContentType: responseContentType } : {}),
-            ResponseCacheControl: "public, max-age=3600"
+            ResponseCacheControl: "public, max-age=21600, immutable"
           }),
           { expiresIn: PRESIGN_GET_EXPIRES_SEC }
         );

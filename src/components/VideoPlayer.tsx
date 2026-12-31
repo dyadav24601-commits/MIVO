@@ -223,6 +223,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const resolvedPoster = useResolvedMediaUrl(rawResolvedPoster);
     const [resignedMediaSrc, setResignedMediaSrc] = useState<string | null>(null);
     const [videoError, setVideoError] = useState<string>("");
+    const [hasFirstFrame, setHasFirstFrame] = useState<boolean>(false);
     const mediaResignTriedRef = useRef(false);
     const effectiveMediaSrc = mediaIsIdrive
       ? (resignedMediaSrc || mediaSignState.url || "")
@@ -233,8 +234,26 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     useEffect(() => {
       setResignedMediaSrc(null);
       setVideoError("");
+      setHasFirstFrame(false);
       mediaResignTriedRef.current = false;
     }, [src]);
+
+    const updateBufferedRange = (el: HTMLMediaElement) => {
+      const b = el.buffered;
+      if (!b || b.length === 0) return;
+      const t = el.currentTime || 0;
+      let bestEnd = 0;
+      for (let i = 0; i < b.length; i++) {
+        const start = b.start(i);
+        const end = b.end(i);
+        if (t >= start - 0.5 && t <= end + 0.5) {
+          bestEnd = end;
+          break;
+        }
+        if (end > bestEnd) bestEnd = end;
+      }
+      setBufferedEnd(bestEnd);
+    };
 
     const [playing, setPlaying] = useState(false);
     const [muted, setMuted] = useState(false);
@@ -1507,13 +1526,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     };
 
     const handleSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      const val = Number(e.target.value);
+      const raw = Number(e.target.value);
+      const maxDur = Number.isFinite(duration) && duration > 0 ? duration : raw;
+      const val = Math.max(0, Math.min(maxDur, Number.isFinite(raw) ? raw : 0));
       setCurrentTime(val);
       if (youtubeId) {
         ytTimeRef.current = val;
         sendYouTubeCommand(ytIframeRef.current, "seekTo", [val, true]);
       } else if (videoRef.current) {
-        videoRef.current.currentTime = val;
+        try {
+          videoRef.current.currentTime = val;
+        } catch {}
       }
     };
 
@@ -1912,11 +1935,23 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 setBuffering(true);
                 setVideoError("");
               }}
-              onLoadedData={() => setBuffering(false)}
+              onLoadedData={e => {
+                setBuffering(false);
+                setHasFirstFrame(true);
+                updateBufferedRange(e.currentTarget);
+              }}
+              onProgress={e => updateBufferedRange(e.currentTarget)}
+              onSeeking={() => setBuffering(true)}
+              onSeeked={e => {
+                setBuffering(false);
+                setHasFirstFrame(true);
+                updateBufferedRange(e.currentTarget);
+              }}
               onWaiting={() => setBuffering(true)}
               onCanPlay={e => {
                 setBuffering(false);
                 setVideoError("");
+                updateBufferedRange(e.currentTarget);
                 const v = e.currentTarget;
                 if (!userMutedRef.current) {
                   v.muted = false;
@@ -1939,6 +1974,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 }
                 externalPauseRef.current = false;
                 setVideoError("");
+                setHasFirstFrame(true);
                 setIsStarted(true);
                 setAutoplayBlocked(false);
                 setBuffering(false);
@@ -1996,6 +2032,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 v.playbackRate = playbackRate;
                 v.loop = effectiveLoop;
                 setDuration(v.duration || 0);
+                updateBufferedRange(v);
                 applyPendingMediaSwitch(v);
               }}
               onTimeUpdate={e => {
@@ -2003,9 +2040,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 if (!scrubbingRef.current) {
                   setCurrentTime(v.currentTime || 0);
                 }
-                if (v.buffered && v.buffered.length > 0) {
-                  setBufferedEnd(v.buffered.end(v.buffered.length - 1));
-                }
+                updateBufferedRange(v);
               }}
               onEnded={() => {
                 if (loopRef.current) return;
@@ -2310,6 +2345,28 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             </>
           ) : (
             <>
+
+          {/* Instant blurred thumbnail preview until the first frame renders */}
+          {!youtubeId && !useAudioElement && !hasFirstFrame && !videoError && safePosterAttr && !posterFailed && (
+            <img
+              src={safePosterAttr}
+              alt=""
+              aria-hidden="true"
+              onError={() => setPosterFailed(true)}
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                filter: "blur(14px)",
+                transform: "scale(1.08)",
+                opacity: 0.72,
+                pointerEvents: "none",
+                zIndex: 2
+              }}
+            />
+          )}
 
           {/* Single centered circular buffering spinner (mutually exclusive with Play/Pause icon) */}
           {(isBuffering || isMediaSigning) && !videoError && (

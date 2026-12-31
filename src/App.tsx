@@ -973,7 +973,7 @@ const fmtShortTime = (s: number) => {
 function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScreen, ccEnabled, onRestoreScreen, ui, actions }: {
   video: Video;
   active: boolean;
-  preloadMode: "metadata" | "none";
+  preloadMode: "auto" | "metadata" | "none";
   muted: boolean;
   playbackRate: SpeedOption;
   clearScreen: boolean;
@@ -1001,6 +1001,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const [resignedVideoUrl, setResignedVideoUrl] = useState<string | null>(null);
   const [resignedThumbUrl, setResignedThumbUrl] = useState<string | null>(null);
   const [videoError, setVideoError] = useState<string>("");
+  const [hasFirstFrame, setHasFirstFrame] = useState<boolean>(false);
+  const [buffering, setBuffering] = useState<boolean>(false);
   const videoResignTriedRef = useRef(false);
   const thumbResignTriedRef = useRef(false);
   const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
@@ -1028,6 +1030,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     setPosterVideoFailed(false);
     setHealFailed(false);
     setVideoError("");
+    setHasFirstFrame(false);
+    setBuffering(false);
     setResignedVideoUrl(null);
     setResignedThumbUrl(null);
     videoResignTriedRef.current = false;
@@ -1323,83 +1327,207 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           ) : (
             renderPosterFallback()
           )
-        ) : active ? (
+        ) : (active || preloadMode === "metadata") ? (
           effectiveVideoUrl ? (
-            <video
-              key={`short:${effectiveVideoUrl}`}
-              ref={vid}
-              src={effectiveVideoUrl}
-              poster={effectiveThumbUrl || healedThumb || undefined}
-              autoPlay
-              muted={muted}
-              loop
-              playsInline
-              preload="auto"
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "contain",
-                background: "#000",
-                display: "block",
-                pointerEvents: "none"
-              }}
-              onCanPlay={e => {
-                setVideoError("");
-                const v = e.currentTarget;
-                if (active && v.paused) {
-                  v.play().catch(() => {
-                    v.muted = true;
-                    v.play().catch(() => {});
-                  });
-                }
-              }}
-              onPlaying={() => setVideoError("")}
-              onError={e => {
-                const code = e.currentTarget.error?.code;
-                if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
-                  videoResignTriedRef.current = true;
-                  void requestSignedMediaUrl(video.video_url, true).then(fresh => {
-                    if (fresh) {
-                      setResignedVideoUrl(fresh);
-                    } else {
-                      setVideoError("Could not authorize Short stream. Tap Retry.");
-                    }
-                  });
-                  return;
-                }
-                setVideoError(
-                  code === 2
-                    ? "Network error while streaming Short."
-                    : code === 3
-                    ? "Video format decode error on this browser."
-                    : code === 4
-                    ? "Short video source could not be loaded."
-                    : "Unable to play this Short. Tap Retry."
-                );
-              }}
-              onLoadedMetadata={e => {
-                const d = e.currentTarget.duration;
-                if (Number.isFinite(d) && d > 0) setDur(d);
-                if (!video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
-                  void autoHealVideoThumbnail({
-                    videoId: video.id,
-                    videoUrl: effectiveVideoUrl,
-                    ownerUserId: video.user_id,
-                    seekSeconds: 0.5
-                  }).then(url => {
-                    if (url) setHealedThumb(url);
-                    else setHealFailed(true);
-                  });
-                }
-              }}
-              onTimeUpdate={e => {
-                const v = e.currentTarget;
-                if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
-                if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
-              }}
-            />
+            <>
+              <video
+                key={`short:${effectiveVideoUrl}`}
+                ref={vid}
+                src={effectiveVideoUrl}
+                poster={effectiveThumbUrl || healedThumb || undefined}
+                autoPlay={active}
+                muted={active ? muted : true}
+                loop
+                playsInline
+                preload={active ? "auto" : "metadata"}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  background: "#000",
+                  display: "block",
+                  pointerEvents: "none"
+                }}
+                onLoadStart={() => {
+                  if (active) setBuffering(true);
+                }}
+                onLoadedData={() => {
+                  setHasFirstFrame(true);
+                  setBuffering(false);
+                }}
+                onWaiting={() => {
+                  if (active) setBuffering(true);
+                }}
+                onSeeking={() => {
+                  if (active) setBuffering(true);
+                }}
+                onSeeked={() => {
+                  setHasFirstFrame(true);
+                  setBuffering(false);
+                }}
+                onCanPlay={e => {
+                  setVideoError("");
+                  setBuffering(false);
+                  const v = e.currentTarget;
+                  if (active && v.paused) {
+                    v.play().catch(() => {
+                      v.muted = true;
+                      v.play().catch(() => {});
+                    });
+                  }
+                }}
+                onPlaying={() => {
+                  setVideoError("");
+                  setHasFirstFrame(true);
+                  setBuffering(false);
+                }}
+                onError={e => {
+                  const code = e.currentTarget.error?.code;
+                  setBuffering(false);
+                  if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
+                    videoResignTriedRef.current = true;
+                    void requestSignedMediaUrl(video.video_url, true).then(fresh => {
+                      if (fresh) {
+                        setResignedVideoUrl(fresh);
+                      } else if (active) {
+                        setVideoError("Could not authorize Short stream. Tap Retry.");
+                      }
+                    });
+                    return;
+                  }
+                  if (active) {
+                    setVideoError(
+                      code === 2
+                        ? "Network error while streaming Short."
+                        : code === 3
+                        ? "Video format decode error on this browser."
+                        : code === 4
+                        ? "Short video source could not be loaded."
+                        : "Unable to play this Short. Tap Retry."
+                    );
+                  }
+                }}
+                onLoadedMetadata={e => {
+                  const d = e.currentTarget.duration;
+                  if (Number.isFinite(d) && d > 0) setDur(d);
+                  if (active && !video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
+                    void autoHealVideoThumbnail({
+                      videoId: video.id,
+                      videoUrl: effectiveVideoUrl,
+                      ownerUserId: video.user_id,
+                      seekSeconds: 0.5
+                    }).then(url => {
+                      if (url) setHealedThumb(url);
+                      else setHealFailed(true);
+                    });
+                  }
+                }}
+                onTimeUpdate={e => {
+                  const v = e.currentTarget;
+                  if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
+                  if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
+                }}
+              />
+              {!active && (
+                <div style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none" }}>
+                  {renderPosterFallback()}
+                </div>
+              )}
+              {active && !hasFirstFrame && !videoError && (effectiveThumbUrl || healedThumb) && (
+                <img
+                  src={effectiveThumbUrl || healedThumb || undefined}
+                  alt=""
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    filter: "blur(14px)",
+                    transform: "scale(1.08)",
+                    opacity: 0.78,
+                    zIndex: 2,
+                    pointerEvents: "none"
+                  }}
+                />
+              )}
+              {active && (buffering || !hasFirstFrame) && !videoError && (
+                <div
+                  aria-label="Loading Short"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "grid",
+                    placeItems: "center",
+                    pointerEvents: "none",
+                    zIndex: 4
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: "50%",
+                      background: "rgba(15, 10, 30, 0.55)",
+                      display: "grid",
+                      placeItems: "center",
+                      boxShadow: "0 4px 16px rgba(0, 0, 0, 0.35)"
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: "50%",
+                        border: "3px solid rgba(255, 255, 255, 0.28)",
+                        borderTopColor: "#7C3AED",
+                        animation: "mivoSpin 0.8s linear infinite"
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
-            renderPosterFallback()
+            <>
+              {renderPosterFallback()}
+              {active && isShortVideoSigning && !videoError && (
+                <div
+                  aria-label="Preparing Short"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "grid",
+                    placeItems: "center",
+                    pointerEvents: "none",
+                    zIndex: 4
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: "50%",
+                      background: "rgba(15, 10, 30, 0.55)",
+                      display: "grid",
+                      placeItems: "center"
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: "50%",
+                        border: "3px solid rgba(255, 255, 255, 0.28)",
+                        borderTopColor: "#7C3AED",
+                        animation: "mivoSpin 0.8s linear infinite"
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
           )
         ) : (
           renderPosterFallback()
@@ -1770,6 +1898,13 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
     return () => window.removeEventListener("keydown", onKey);
   }, [list.length, onClose, menuOpen, clearScreen]);
 
+  useEffect(() => {
+    const nearby = list.slice(Math.max(0, idx - 1), idx + 4);
+    if (nearby.length > 0) {
+      void prefetchSignedMediaUrls(nearby.flatMap(v => [v.video_url, v.thumbnail_url]));
+    }
+  }, [idx, list]);
+
   const onScroll = () => {
     if (rafRef.current !== null) return;
     rafRef.current = requestAnimationFrame(() => {
@@ -1882,7 +2017,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             key={v.id}
             video={v}
             active={i === idx}
-            preloadMode={i === idx ? "metadata" : "none"}
+            preloadMode={i === idx ? "auto" : i === idx + 1 || i === idx - 1 ? "metadata" : "none"}
             muted={muted}
             playbackRate={1}
             clearScreen={clearScreen}
@@ -5972,6 +6107,17 @@ export default function App() {
   const hasPrevTrack =
     activeQueue.length > 1 || playHistoryIdsRef.current.length > 0 || repeatMode === "all";
 
+  const nextPreloadCandidate =
+    playing && hasNextTrack && repeatMode !== "one"
+      ? (() => {
+          const ni = getNextQueueIndex(activeQueue.length, activeQueueIndex, repeatMode, shuffle);
+          const cand = ni >= 0 ? activeQueue[ni] : null;
+          if (!cand || cand.id === playing.id || extractYouTubeVideoId(cand.video_url)) return null;
+          return cand;
+        })()
+      : null;
+  const nextPreloadVideoUrl = useResolvedMediaUrl(nextPreloadCandidate?.video_url || "");
+
   const playNextTrack = (fromEnded = false) => {
     if (!playing || activeQueue.length === 0) return;
     if (fromEnded && repeatMode === "off" && !autoplayNext) return;
@@ -9805,6 +9951,17 @@ export default function App() {
                 onReport={openReport}
                 onEnded={() => playNextTrack(true)}
               />
+              {nextPreloadCandidate && nextPreloadVideoUrl && !isAudioUrl(nextPreloadCandidate.video_url) && (
+                <video
+                  key={`preload:${nextPreloadCandidate.id}`}
+                  src={nextPreloadVideoUrl}
+                  preload="metadata"
+                  muted
+                  playsInline
+                  aria-hidden="true"
+                  style={{ display: "none" }}
+                />
+              )}
               </div>
 
               {!miniPlayer && (

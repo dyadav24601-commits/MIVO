@@ -4,6 +4,7 @@
 // per-chunk retry and real-time byte-level progress) for files 100 MB and larger.
 
 import { supabase } from "./supabase";
+import { optimizeMp4Faststart } from "./mp4Faststart";
 
 export type S3UploadFolder = "long" | "shorts" | "audio" | "thumbnails";
 
@@ -430,12 +431,21 @@ export async function uploadToIdriveS3(params: {
     .trim()
     .toLowerCase();
 
+  // Automatically move MP4 `moov` metadata atom to the front (+faststart) before uploading
+  // so mobile players start streaming in <0.5s without seeking to the end of the file first.
+  let uploadFile: Blob = file;
+  if (folder === "long" || folder === "shorts") {
+    onStatus?.("Optimizing video for instant startup...");
+    const fast = await optimizeMp4Faststart(file, resolvedType, rawName);
+    uploadFile = fast.file;
+  }
+
   // Large files (>= 100 MB) use chunked S3 Multipart Upload with per-chunk retry
-  if (file.size >= MULTIPART_THRESHOLD_BYTES) {
+  if (uploadFile.size >= MULTIPART_THRESHOLD_BYTES) {
     const multiRes = await uploadMultipartChunked({
       token,
       folder,
-      file,
+      file: uploadFile,
       rawName,
       resolvedType,
       onProgress,
@@ -445,12 +455,12 @@ export async function uploadToIdriveS3(params: {
       return { publicUrl: multiRes.publicUrl, key: multiRes.key, error: multiRes.error };
     }
     // Seamless fallback if bucket CORS doesn't expose ETag yet (supports up to 5 GB single PUT)
-    if (file.size <= SINGLE_PUT_MAX_S3_BYTES) {
-      onStatus?.(`Uploading ${formatFileSize(file.size)}...`);
-      return uploadSinglePut({ token, folder, file, rawName, resolvedType, onProgress });
+    if (uploadFile.size <= SINGLE_PUT_MAX_S3_BYTES) {
+      onStatus?.(`Uploading ${formatFileSize(uploadFile.size)}...`);
+      return uploadSinglePut({ token, folder, file: uploadFile, rawName, resolvedType, onProgress });
     }
     return { publicUrl: null, key: null, error: multiRes.error };
   }
 
-  return uploadSinglePut({ token, folder, file, rawName, resolvedType, onProgress });
+  return uploadSinglePut({ token, folder, file: uploadFile, rawName, resolvedType, onProgress });
 }
