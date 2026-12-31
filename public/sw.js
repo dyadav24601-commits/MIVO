@@ -1,7 +1,5 @@
-const CACHE_NAME = "mivo-static-v75";
+const CACHE_NAME = "mivo-static-v76";
 const CORE_ASSETS = [
-  "/",
-  "/index.html",
   "/manifest.json?v=6",
   "/icon-192.png?v=3",
   "/icon-512.png?v=3",
@@ -11,23 +9,30 @@ const CORE_ASSETS = [
 ];
 
 self.addEventListener("install", event => {
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(cache => cache.addAll(CORE_ASSETS)).catch(() => {})
   );
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", event => {
   event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
         keys
           .filter(key => key !== CACHE_NAME)
           .map(key => caches.delete(key))
-      )
-    )
+      );
+      await self.clients.claim();
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of clients) {
+        try {
+          client.postMessage({ type: "MIVO_SW_UPDATED", version: CACHE_NAME });
+        } catch {}
+      }
+    })()
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", event => {
@@ -46,6 +51,12 @@ self.addEventListener("fetch", event => {
     url.searchParams.has("state")
   ) return;
 
+  // Never cache HTML navigations or root shell so mobile always boots the latest JS bundle
+  if (req.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {
+    event.respondWith(fetch(req, { cache: "no-store" }));
+    return;
+  }
+
   // Network-first so web browsers and Android WebView always get the latest UI immediately
   event.respondWith(
     fetch(req)
@@ -56,7 +67,7 @@ self.addEventListener("fetch", event => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then(cached => cached || (req.mode === "navigate" ? caches.match("/") || caches.match("/index.html") : undefined)))
+      .catch(() => caches.match(req))
   );
 });
 

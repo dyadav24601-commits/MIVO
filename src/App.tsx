@@ -1008,6 +1008,9 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const thumbResignTriedRef = useRef(false);
   const shortStallTimerRef = useRef<number | null>(null);
   const shortStallAttemptsRef = useRef(0);
+  const userPausedRef = useRef(false);
+  const lastPlayErrRef = useRef("");
+  const [debugLine, setDebugLine] = useState("v76 | init");
   const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const ytId = extractYouTubeVideoId(video.video_url);
@@ -1034,11 +1037,11 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   };
 
   const scheduleShortStallRecovery = (el: HTMLVideoElement | null) => {
-    if (!el || !active || ytId) return;
+    if (!el || !active || ytId || userPausedRef.current) return;
     clearShortStall();
     shortStallTimerRef.current = window.setTimeout(() => {
       shortStallTimerRef.current = null;
-      if (!active || !el) return;
+      if (!active || !el || userPausedRef.current) return;
       if (el.readyState >= 3 && !el.paused) return;
       shortStallAttemptsRef.current += 1;
       if (shortStallAttemptsRef.current === 1) {
@@ -1046,9 +1049,12 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           if (Number.isFinite(el.currentTime) && el.readyState < 3 && el.currentTime > 0) {
             el.currentTime = el.currentTime;
           }
-          el.play().catch(() => {
+          el.play().catch(err => {
+            lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
             el.muted = true;
-            el.play().catch(() => {});
+            el.play().catch(e2 => {
+              lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
+            });
           });
         } catch {}
         scheduleShortStallRecovery(el);
@@ -1086,11 +1092,45 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     videoResignTriedRef.current = false;
     thumbResignTriedRef.current = false;
     shortStallAttemptsRef.current = 0;
+    userPausedRef.current = false;
+    lastPlayErrRef.current = "";
     clearShortStall();
     setHealedThumb(getHealedThumbnailUrl(video.id));
     ytPlayingRef.current = true;
     return () => clearShortStall();
   }, [video.id, video.video_url, video.thumbnail_url, video.duration]);
+
+  useEffect(() => {
+    if (!active) return;
+    const updateDebug = () => {
+      if (ytId) {
+        setDebugLine(`v76 | YT:${ytId} | m:${muted ? "Y" : "N"} | p:${ytPlayingRef.current ? "N" : "Y"} | t:${curTime.toFixed(1)}`);
+        return;
+      }
+      const el = vid.current;
+      const srcType = isShortHls ? "HLS" : shortIsIdriveVideo ? "IDrive" : "Direct";
+      const signStatus = shortIsIdriveVideo
+        ? (resignedVideoUrl ? "re-signed" : shortVideoSignState.loading ? "signing" : shortVideoSignState.failed ? "signFAIL" : signedShortVideo ? "signed" : "empty")
+        : "raw";
+      if (!el) {
+        setDebugLine(`v76 | ${srcType}(${signStatus}) | no-<video>${lastPlayErrRef.current ? " | " + lastPlayErrRef.current.slice(0, 48) : ""}`);
+        return;
+      }
+      const errTxt = el.error
+        ? `ERR(${el.error.code}):${el.error.message || ""}`
+        : lastPlayErrRef.current
+        ? `PLAY:${lastPlayErrRef.current}`
+        : videoError
+        ? `UI:${videoError}`
+        : "";
+      setDebugLine(
+        `v76 | ${srcType}(${signStatus}) | RS:${el.readyState} NS:${el.networkState} | P:${el.paused ? "Y" : "N"} M:${el.muted ? "Y" : "N"} t:${(el.currentTime || 0).toFixed(1)}${errTxt ? " | " + errTxt.slice(0, 64) : ""}`
+      );
+    };
+    updateDebug();
+    const id = window.setInterval(updateDebug, 400);
+    return () => window.clearInterval(id);
+  }, [active, ytId, isShortHls, shortIsIdriveVideo, resignedVideoUrl, shortVideoSignState.loading, shortVideoSignState.failed, signedShortVideo, muted, curTime, videoError]);
 
   useEffect(() => {
     if (ytId || !effectiveVideoUrl || !isShortHls || (!active && preloadMode !== "metadata")) return;
@@ -1109,19 +1149,40 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   useEffect(() => {
     if (shortIsIdriveVideo && shortVideoSignState.failed && !resignedVideoUrl && active) {
       setVideoError("Could not authorize Short stream. Tap Retry.");
+      lastPlayErrRef.current = "sign-failed";
     }
   }, [shortIsIdriveVideo, shortVideoSignState.failed, resignedVideoUrl, active]);
 
   useEffect(() => {
     const v = vid.current;
     if (!v || ytId) return;
+    v.setAttribute("playsinline", "true");
+    v.setAttribute("webkit-playsinline", "true");
+    v.playsInline = true;
     if (active) {
+      if (userPausedRef.current) return;
       v.muted = muted;
       v.playbackRate = playbackRate;
-      v.play().catch(() => {
-        v.muted = true;
-        v.play().catch(() => {});
-      });
+      const tryPlay = () => {
+        v.play()
+          .then(() => {
+            lastPlayErrRef.current = "";
+          })
+          .catch(err => {
+            lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
+            if (!v.muted) {
+              v.muted = true;
+              v.play()
+                .then(() => {
+                  lastPlayErrRef.current = "auto-muted-fallback";
+                })
+                .catch(e2 => {
+                  lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
+                });
+            }
+          });
+      };
+      tryPlay();
     } else {
       v.pause();
     }
@@ -1223,9 +1284,22 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     const v = vid.current;
     if (!v) return;
     if (v.paused) {
-      v.play().catch(() => {});
+      userPausedRef.current = false;
+      v.play()
+        .then(() => {
+          lastPlayErrRef.current = "";
+        })
+        .catch(err => {
+          lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
+          v.muted = true;
+          v.play().catch(e2 => {
+            lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
+          });
+        });
       triggerPulse("play");
     } else {
+      userPausedRef.current = true;
+      clearShortStall();
       v.pause();
       triggerPulse("pause");
     }
@@ -1450,23 +1524,36 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   setVideoError("");
                   setBuffering(false);
                   const v = e.currentTarget;
-                  if (active && v.paused) {
-                    v.play().catch(() => {
-                      v.muted = true;
-                      v.play().catch(() => {});
-                    });
+                  if (v.readyState >= 2) setHasFirstFrame(true);
+                  if (active && v.paused && !userPausedRef.current) {
+                    v.play()
+                      .then(() => {
+                        lastPlayErrRef.current = "";
+                      })
+                      .catch(err => {
+                        lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
+                        v.muted = true;
+                        v.play().catch(e2 => {
+                          lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
+                        });
+                      });
                   }
                 }}
                 onPlaying={() => {
                   clearShortStall();
                   shortStallAttemptsRef.current = 0;
+                  lastPlayErrRef.current = "";
                   setVideoError("");
                   setHasFirstFrame(true);
                   setBuffering(false);
                 }}
                 onError={e => {
                   clearShortStall();
-                  const code = e.currentTarget.error?.code;
+                  const el = e.currentTarget;
+                  const code = el.error?.code;
+                  lastPlayErrRef.current = el.error
+                    ? `ERR(${el.error.code}):${el.error.message || ""}`
+                    : "unknown-media-error";
                   setBuffering(false);
                   if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
                     videoResignTriedRef.current = true;
@@ -1508,6 +1595,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 }}
                 onTimeUpdate={e => {
                   const v = e.currentTarget;
+                  if (v.currentTime > 0) setHasFirstFrame(true);
                   if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
                   if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
                 }}
@@ -1615,6 +1703,40 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           )
         ) : (
           renderPosterFallback()
+        )}
+
+        {/* Temporary on-screen v76 debug badge to diagnose mobile Shorts playback live */}
+        {active && (
+          <div
+            data-mivo-debug="v76"
+            style={{
+              position: "absolute",
+              top: "calc(56px + env(safe-area-inset-top, 0px))",
+              left: 12,
+              right: 12,
+              zIndex: 25,
+              pointerEvents: "none",
+              display: "flex",
+              justifyContent: "flex-start"
+            }}
+          >
+            <span
+              style={{
+                background: "rgba(0,0,0,0.72)",
+                color: "#d8b4fe",
+                border: "1px solid rgba(167,139,250,0.45)",
+                borderRadius: 6,
+                padding: "3px 7px",
+                fontSize: 10,
+                lineHeight: 1.3,
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                wordBreak: "break-word",
+                maxWidth: "100%"
+              }}
+            >
+              {debugLine}
+            </span>
+          </div>
         )}
 
         {active && !ytId && videoError && (
@@ -2613,7 +2735,7 @@ export default function App() {
   const [reportOk, setReportOk] = useState(false);
 
   const [shortsOpen, setShortsOpen] = useState(false);
-  const [shortsMuted, setShortsMuted] = useState(false);
+  const [shortsMuted, setShortsMuted] = useState(true);
   const [shortsList, setShortsList] = useState<Video[]>([]);
   const [shortsStart, setShortsStart] = useState(0);
   const [curShort, setCurShort] = useState<Video | null>(null);

@@ -85,10 +85,50 @@ if (rootEl) {
   );
 }
 
+const CURRENT_SW_CACHE = 'mivo-static-v76';
+const RELOAD_GUARD_KEY = 'mivo_sw_reloaded_v76';
+
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  // Immediately delete stale caches from older Service Worker versions
+  if ('caches' in window) {
+    caches.keys().then(keys => {
+      keys
+        .filter(k => k.startsWith('mivo-') && k !== CURRENT_SW_CACHE)
+        .forEach(k => { caches.delete(k).catch(() => {}); });
+    }).catch(() => {});
+  }
+
+  const reloadOnce = () => {
+    try {
+      if (sessionStorage.getItem(RELOAD_GUARD_KEY) === '1') return;
+      sessionStorage.setItem(RELOAD_GUARD_KEY, '1');
+    } catch {}
+    window.location.reload();
+  };
+
+  navigator.serviceWorker.addEventListener('message', event => {
+    if (event.data && event.data.type === 'MIVO_SW_UPDATED' && event.data.version === CURRENT_SW_CACHE) {
+      reloadOnce();
+    }
+  });
+
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) {
+      hadController = true;
+      return;
+    }
+    reloadOnce();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(err => {
-      console.warn('Service worker registration skipped:', err);
-    });
+    navigator.serviceWorker
+      .register('/sw.js?v=76', { updateViaCache: 'none' })
+      .then(reg => {
+        reg.update().catch(() => {});
+      })
+      .catch(err => {
+        console.warn('Service worker registration skipped:', err);
+      });
   });
 }
