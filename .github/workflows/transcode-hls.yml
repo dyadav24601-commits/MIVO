@@ -113,7 +113,7 @@ jobs:
           print(f"Downloaded {size_mb:.2f} MiB to {dest}")
           PY
 
-      - name: Transcode to 240p, 360p, 720p Adaptive HLS
+      - name: Transcode to 144p, 240p, 360p, 480p Adaptive HLS
         run: |
           rm -rf /tmp/mivo_hls_out
           chmod +x scripts/transcode-hls.sh
@@ -195,7 +195,7 @@ jobs:
               with open(summary_path, "a", encoding="utf-8") as sf:
                   sf.write("### Adaptive HLS Conversion Complete\n")
                   sf.write(f"- **Files uploaded:** {uploaded}\n")
-                  sf.write(f"- **Total size (240p + 360p + 720p):** {total_bytes / (1024 * 1024):.2f} MiB\n")
+                  sf.write(f"- **Total size (144p + 240p + 360p + 480p):** {total_bytes / (1024 * 1024):.2f} MiB\n")
                   sf.write(f"- **Master playlist URL:** `{master_url}`\n")
                   sf.write("\nUse this URL in a **new test video row** in Supabase (`video_url`). Original video was not modified.\n")
           PY

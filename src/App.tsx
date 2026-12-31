@@ -66,7 +66,7 @@ import {
   useResolvedMediaState,
   useResolvedMediaUrl
 } from "./lib/mediaUrls";
-import { attachHlsStream, isHlsUrl } from "./lib/hlsPlayer";
+import { attachHlsController, isHlsUrl, type HlsController } from "./lib/hlsPlayer";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -971,12 +971,13 @@ const fmtShortTime = (s: number) => {
   return `${m}:${sec < 10 ? "0" : ""}${sec}`;
 };
 
-function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScreen, ccEnabled, onRestoreScreen, ui, actions }: {
+function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, clearScreen, ccEnabled, onRestoreScreen, ui, actions }: {
   video: Video;
   active: boolean;
   preloadMode: "auto" | "metadata" | "none";
   muted: boolean;
   playbackRate: SpeedOption;
+  quality: QualityOption;
   clearScreen: boolean;
   ccEnabled: boolean;
   onRestoreScreen: () => void;
@@ -984,6 +985,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   actions: ShortActions;
 }) {
   const vid = useRef<HTMLVideoElement>(null);
+  const shortHlsCtrlRef = useRef<HlsController | null>(null);
   const ytIframeRef = useRef<HTMLIFrameElement>(null);
   const ytTimersRef = useRef<number[]>([]);
   const ytPlayingRef = useRef(true);
@@ -1086,10 +1088,13 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   }, [video.id, video.video_url, video.thumbnail_url, video.duration]);
 
   useEffect(() => {
-    if (ytId || !effectiveVideoUrl || !isShortHls || (!active && preloadMode !== "metadata")) return;
+    if (ytId || !effectiveVideoUrl || !isShortHls || (!active && preloadMode !== "metadata")) {
+      shortHlsCtrlRef.current = null;
+      return;
+    }
     const el = vid.current;
     if (!el) return;
-    return attachHlsStream(el, effectiveVideoUrl, {
+    const ctrl = attachHlsController(el, effectiveVideoUrl, {
       onError: msg => {
         if (active) {
           setBuffering(false);
@@ -1097,7 +1102,25 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
         }
       }
     });
+    shortHlsCtrlRef.current = ctrl;
+    const targetHeight = quality === "Auto" ? null : parseInt(quality, 10) || null;
+    if (targetHeight !== null) ctrl.setTargetHeight(targetHeight);
+    return () => {
+      ctrl.destroy();
+      if (shortHlsCtrlRef.current === ctrl) shortHlsCtrlRef.current = null;
+    };
   }, [ytId, effectiveVideoUrl, isShortHls, active, preloadMode]);
+
+  const qualityChangedRef = useRef(false);
+  useEffect(() => {
+    if (!isShortHls || !shortHlsCtrlRef.current) return;
+    if (!qualityChangedRef.current) {
+      qualityChangedRef.current = true;
+      if (quality === "Auto") return;
+    }
+    const targetHeight = quality === "Auto" ? null : parseInt(quality, 10) || null;
+    shortHlsCtrlRef.current.setTargetHeight(targetHeight);
+  }, [isShortHls, quality]);
 
   useEffect(() => {
     if (shortIsIdriveVideo && shortVideoSignState.failed && !effectiveVideoUrl && active) {
@@ -2095,6 +2118,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             preloadMode={i === idx ? "auto" : i === idx + 1 ? "metadata" : "none"}
             muted={muted}
             playbackRate={1}
+            quality={quality}
             clearScreen={clearScreen}
             ccEnabled={ccEnabled}
             onRestoreScreen={() => setClearScreen(false)}

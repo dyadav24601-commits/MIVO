@@ -35,16 +35,16 @@ import {
 } from "../lib/audioMedia";
 import { MivoThumbFallback } from "./VideoThumbFallback";
 
-export type QualityOption = "Auto" | "1080p" | "720p" | "480p" | "360p";
+export type QualityOption = "Auto" | "480p" | "360p" | "240p" | "144p";
 export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
 export type SleepOption = 0 | 10 | 15 | 30 | 45 | 60;
 
 export const QUALITY_OPTIONS: QualityOption[] = [
   "Auto",
-  "1080p",
-  "720p",
   "480p",
-  "360p"
+  "360p",
+  "240p",
+  "144p"
 ];
 
 export const SPEED_OPTIONS: { value: SpeedOption; label: string }[] = [
@@ -63,8 +63,6 @@ type PlayerQuality = {
 
 const PLAYER_QUALITY_OPTIONS: PlayerQuality[] = [
   { id: "auto", label: "Auto", ytCode: "auto" },
-  { id: "1080p", label: "1080p HD", ytCode: "hd1080" },
-  { id: "720p", label: "720p HD", ytCode: "hd720" },
   { id: "480p", label: "480p", ytCode: "large" },
   { id: "360p", label: "360p", ytCode: "medium" },
   { id: "240p", label: "240p", ytCode: "small" },

@@ -104,8 +104,8 @@ export function attachHlsController(
     levels.forEach((lv, idx) => {
       const h = Number(lv.height || 0);
       const w = Number(lv.width || 0);
-      // For portrait Shorts (e.g. 240x426, 360x640, 720x1280), the shorter side is the tier label
-      const tier = h > 0 && w > 0 ? Math.min(h, w) : h;
+      // scale=w=...:h=...:force_original_aspect_ratio=decrease always caps height at the tier label (144/240/360/480)
+      const tier = h > 0 ? h : w;
       const diff = Math.abs(tier - height);
       if (diff < bestDiff) {
         bestDiff = diff;
@@ -130,7 +130,11 @@ export function attachHlsController(
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        maxBufferLength: 10,
+        startLevel: 2,
+        abrBandWidthFactor: 0.85,
+        abrBandWidthUpFactor: 0.7,
+        abrEwmaDefaultEstimate: 500000,
+        maxBufferLength: 15,
         maxMaxBufferLength: 30,
         maxBufferSize: 30 * 1000 * 1000,
         backBufferLength: 30,
@@ -148,7 +152,7 @@ export function attachHlsController(
         const list: HlsLevelOption[] = (data?.levels || []).map((lv, index) => {
           const w = Number(lv.width || 0);
           const h = Number(lv.height || 0);
-          const tier = w > 0 && h > 0 ? Math.min(w, h) : h;
+          const tier = h > 0 ? h : w;
           return {
             index,
             width: w,
@@ -171,7 +175,7 @@ export function attachHlsController(
         if (!lv) return;
         const w = Number(lv.width || 0);
         const h = Number(lv.height || 0);
-        const tier = w > 0 && h > 0 ? Math.min(w, h) : h;
+        const tier = h > 0 ? h : w;
         if (tier > 0) {
           options.onLevelSwitched?.(tier, isAutoMode);
         }
