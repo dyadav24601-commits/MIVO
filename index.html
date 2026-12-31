@@ -75,6 +75,63 @@
         color: #0f0f0f;
       }
     </style>
+    <script>
+      (function () {
+        var PURGE_KEY = 'mivo_cache_purged_v79';
+        try {
+          if (sessionStorage.getItem(PURGE_KEY) === '1') return;
+        } catch (e) {
+          return;
+        }
+        var tasks = [];
+        var hadOld = false;
+        if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+          tasks.push(
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              if (!regs || !regs.length) return;
+              return Promise.all(
+                regs.map(function (reg) {
+                  var url = (reg.active && reg.active.scriptURL) || (reg.waiting && reg.waiting.scriptURL) || (reg.installing && reg.installing.scriptURL) || '';
+                  if (url.indexOf('v=79') === -1) {
+                    hadOld = true;
+                    return reg.unregister();
+                  }
+                  return false;
+                })
+              );
+            }).catch(function () {})
+          );
+        }
+        if ('caches' in window && window.caches.keys) {
+          tasks.push(
+            window.caches.keys().then(function (keys) {
+              if (!keys || !keys.length) return;
+              return Promise.all(
+                keys.map(function (k) {
+                  if (k !== 'mivo-static-v79') {
+                    hadOld = true;
+                    return window.caches.delete(k);
+                  }
+                  return false;
+                })
+              );
+            }).catch(function () {})
+          );
+        }
+        if (!tasks.length) {
+          try { sessionStorage.setItem(PURGE_KEY, '1'); } catch (e) {}
+          return;
+        }
+        Promise.all(tasks).then(function () {
+          try { sessionStorage.setItem(PURGE_KEY, '1'); } catch (e) {}
+          if (hadOld) {
+            window.location.reload();
+          }
+        }).catch(function () {
+          try { sessionStorage.setItem(PURGE_KEY, '1'); } catch (e) {}
+        });
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

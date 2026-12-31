@@ -1360,18 +1360,31 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 overflow: "hidden",
                 background: "#000",
                 position: "relative",
-                pointerEvents: "none"
+                pointerEvents: "auto"
               }}
             >
+              <img
+                src={`https://i.ytimg.com/vi/${encodeURIComponent(ytId)}/hqdefault.jpg`}
+                alt=""
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  pointerEvents: "none",
+                  zIndex: 0
+                }}
+              />
               <iframe
                 key={ytId}
                 ref={ytIframeRef}
                 onLoad={handleYtLoad}
                 src={getYouTubeEmbedUrl(ytId, {
                   autoplay: true,
-                  muted,
+                  muted: true,
                   loop: true,
-                  controls: false,
                   enableJsApi: true
                 })}
                 title={video.title || "YouTube Short"}
@@ -1380,15 +1393,15 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 referrerPolicy="strict-origin-when-cross-origin"
                 style={{
                   position: "absolute",
-                  top: "-12%",
-                  left: 0,
+                  inset: 0,
                   width: "100%",
-                  height: "124%",
+                  height: "100%",
                   maxWidth: "100%",
                   border: 0,
-                  background: "#000",
+                  background: "transparent",
                   display: "block",
-                  pointerEvents: "none"
+                  zIndex: 1,
+                  pointerEvents: "auto"
                 }}
               />
             </div>
@@ -1484,7 +1497,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 }}
                 onTimeUpdate={e => {
                   const v = e.currentTarget;
-                  if (v.currentTime > 0) setHasFirstFrame(true);
+                  if (v.currentTime > 0) {
+                    setHasFirstFrame(true);
+                    setBuffering(false);
+                  }
                   if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
                   if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
                 }}
@@ -1631,8 +1647,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           </div>
         )}
 
-        {/* Transparent touch-capture overlay: never calls preventDefault so vertical swipes scroll smoothly; tap toggles Play/Pause */}
-        {active && !clearScreen && (
+        {/* Transparent touch-capture overlay only for native IDrive/direct videos so YouTube controls remain clickable */}
+        {active && !clearScreen && !ytId && (
           <div
             aria-label="Toggle Play or Pause"
             onTouchStart={e => {

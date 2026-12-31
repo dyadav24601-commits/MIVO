@@ -143,17 +143,14 @@ export function getYouTubeEmbedUrl(
     enableJsApi?: boolean;
   }
 ): string {
-  const params = new URLSearchParams({
-    rel: "0",
-    modestbranding: "1",
-    showinfo: "0",
-    iv_load_policy: "3",
-    playsinline: "1"
-  });
+  const params = new URLSearchParams();
   if (opts?.autoplay) params.set("autoplay", "1");
   if (typeof opts?.muted === "boolean") {
     params.set("mute", opts.muted ? "1" : "0");
   }
+  params.set("playsinline", "1");
+  params.set("rel", "0");
+  params.set("modestbranding", "1");
   if (opts?.controls === false) params.set("controls", "0");
   if (opts?.enableJsApi) {
     params.set("enablejsapi", "1");

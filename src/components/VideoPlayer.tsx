@@ -803,12 +803,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     // Reset state whenever source changes
     useEffect(() => {
       userPausedRef.current = false;
-      userMutedRef.current = false;
-      mutedRef.current = false;
+      const startMuted = Boolean(autoPlay && youtubeId);
+      userMutedRef.current = startMuted;
+      mutedRef.current = startMuted;
       ytPlayingRef.current = false;
       ytTimeRef.current = 0;
       ytDurationRef.current = 0;
-      setMuted(false);
+      setMuted(startMuted);
       setAutoplayBlocked(false);
       setBuffering(false);
       setAudioError("");
@@ -1809,40 +1810,56 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             }
           >
           {youtubeId ? (
-            <iframe
-              key={youtubeId}
-              ref={ytIframeRef}
-              onLoad={handleYouTubeLoad}
-              src={getYouTubeEmbedUrl(youtubeId, {
-                autoplay: Boolean(autoPlay),
-                muted: false,
-                controls: false,
-                enableJsApi: true
-              })}
-              title={title || "Video player"}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
-              style={{
-                position: "absolute",
-                inset: 0,
-                width: "100%",
-                height: "100%",
-                maxWidth: "100%",
-                maxHeight: "100%",
-                border: 0,
-                display: "block",
-                background: "#000",
-                pointerEvents: "none",
-                zIndex: 1,
-                transformOrigin: "center center",
-                transform:
-                  effectiveFullscreen && (pinchScale !== null || fillScreen)
-                    ? `scale(${pinchScale ?? 1.25})`
-                    : undefined,
-                transition: pinchingRef.current ? "none" : "transform 0.2s ease"
-              }}
-            />
+            <>
+              <img
+                src={`https://i.ytimg.com/vi/${encodeURIComponent(youtubeId)}/hqdefault.jpg`}
+                alt=""
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  background: "#000",
+                  pointerEvents: "none",
+                  zIndex: 0
+                }}
+              />
+              <iframe
+                key={youtubeId}
+                ref={ytIframeRef}
+                onLoad={handleYouTubeLoad}
+                src={getYouTubeEmbedUrl(youtubeId, {
+                  autoplay: Boolean(autoPlay),
+                  muted: Boolean(autoPlay),
+                  enableJsApi: true
+                })}
+                title={title || "Video player"}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  maxWidth: "100%",
+                  maxHeight: "100%",
+                  border: 0,
+                  display: "block",
+                  background: "transparent",
+                  pointerEvents: "auto",
+                  zIndex: 1,
+                  transformOrigin: "center center",
+                  transform:
+                    effectiveFullscreen && (pinchScale !== null || fillScreen)
+                      ? `scale(${pinchScale ?? 1.25})`
+                      : undefined,
+                  transition: pinchingRef.current ? "none" : "transform 0.2s ease"
+                }}
+              />
+            </>
           ) : useAudioElement ? (
             effectiveMediaSrc ? (
             <audio
@@ -2082,7 +2099,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               }}
               onTimeUpdate={e => {
                 const v = e.currentTarget;
-                if (v.currentTime > 0) setHasFirstFrame(true);
+                if (v.currentTime > 0) {
+                  setHasFirstFrame(true);
+                  setBuffering(false);
+                }
                 if (!scrubbingRef.current) {
                   setCurrentTime(v.currentTime || 0);
                 }
@@ -2512,20 +2532,6 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 <span>{seekFeedback.seconds}s</span>
               </div>
             </div>
-          )}
-
-          {/* Dark cover when paused, buffering, or ended so native YouTube UI never shows */}
-          {youtubeId && (ytState === 2 || ytState === 3 || ytState === 0) && (
-            <div
-              aria-hidden="true"
-              style={{
-                position: "absolute",
-                inset: 0,
-                background: "rgba(0, 0, 0, 0.6)",
-                zIndex: 12,
-                pointerEvents: "none"
-              }}
-            />
           )}
 
           {/* Overlay thumbnail before playback starts (unmounts instantaneously on tap/play) */}
