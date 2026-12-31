@@ -1975,7 +1975,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
   }, [list.length, onClose, menuOpen, clearScreen]);
 
   useEffect(() => {
-    const nearby = list.slice(Math.max(0, idx - 1), idx + 4);
+    const nearby = list.slice(idx, idx + 3);
     if (nearby.length > 0) {
       void prefetchSignedMediaUrls(nearby.flatMap(v => [v.video_url, v.thumbnail_url]));
     }
@@ -2092,7 +2092,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             key={v.id}
             video={v}
             active={i === idx}
-            preloadMode={i === idx ? "auto" : i === idx + 1 || i === idx - 1 ? "metadata" : "none"}
+            preloadMode={i === idx ? "auto" : i === idx + 1 ? "metadata" : "none"}
             muted={muted}
             playbackRate={1}
             clearScreen={clearScreen}
