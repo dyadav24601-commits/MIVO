@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   supabase,
   supabaseConfigError,
@@ -1006,10 +1006,9 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const [buffering, setBuffering] = useState<boolean>(false);
   const videoResignTriedRef = useRef(false);
   const thumbResignTriedRef = useRef(false);
-  const shortStallTimerRef = useRef<number | null>(null);
-  const shortStallAttemptsRef = useRef(0);
+  const lockedVideoRef = useRef<{ id: string; url: string } | null>(null);
+  const playStartedForIdRef = useRef<string | null>(null);
   const userPausedRef = useRef(false);
-  const lastPlayErrRef = useRef("");
   const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const ytId = extractYouTubeVideoId(video.video_url);
@@ -1019,61 +1018,48 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const shortThumbSignState = useResolvedMediaState(rawYtThumb);
   const signedShortVideo = shortVideoSignState.url;
   const signedShortThumb = shortThumbSignState.url;
-  const effectiveVideoUrl = shortIsIdriveVideo
-    ? (resignedVideoUrl || signedShortVideo || "")
-    : video.video_url;
+
+  const effectiveVideoUrl = useMemo(() => {
+    if (ytId) return video.video_url;
+    if (!shortIsIdriveVideo) return video.video_url;
+    if (resignedVideoUrl) {
+      lockedVideoRef.current = { id: video.id, url: resignedVideoUrl };
+      return resignedVideoUrl;
+    }
+    if (lockedVideoRef.current && lockedVideoRef.current.id === video.id && lockedVideoRef.current.url) {
+      return lockedVideoRef.current.url;
+    }
+    if (signedShortVideo) {
+      lockedVideoRef.current = { id: video.id, url: signedShortVideo };
+      return signedShortVideo;
+    }
+    return "";
+  }, [ytId, shortIsIdriveVideo, video.id, video.video_url, resignedVideoUrl, signedShortVideo]);
+
   const isShortHls = !ytId && isHlsUrl(effectiveVideoUrl);
   const isShortThumbSigning = Boolean(rawYtThumb && isIdriveMediaUrl(rawYtThumb) && shortThumbSignState.loading && !resignedThumbUrl);
-  const isShortVideoSigning = Boolean(shortIsIdriveVideo && shortVideoSignState.loading && !resignedVideoUrl);
+  const isShortVideoSigning = Boolean(shortIsIdriveVideo && shortVideoSignState.loading && !effectiveVideoUrl);
   const effectiveThumbUrl = resignedThumbUrl || (rawYtThumb ? signedShortThumb : healedThumb) || null;
   const ytThumb = effectiveThumbUrl;
 
-  const clearShortStall = () => {
-    if (shortStallTimerRef.current !== null) {
-      window.clearTimeout(shortStallTimerRef.current);
-      shortStallTimerRef.current = null;
-    }
-  };
-
-  const scheduleShortStallRecovery = (el: HTMLVideoElement | null) => {
+  const playShortOnce = (el: HTMLVideoElement | null, force = false) => {
     if (!el || !active || ytId || userPausedRef.current) return;
-    clearShortStall();
-    shortStallTimerRef.current = window.setTimeout(() => {
-      shortStallTimerRef.current = null;
-      if (!active || !el || userPausedRef.current) return;
-      if (el.readyState >= 3 && !el.paused) return;
-      shortStallAttemptsRef.current += 1;
-      if (shortStallAttemptsRef.current === 1) {
-        try {
-          if (Number.isFinite(el.currentTime) && el.readyState < 3 && el.currentTime > 0) {
-            el.currentTime = el.currentTime;
-          }
-          el.play().catch(err => {
-            lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
-            el.muted = true;
-            el.play().catch(e2 => {
-              lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
-            });
+    if (!force && playStartedForIdRef.current === video.id && !el.paused) return;
+    playStartedForIdRef.current = video.id;
+    el.muted = muted;
+    el.playbackRate = playbackRate;
+    const p = el.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(err => {
+        if (err?.name === "AbortError") return;
+        if (!el.muted) {
+          el.muted = true;
+          el.play().catch(e2 => {
+            if (e2?.name === "AbortError") return;
           });
-        } catch {}
-        scheduleShortStallRecovery(el);
-        return;
-      }
-      if (shortStallAttemptsRef.current === 2 && isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
-        videoResignTriedRef.current = true;
-        void requestSignedMediaUrl(video.video_url, true).then(fresh => {
-          if (fresh) {
-            setResignedVideoUrl(fresh);
-          } else {
-            setBuffering(false);
-            setVideoError("Short stalled on slow network. Tap Retry.");
-          }
-        });
-        return;
-      }
-      setBuffering(false);
-      setVideoError("Short stalled on slow network. Tap Retry.");
-    }, shortStallAttemptsRef.current === 0 ? 3000 : 4000);
+        }
+      });
+    }
   };
 
   useEffect(() => {
@@ -1090,13 +1076,13 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     setResignedThumbUrl(null);
     videoResignTriedRef.current = false;
     thumbResignTriedRef.current = false;
-    shortStallAttemptsRef.current = 0;
+    playStartedForIdRef.current = null;
+    if (lockedVideoRef.current && lockedVideoRef.current.id !== video.id) {
+      lockedVideoRef.current = null;
+    }
     userPausedRef.current = false;
-    lastPlayErrRef.current = "";
-    clearShortStall();
     setHealedThumb(getHealedThumbnailUrl(video.id));
     ytPlayingRef.current = true;
-    return () => clearShortStall();
   }, [video.id, video.video_url, video.thumbnail_url, video.duration]);
 
   useEffect(() => {
@@ -1114,43 +1100,23 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   }, [ytId, effectiveVideoUrl, isShortHls, active, preloadMode]);
 
   useEffect(() => {
-    if (shortIsIdriveVideo && shortVideoSignState.failed && !resignedVideoUrl && active) {
+    if (shortIsIdriveVideo && shortVideoSignState.failed && !effectiveVideoUrl && active) {
       setVideoError("Could not authorize Short stream. Tap Retry.");
-      lastPlayErrRef.current = "sign-failed";
     }
-  }, [shortIsIdriveVideo, shortVideoSignState.failed, resignedVideoUrl, active]);
+  }, [shortIsIdriveVideo, shortVideoSignState.failed, effectiveVideoUrl, active]);
 
   useEffect(() => {
     const v = vid.current;
-    if (!v || ytId) return;
+    if (!v || ytId || !effectiveVideoUrl) return;
     v.setAttribute("playsinline", "true");
     v.setAttribute("webkit-playsinline", "true");
     v.playsInline = true;
     if (active) {
-      if (userPausedRef.current) return;
-      v.muted = muted;
-      v.playbackRate = playbackRate;
-      const tryPlay = () => {
-        v.play()
-          .then(() => {
-            lastPlayErrRef.current = "";
-          })
-          .catch(err => {
-            lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
-            if (!v.muted) {
-              v.muted = true;
-              v.play()
-                .then(() => {
-                  lastPlayErrRef.current = "auto-muted-fallback";
-                })
-                .catch(e2 => {
-                  lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
-                });
-            }
-          });
-      };
-      tryPlay();
+      if (!userPausedRef.current && v.readyState >= 2) {
+        playShortOnce(v);
+      }
     } else {
+      playStartedForIdRef.current = null;
       v.pause();
     }
   }, [active, effectiveVideoUrl, ytId]);
@@ -1252,21 +1218,16 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     if (!v) return;
     if (v.paused) {
       userPausedRef.current = false;
-      v.play()
-        .then(() => {
-          lastPlayErrRef.current = "";
-        })
-        .catch(err => {
-          lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
-          v.muted = true;
-          v.play().catch(e2 => {
-            lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
-          });
+      v.play().catch(err => {
+        if (err?.name === "AbortError") return;
+        v.muted = true;
+        v.play().catch(e2 => {
+          if (e2?.name === "AbortError") return;
         });
+      });
       triggerPulse("play");
     } else {
       userPausedRef.current = true;
-      clearShortStall();
       v.pause();
       triggerPulse("pause");
     }
@@ -1438,7 +1399,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           effectiveVideoUrl ? (
             <>
               <video
-                key={`short:${effectiveVideoUrl}`}
+                key={`short:${video.id}`}
                 ref={vid}
                 src={isShortHls ? undefined : effectiveVideoUrl}
                 poster={effectiveThumbUrl || healedThumb || undefined}
@@ -1446,93 +1407,52 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 muted={active ? muted : true}
                 loop
                 playsInline
-                preload="metadata"
+                preload={active ? "auto" : "metadata"}
                 style={{
                   width: "100%",
                   height: "100%",
                   objectFit: "contain",
                   background: "#000",
                   display: "block",
+                  opacity: hasFirstFrame ? 1 : 0,
+                  transition: "opacity 0.25s ease",
                   pointerEvents: "none"
                 }}
                 onLoadStart={() => {
                   if (active) setBuffering(true);
                 }}
                 onLoadedData={() => {
-                  clearShortStall();
-                  shortStallAttemptsRef.current = 0;
                   setHasFirstFrame(true);
                   setBuffering(false);
                 }}
-                onWaiting={e => {
-                  if (active) {
-                    setBuffering(true);
-                    scheduleShortStallRecovery(e.currentTarget);
-                  }
+                onWaiting={() => {
+                  if (active) setBuffering(true);
                 }}
-                onStalled={e => {
-                  if (active) {
-                    setBuffering(true);
-                    scheduleShortStallRecovery(e.currentTarget);
-                  }
+                onStalled={() => {
+                  if (active && !userPausedRef.current) setBuffering(true);
                 }}
                 onSeeking={() => {
                   if (active) setBuffering(true);
                 }}
                 onSeeked={() => {
-                  clearShortStall();
-                  shortStallAttemptsRef.current = 0;
                   setHasFirstFrame(true);
                   setBuffering(false);
                 }}
                 onCanPlay={e => {
-                  clearShortStall();
-                  shortStallAttemptsRef.current = 0;
                   setVideoError("");
                   setBuffering(false);
                   const v = e.currentTarget;
                   if (v.readyState >= 2) setHasFirstFrame(true);
-                  if (active && v.paused && !userPausedRef.current) {
-                    v.play()
-                      .then(() => {
-                        lastPlayErrRef.current = "";
-                      })
-                      .catch(err => {
-                        lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
-                        v.muted = true;
-                        v.play().catch(e2 => {
-                          lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
-                        });
-                      });
-                  }
+                  playShortOnce(v);
                 }}
                 onPlaying={() => {
-                  clearShortStall();
-                  shortStallAttemptsRef.current = 0;
-                  lastPlayErrRef.current = "";
                   setVideoError("");
                   setHasFirstFrame(true);
                   setBuffering(false);
                 }}
                 onError={e => {
-                  clearShortStall();
-                  const el = e.currentTarget;
-                  const code = el.error?.code;
-                  lastPlayErrRef.current = el.error
-                    ? `ERR(${el.error.code}):${el.error.message || ""}`
-                    : "unknown-media-error";
+                  const code = e.currentTarget.error?.code;
                   setBuffering(false);
-                  if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
-                    videoResignTriedRef.current = true;
-                    void requestSignedMediaUrl(video.video_url, true).then(fresh => {
-                      if (fresh) {
-                        setResignedVideoUrl(fresh);
-                      } else if (active) {
-                        setVideoError("Could not authorize Short stream. Tap Retry.");
-                      }
-                    });
-                    return;
-                  }
                   if (active) {
                     setVideoError(
                       code === 2
@@ -1549,21 +1469,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   const v = e.currentTarget;
                   const d = v.duration;
                   if (Number.isFinite(d) && d > 0) setDur(d);
-                  if (active && v.paused && !userPausedRef.current) {
-                    v.muted = muted;
-                    v.playbackRate = playbackRate;
-                    v.play()
-                      .then(() => {
-                        lastPlayErrRef.current = "";
-                      })
-                      .catch(err => {
-                        lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
-                        v.muted = true;
-                        v.play().catch(e2 => {
-                          lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
-                        });
-                      });
-                  }
+                  playShortOnce(v);
                   if (active && !video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
                     void autoHealVideoThumbnail({
                       videoId: video.id,
@@ -1588,7 +1494,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   {renderPosterFallback()}
                 </div>
               )}
-              {active && !hasFirstFrame && !videoError && (effectiveThumbUrl || healedThumb) && (
+              {active && !videoError && (effectiveThumbUrl || healedThumb) && (
                 <img
                   src={effectiveThumbUrl || healedThumb || undefined}
                   alt=""
@@ -1598,10 +1504,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                     inset: 0,
                     width: "100%",
                     height: "100%",
-                    objectFit: "cover",
-                    filter: "blur(14px)",
-                    transform: "scale(1.08)",
-                    opacity: 0.78,
+                    objectFit: "contain",
+                    background: "#000",
+                    opacity: hasFirstFrame ? 0 : 1,
+                    transition: "opacity 0.25s ease",
                     zIndex: 2,
                     pointerEvents: "none"
                   }}
@@ -1621,13 +1527,12 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 >
                   <div
                     style={{
-                      width: 48,
-                      height: 48,
+                      width: 44,
+                      height: 44,
                       borderRadius: "50%",
-                      background: "rgba(15, 10, 30, 0.55)",
+                      background: "rgba(0, 0, 0, 0.38)",
                       display: "grid",
-                      placeItems: "center",
-                      boxShadow: "0 4px 16px rgba(0, 0, 0, 0.35)"
+                      placeItems: "center"
                     }}
                   >
                     <div
@@ -1635,8 +1540,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                         width: 24,
                         height: 24,
                         borderRadius: "50%",
-                        border: "3px solid rgba(255, 255, 255, 0.28)",
-                        borderTopColor: "#7C3AED",
+                        border: "2.5px solid rgba(255, 255, 255, 0.28)",
+                        borderTopColor: "#ffffff",
                         animation: "mivoSpin 0.8s linear infinite"
                       }}
                     />
@@ -1661,10 +1566,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 >
                   <div
                     style={{
-                      width: 48,
-                      height: 48,
+                      width: 44,
+                      height: 44,
                       borderRadius: "50%",
-                      background: "rgba(15, 10, 30, 0.55)",
+                      background: "rgba(0, 0, 0, 0.38)",
                       display: "grid",
                       placeItems: "center"
                     }}
@@ -1674,8 +1579,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                         width: 24,
                         height: 24,
                         borderRadius: "50%",
-                        border: "3px solid rgba(255, 255, 255, 0.28)",
-                        borderTopColor: "#7C3AED",
+                        border: "2.5px solid rgba(255, 255, 255, 0.28)",
+                        borderTopColor: "#ffffff",
                         animation: "mivoSpin 0.8s linear infinite"
                       }}
                     />
@@ -1695,7 +1600,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               position: "absolute",
               inset: 0,
               zIndex: 15,
-              background: "rgba(10, 6, 20, 0.82)",
+              background: "rgba(0, 0, 0, 0.78)",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
@@ -1711,11 +1616,11 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               type="button"
               onClick={retryShortPlayback}
               style={{
-                background: "linear-gradient(135deg, #7C3AED, #4F46E5)",
+                background: "#ffffff",
                 border: "none",
-                color: "#fff",
+                color: "#0f0f0f",
                 borderRadius: 999,
-                padding: "8px 20px",
+                padding: "8px 22px",
                 fontSize: 13,
                 fontWeight: 700,
                 cursor: "pointer"
@@ -7200,11 +7105,11 @@ export default function App() {
         .pilldiv { width:1px; background:#454552; margin:8px 0; flex:none; }
 
         .short-scrim {
-          position:absolute; left:0; right:0; bottom:0; height:40%;
+          position:absolute; left:0; right:0; bottom:0; height:26%;
           background:linear-gradient(
             to top,
-            rgba(0,0,0,0.88) 0%,
-            rgba(0,0,0,0.45) 45%,
+            rgba(0,0,0,0.48) 0%,
+            rgba(0,0,0,0.18) 50%,
             transparent 100%
           );
           pointer-events:none; z-index:2;

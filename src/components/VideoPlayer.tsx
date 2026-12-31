@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState
 } from "react";
@@ -226,31 +227,40 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [videoError, setVideoError] = useState<string>("");
     const [hasFirstFrame, setHasFirstFrame] = useState<boolean>(false);
     const mediaResignTriedRef = useRef(false);
-    const stallTimerRef = useRef<number | null>(null);
-    const stallAttemptsRef = useRef(0);
-    const effectiveMediaSrc = mediaIsIdrive
-      ? (resignedMediaSrc || mediaSignState.url || "")
-      : (resignedMediaSrc || mediaSignState.url || src);
+    const lockedMediaRef = useRef<{ key: string; url: string } | null>(null);
+    const playStartedForKeyRef = useRef<string | null>(null);
+    const mediaLockKey = videoId || src;
+
+    const effectiveMediaSrc = useMemo(() => {
+      if (!mediaIsIdrive) return resignedMediaSrc || mediaSignState.url || src;
+      if (resignedMediaSrc) {
+        lockedMediaRef.current = { key: mediaLockKey, url: resignedMediaSrc };
+        return resignedMediaSrc;
+      }
+      if (lockedMediaRef.current && lockedMediaRef.current.key === mediaLockKey && lockedMediaRef.current.url) {
+        return lockedMediaRef.current.url;
+      }
+      if (mediaSignState.url) {
+        lockedMediaRef.current = { key: mediaLockKey, url: mediaSignState.url };
+        return mediaSignState.url;
+      }
+      return "";
+    }, [mediaIsIdrive, mediaLockKey, resignedMediaSrc, mediaSignState.url, src]);
+
     const isHlsMedia = !youtubeId && !useAudioElement && isHlsUrl(effectiveMediaSrc);
     const safePosterAttr = resolvedPoster || (isIdriveMediaUrl(poster) ? undefined : poster) || undefined;
-    const isMediaSigning = Boolean(mediaIsIdrive && mediaSignState.loading && !resignedMediaSrc);
-
-    const clearStallWatchdog = useCallback(() => {
-      if (stallTimerRef.current !== null) {
-        window.clearTimeout(stallTimerRef.current);
-        stallTimerRef.current = null;
-      }
-    }, []);
+    const isMediaSigning = Boolean(mediaIsIdrive && mediaSignState.loading && !effectiveMediaSrc);
 
     useEffect(() => {
       setResignedMediaSrc(null);
       setVideoError("");
       setHasFirstFrame(false);
       mediaResignTriedRef.current = false;
-      stallAttemptsRef.current = 0;
-      clearStallWatchdog();
-      return clearStallWatchdog;
-    }, [src, clearStallWatchdog]);
+      playStartedForKeyRef.current = null;
+      if (lockedMediaRef.current && lockedMediaRef.current.key !== mediaLockKey) {
+        lockedMediaRef.current = null;
+      }
+    }, [mediaLockKey, src]);
 
     useEffect(() => {
       if (youtubeId || useAudioElement || !effectiveMediaSrc || !isHlsMedia) return;
@@ -288,57 +298,28 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [buffering, setBuffering] = useState(false);
     const [audioError, setAudioError] = useState("");
 
-    const scheduleStallRecovery = useCallback(
+    const tryAutoPlayOnce = useCallback(
       (el: HTMLMediaElement | null) => {
-        if (!el || userPausedRef.current || youtubeId || useAudioElement) return;
-        clearStallWatchdog();
-        stallTimerRef.current = window.setTimeout(() => {
-          stallTimerRef.current = null;
-          if (!el || userPausedRef.current) return;
-          if (el.readyState >= 3 && !el.paused) return;
-          stallAttemptsRef.current += 1;
-          if (stallAttemptsRef.current === 1) {
-            try {
-              if (Number.isFinite(el.currentTime) && el.readyState < 3 && el.currentTime > 0) {
-                el.currentTime = el.currentTime;
-              }
-              el.play().catch(() => {});
-            } catch {}
-            scheduleStallRecovery(el);
-            return;
-          }
-          if (stallAttemptsRef.current === 2 && mediaIsIdrive && !mediaResignTriedRef.current) {
-            mediaResignTriedRef.current = true;
-            const resumeAt = Number.isFinite(el.currentTime) ? el.currentTime : 0;
-            pendingMediaSwitchRef.current = {
-              src,
-              time: resumeAt,
-              resume: true,
-              rate: el.playbackRate || 1
-            };
-            void requestSignedMediaUrl(src, true).then(fresh => {
-              if (fresh) {
-                setResignedMediaSrc(fresh);
-              } else {
-                setBuffering(false);
-                setVideoError("Stream stalled on slow network. Please tap Retry.");
-              }
-            });
-            return;
-          }
-          setBuffering(false);
-          setVideoError("Stream stalled on slow network. Please tap Retry.");
-        }, stallAttemptsRef.current === 0 ? 3500 : 4500);
+        if (!el || !autoPlay || userPausedRef.current || youtubeId) return;
+        if (playStartedForKeyRef.current === mediaLockKey && !el.paused) return;
+        playStartedForKeyRef.current = mediaLockKey;
+        const p = el.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => setAutoplayBlocked(false)).catch(err => {
+            if (err?.name === "AbortError") return;
+            setAutoplayBlocked(true);
+          });
+        }
       },
-      [clearStallWatchdog, mediaIsIdrive, src, useAudioElement, youtubeId]
+      [autoPlay, mediaLockKey, youtubeId]
     );
 
     useEffect(() => {
-      if (mediaIsIdrive && mediaSignState.failed && !resignedMediaSrc && !useAudioElement) {
+      if (mediaIsIdrive && mediaSignState.failed && !effectiveMediaSrc && !useAudioElement) {
         setBuffering(false);
         setVideoError("Could not authorize video stream. Please tap Retry.");
       }
-    }, [mediaIsIdrive, mediaSignState.failed, resignedMediaSrc, useAudioElement]);
+    }, [mediaIsIdrive, mediaSignState.failed, effectiveMediaSrc, useAudioElement]);
 
     const describeMediaError = (el: HTMLMediaElement | null): string => {
       const code = el?.error?.code;
@@ -1979,14 +1960,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             ) : null
           ) : effectiveMediaSrc ? (
             <video
-              key={`video:${effectiveMediaSrc}`}
+              key={`video:${videoId || src}`}
               ref={videoRef as React.RefObject<HTMLVideoElement>}
               src={isHlsMedia ? undefined : effectiveMediaSrc}
               poster={safePosterAttr}
               playsInline
               autoPlay={autoPlay}
               loop={effectiveLoop}
-              preload="metadata"
+              preload="auto"
               aria-label={title || "Video player"}
               style={{
                 position: "absolute",
@@ -1996,20 +1977,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 display: "block",
                 background: "#000",
                 objectFit: effectiveFullscreen && fillScreen ? "cover" : "contain",
+                opacity: hasFirstFrame ? 1 : 0,
                 transformOrigin: "center center",
                 transform:
                   effectiveFullscreen && pinchScale !== null
                     ? `scale(${pinchScale})`
                     : undefined,
-                transition: pinchingRef.current ? "none" : "transform 0.2s ease"
+                transition: pinchingRef.current ? "none" : "transform 0.2s ease, opacity 0.25s ease"
               }}
               onLoadStart={() => {
                 setBuffering(true);
                 setVideoError("");
               }}
               onLoadedData={e => {
-                clearStallWatchdog();
-                stallAttemptsRef.current = 0;
                 setBuffering(false);
                 setHasFirstFrame(true);
                 updateBufferedRange(e.currentTarget);
@@ -2017,25 +1997,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               onProgress={e => updateBufferedRange(e.currentTarget)}
               onSeeking={() => setBuffering(true)}
               onSeeked={e => {
-                clearStallWatchdog();
-                stallAttemptsRef.current = 0;
                 setBuffering(false);
                 setHasFirstFrame(true);
                 updateBufferedRange(e.currentTarget);
               }}
-              onWaiting={e => {
+              onWaiting={() => {
                 setBuffering(true);
-                scheduleStallRecovery(e.currentTarget);
               }}
-              onStalled={e => {
-                if (!userPausedRef.current) {
-                  setBuffering(true);
-                  scheduleStallRecovery(e.currentTarget);
-                }
+              onStalled={() => {
+                if (!userPausedRef.current) setBuffering(true);
               }}
               onCanPlay={e => {
-                clearStallWatchdog();
-                stallAttemptsRef.current = 0;
                 setBuffering(false);
                 setVideoError("");
                 updateBufferedRange(e.currentTarget);
@@ -2048,15 +2020,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   applyPendingMediaSwitch(v);
                   return;
                 }
-                if (autoPlay && v.paused && !userPausedRef.current) {
-                  v.play()
-                    .then(() => setAutoplayBlocked(false))
-                    .catch(() => setAutoplayBlocked(true));
-                }
+                tryAutoPlayOnce(v);
               }}
               onPlaying={e => {
-                clearStallWatchdog();
-                stallAttemptsRef.current = 0;
                 if (!userMutedRef.current) {
                   e.currentTarget.muted = false;
                   e.currentTarget.volume = 1.0;
@@ -2085,7 +2051,6 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 if (!settingsOpenRef.current && !audioOnly) scheduleHide();
               }}
               onPause={() => {
-                clearStallWatchdog();
                 setBuffering(false);
                 setPlaying(false);
                 if (!userPausedRef.current) {
@@ -2095,21 +2060,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 setControlsVisible(true);
               }}
               onError={e => {
-                clearStallWatchdog();
                 const el = e.currentTarget;
-                if (isIdriveMediaUrl(src) && !mediaResignTriedRef.current) {
-                  mediaResignTriedRef.current = true;
-                  void requestSignedMediaUrl(src, true).then(fresh => {
-                    if (fresh) {
-                      setResignedMediaSrc(fresh);
-                    } else {
-                      setBuffering(false);
-                      setPlaying(false);
-                      setVideoError("Could not authorize video stream. Please tap Retry.");
-                    }
-                  });
-                  return;
-                }
                 setBuffering(false);
                 setPlaying(false);
                 setVideoError(describeMediaError(el));
@@ -2125,21 +2076,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 setDuration(v.duration || 0);
                 updateBufferedRange(v);
                 applyPendingMediaSwitch(v);
-                if (autoPlay && v.paused && !userPausedRef.current && !pendingMediaSwitchRef.current) {
-                  v.play()
-                    .then(() => setAutoplayBlocked(false))
-                    .catch(() => setAutoplayBlocked(true));
+                if (!pendingMediaSwitchRef.current) {
+                  tryAutoPlayOnce(v);
                 }
               }}
               onTimeUpdate={e => {
                 const v = e.currentTarget;
+                if (v.currentTime > 0) setHasFirstFrame(true);
                 if (!scrubbingRef.current) {
                   setCurrentTime(v.currentTime || 0);
                 }
                 updateBufferedRange(v);
               }}
               onEnded={() => {
-                clearStallWatchdog();
                 if (loopRef.current) return;
                 setBuffering(false);
                 setPlaying(false);
@@ -2443,8 +2392,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           ) : (
             <>
 
-          {/* Instant blurred thumbnail preview until the first frame renders */}
-          {!youtubeId && !useAudioElement && !hasFirstFrame && !videoError && safePosterAttr && !posterFailed && (
+          {/* Clear, natural-color thumbnail poster until the first frame renders, fading smoothly into video */}
+          {!youtubeId && !useAudioElement && !videoError && safePosterAttr && !posterFailed && (
             <img
               src={safePosterAttr}
               alt=""
@@ -2455,17 +2404,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 inset: 0,
                 width: "100%",
                 height: "100%",
-                objectFit: "cover",
-                filter: "blur(14px)",
-                transform: "scale(1.08)",
-                opacity: 0.72,
+                objectFit: effectiveFullscreen && fillScreen ? "cover" : "contain",
+                background: "#000",
+                opacity: hasFirstFrame ? 0 : 1,
+                transition: "opacity 0.25s ease",
                 pointerEvents: "none",
                 zIndex: 2
               }}
             />
           )}
 
-          {/* Single centered circular buffering spinner (mutually exclusive with Play/Pause icon) */}
+          {/* Single centered neutral YouTube-style buffering spinner */}
           {(isBuffering || isMediaSigning) && !videoError && (
             <div
               aria-label="Buffering video"
@@ -2480,22 +2429,21 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             >
               <div
                 style={{
-                  width: 52,
-                  height: 52,
+                  width: 48,
+                  height: 48,
                   borderRadius: "50%",
-                  background: "rgba(15, 10, 30, 0.55)",
+                  background: "rgba(0, 0, 0, 0.38)",
                   display: "grid",
-                  placeItems: "center",
-                  boxShadow: "0 4px 16px rgba(0, 0, 0, 0.38)"
+                  placeItems: "center"
                 }}
               >
                 <div
                   style={{
-                    width: 28,
-                    height: 28,
+                    width: 26,
+                    height: 26,
                     borderRadius: "50%",
-                    border: "3px solid rgba(255, 255, 255, 0.28)",
-                    borderTopColor: "#7C3AED",
+                    border: "2.5px solid rgba(255, 255, 255, 0.28)",
+                    borderTopColor: "#ffffff",
                     animation: "mivoSpin 0.8s linear infinite"
                   }}
                 />
@@ -2503,8 +2451,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             </div>
           )}
 
-          {/* Visible playback error / timeout overlay so video failures never trap users on a blank screen */}
-          {!youtubeId && !useAudioElement && (videoError || (bufferingTimedOut && !hasFirstFrame)) && (
+          {/* Visible playback error overlay only on genuine fatal error */}
+          {!youtubeId && !useAudioElement && videoError && (
             <div
               role="alert"
               onClick={e => e.stopPropagation()}
@@ -2512,7 +2460,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 position: "absolute",
                 inset: 0,
                 zIndex: 35,
-                background: "rgba(10, 6, 20, 0.82)",
+                background: "rgba(0, 0, 0, 0.78)",
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
@@ -2524,21 +2472,20 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               }}
             >
               <div style={{ fontSize: 13.5, fontWeight: 600, maxWidth: 300, lineHeight: 1.4 }}>
-                {videoError || "Connection is slow. Tap Retry to resume playback."}
+                {videoError}
               </div>
               <button
                 type="button"
                 onClick={() => {
                   setBufferingTimedOut(false);
-                  stallAttemptsRef.current = 0;
                   retryVideoPlayback();
                 }}
                 style={{
-                  background: "linear-gradient(135deg, #7C3AED, #4F46E5)",
+                  background: "#ffffff",
                   border: "none",
-                  color: "#fff",
+                  color: "#0f0f0f",
                   borderRadius: 999,
-                  padding: "8px 20px",
+                  padding: "8px 22px",
                   fontSize: 13,
                   fontWeight: 700,
                   cursor: "pointer"
