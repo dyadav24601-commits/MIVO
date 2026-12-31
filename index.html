@@ -77,7 +77,9 @@
     </style>
     <script>
       (function () {
-        var PURGE_KEY = 'mivo_cache_purged_v84';
+        var isOAuthCtx = window.name === 'mivo-google-auth' || /[?&#](code|access_token|error_description)=/.test(window.location.search + window.location.hash);
+        if (isOAuthCtx) return;
+        var PURGE_KEY = 'mivo_cache_purged_v85';
         try {
           if (sessionStorage.getItem(PURGE_KEY) === '1') return;
         } catch (e) {
@@ -92,7 +94,7 @@
               return Promise.all(
                 regs.map(function (reg) {
                   var url = (reg.active && reg.active.scriptURL) || (reg.waiting && reg.waiting.scriptURL) || (reg.installing && reg.installing.scriptURL) || '';
-                  if (url.indexOf('v=84') === -1) {
+                  if (url.indexOf('v=85') === -1) {
                     hadOld = true;
                     return reg.unregister();
                   }
@@ -108,7 +110,7 @@
               if (!keys || !keys.length) return;
               return Promise.all(
                 keys.map(function (k) {
-                  if (k !== 'mivo-static-v84') {
+                  if (k !== 'mivo-static-v85') {
                     hadOld = true;
                     return window.caches.delete(k);
                   }

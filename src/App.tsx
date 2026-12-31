@@ -337,9 +337,68 @@ const isEmbeddedWebView = (): boolean => {
   return /\bwv\b|FBAN|FBAV|Instagram|Line\/|WhatsApp|Snapchat|Twitter|MicroMessenger/i.test(ua);
 };
 
+const AUTH_RETURN_STATE_KEY = "mivo_auth_return_state_v1";
+const AUTH_RETURN_TTL_MS = 10 * 60 * 1000;
+
+type AuthReturnState = {
+  active: string;
+  selectedChannel: { id: string; name: string } | null;
+  showYouTab: boolean;
+  playingId: string | null;
+  miniPlayer: boolean;
+  shortsOpen: boolean;
+  shortVideoId: string | null;
+  scrollY: number;
+  savedAt: number;
+};
+
+const saveAuthReturnState = (state: Omit<AuthReturnState, "savedAt">) => {
+  try {
+    sessionStorage.setItem(
+      AUTH_RETURN_STATE_KEY,
+      JSON.stringify({ ...state, savedAt: Date.now() })
+    );
+  } catch {}
+};
+
+const clearAuthReturnState = () => {
+  try {
+    sessionStorage.removeItem(AUTH_RETURN_STATE_KEY);
+  } catch {}
+};
+
+const consumeAuthReturnState = (): AuthReturnState | null => {
+  try {
+    const raw = sessionStorage.getItem(AUTH_RETURN_STATE_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(AUTH_RETURN_STATE_KEY);
+    const parsed = JSON.parse(raw) as Partial<AuthReturnState>;
+    if (!parsed || typeof parsed.savedAt !== "number") return null;
+    if (Date.now() - parsed.savedAt > AUTH_RETURN_TTL_MS) return null;
+    return {
+      active: typeof parsed.active === "string" && parsed.active ? parsed.active : "Home",
+      selectedChannel:
+        parsed.selectedChannel &&
+        typeof parsed.selectedChannel.id === "string" &&
+        typeof parsed.selectedChannel.name === "string"
+          ? parsed.selectedChannel
+          : null,
+      showYouTab: Boolean(parsed.showYouTab),
+      playingId: typeof parsed.playingId === "string" ? parsed.playingId : null,
+      miniPlayer: Boolean(parsed.miniPlayer),
+      shortsOpen: Boolean(parsed.shortsOpen),
+      shortVideoId: typeof parsed.shortVideoId === "string" ? parsed.shortVideoId : null,
+      scrollY: typeof parsed.scrollY === "number" && Number.isFinite(parsed.scrollY) ? Math.max(0, parsed.scrollY) : 0,
+      savedAt: parsed.savedAt
+    };
+  } catch {
+    return null;
+  }
+};
+
 const getAuthMsgTone = (msg: string): "success" | "info" | "error" => {
-  if (msg.includes("Account बन गया") || msg.includes("भेज दिया")) return "success";
-  if (msg.includes("Google पेज खुल रहा है") || msg.includes("सुरक्षित करें")) return "info";
+  if (msg.includes("Account बन गया") || msg.includes("भेज दिया") || msg.includes("Login सफल")) return "success";
+  if (msg.includes("Google पेज खुल रहा है") || msg.includes("Google लॉगिन विंडो") || msg.includes("सुरक्षित करें")) return "info";
   return "error";
 };
 
@@ -1429,7 +1488,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
                   display: "block",
                   zIndex: 1,
                   pointerEvents: "none",
-                  transform: "scale(1.15)",
+                  transform: "scale(1.22)",
                   transformOrigin: "center center"
                 }}
               />
@@ -2388,6 +2447,8 @@ export default function App() {
   const [authMsg, setAuthMsg] = useState("");
   const [googleBusy, setGoogleBusy] = useState(false);
   const googleRedirectTimerRef = useRef<number | null>(null);
+  const googlePopupRef = useRef<Window | null>(null);
+  const googlePopupPollRef = useRef<number | null>(null);
   const [watchLater, setWatchLater] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("mivo_watch_later") || "[]");
@@ -2802,7 +2863,34 @@ export default function App() {
           deepLinked.current = true;
           const id = new URLSearchParams(window.location.search).get("video");
           const found = list.find(v => v.id === id);
-          if (found) openVideo(found, list);
+          if (found) {
+            openVideo(found, list);
+          } else {
+            const ret = consumeAuthReturnState();
+            if (ret) {
+              setActive(ret.active || "Home");
+              setShowYouTab(ret.showYouTab);
+              setSelectedChannel(ret.selectedChannel);
+              if (ret.shortsOpen && ret.shortVideoId) {
+                const shortList = list.filter(v => v.is_short);
+                const foundShort = shortList.find(v => v.id === ret.shortVideoId);
+                if (foundShort) openShorts(foundShort, shortList);
+              } else if (ret.playingId) {
+                const foundVid = list.find(v => v.id === ret.playingId);
+                if (foundVid) {
+                  openVideo(foundVid, list);
+                  if (ret.miniPlayer) setMiniPlayer(true);
+                }
+              }
+              if (ret.scrollY > 0) {
+                requestAnimationFrame(() => {
+                  window.setTimeout(() => {
+                    window.scrollTo({ top: ret.scrollY, behavior: "auto" });
+                  }, 60);
+                });
+              }
+            }
+          }
         }
       }
     } catch (err) {
@@ -3145,6 +3233,21 @@ export default function App() {
             });
           }
           void syncOwnProfileFromAuth(session.user);
+          if (event === "SIGNED_IN") {
+            setGoogleBusy(false);
+            setAuthMsg("");
+            setShowAuth(false);
+            setShowAccountSwitcher(false);
+            if (googlePopupPollRef.current !== null) {
+              window.clearInterval(googlePopupPollRef.current);
+              googlePopupPollRef.current = null;
+            }
+            if (googleRedirectTimerRef.current !== null) {
+              window.clearTimeout(googleRedirectTimerRef.current);
+              googleRedirectTimerRef.current = null;
+            }
+            googlePopupRef.current = null;
+          }
         }
 
         if (event === "PASSWORD_RECOVERY") {
@@ -3157,6 +3260,82 @@ export default function App() {
         }
       }
     );
+
+    const stopPopupWait = () => {
+      if (googlePopupPollRef.current !== null) {
+        window.clearInterval(googlePopupPollRef.current);
+        googlePopupPollRef.current = null;
+      }
+      if (googleRedirectTimerRef.current !== null) {
+        window.clearTimeout(googleRedirectTimerRef.current);
+        googleRedirectTimerRef.current = null;
+      }
+      googlePopupRef.current = null;
+    };
+
+    const onOAuthPopupMessage = async (event: MessageEvent) => {
+      if (!mounted || !supabase) return;
+      if (event.origin !== window.location.origin) return;
+      const payload = event.data as { type?: string; access_token?: string; refresh_token?: string; error?: string } | null;
+      if (!payload || typeof payload !== "object") return;
+      if (payload.type === "MIVO_OAUTH_ERROR") {
+        stopPopupWait();
+        clearAuthReturnState();
+        setGoogleBusy(false);
+        setAuthMsg(formatAuthError(payload.error || "Google login failed."));
+        return;
+      }
+      if (payload.type !== "MIVO_OAUTH_DONE") return;
+      stopPopupWait();
+      clearAuthReturnState();
+      try {
+        if (payload.access_token && payload.refresh_token) {
+          const { data, error } = await supabase.auth.setSession({
+            access_token: payload.access_token,
+            refresh_token: payload.refresh_token
+          });
+          if (!error && data?.session?.user) {
+            applyAuthUserState(data.session.user);
+            void syncOwnProfileFromAuth(data.session.user);
+            setShowAuth(false);
+            setShowAccountSwitcher(false);
+            setAuthMsg("");
+            setGoogleBusy(false);
+            return;
+          }
+        }
+        const { data } = await supabase.auth.getSession();
+        if (data?.session?.user) {
+          applyAuthUserState(data.session.user);
+          void syncOwnProfileFromAuth(data.session.user);
+          setShowAuth(false);
+          setShowAccountSwitcher(false);
+          setAuthMsg("");
+        }
+      } catch (err) {
+        console.warn("OAuth popup session apply error:", err);
+      } finally {
+        if (mounted) setGoogleBusy(false);
+      }
+    };
+
+    const onAuthStorageSync = (event: StorageEvent) => {
+      if (!mounted || !supabase) return;
+      if (event.key !== "mivo-auth-token" || !event.newValue) return;
+      void supabase.auth.getSession().then(({ data }) => {
+        if (!mounted || !data?.session?.user) return;
+        applyAuthUserState(data.session.user);
+        stopPopupWait();
+        clearAuthReturnState();
+        setShowAuth(false);
+        setShowAccountSwitcher(false);
+        setAuthMsg("");
+        setGoogleBusy(false);
+      }).catch(() => {});
+    };
+
+    window.addEventListener("message", onOAuthPopupMessage);
+    window.addEventListener("storage", onAuthStorageSync);
 
     const loadProfiles = async () => {
       if (!supabase) return;
@@ -3229,10 +3408,9 @@ export default function App() {
       mounted = false;
       loadProfilesRef.current = null;
       window.removeEventListener("pageshow", onPageShow);
-      if (googleRedirectTimerRef.current !== null) {
-        window.clearTimeout(googleRedirectTimerRef.current);
-        googleRedirectTimerRef.current = null;
-      }
+      window.removeEventListener("message", onOAuthPopupMessage);
+      window.removeEventListener("storage", onAuthStorageSync);
+      stopPopupWait();
       listener.subscription.unsubscribe();
     };
   }, []);
@@ -3307,47 +3485,146 @@ export default function App() {
     }
   };
 
-  const loginWithGoogle = async () => {
+  const startGoogleOAuthSmooth = async (opts?: { loginHint?: string; fromSwitcher?: boolean }) => {
     if (!supabase) {
-      setAuthMsg(formatAuthError(supabaseConfigError || "Supabase configuration missing"));
+      const errMsg = formatAuthError(supabaseConfigError || "Supabase configuration missing");
+      if (opts?.fromSwitcher) setMessage(errMsg);
+      else setAuthMsg(errMsg);
       return;
+    }
+    if (googlePopupPollRef.current !== null) {
+      window.clearInterval(googlePopupPollRef.current);
+      googlePopupPollRef.current = null;
     }
     if (googleRedirectTimerRef.current !== null) {
       window.clearTimeout(googleRedirectTimerRef.current);
       googleRedirectTimerRef.current = null;
     }
+
+    // Save exact screen/video/Short/scroll position in case a mobile browser/PWA blocks popups and falls back to redirect
+    saveAuthReturnState({
+      active,
+      selectedChannel,
+      showYouTab,
+      playingId: playing?.id || null,
+      miniPlayer,
+      shortsOpen,
+      shortVideoId: curShort?.id || shortsList[shortsStart]?.id || null,
+      scrollY: typeof window !== "undefined" ? window.scrollY || 0 : 0
+    });
+
     const inWebView = isEmbeddedWebView();
-    setAuthMsg(
-      inWebView
-        ? "Google पेज खुल रहा है... (इन-ऐप ब्राउज़र/WebView में दिक्कत आए तो Chrome/Safari में खोलें या Email/Password से Login करें।)"
-        : "Google पेज खुल रहा है..."
-    );
+    const isStandalone =
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(display-mode: standalone)").matches ||
+        Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+
+    // Open popup synchronously inside click gesture so browsers allow it (skip in embedded WebViews / standalone PWA)
+    let popup: Window | null = null;
+    if (!inWebView && !isStandalone && typeof window !== "undefined") {
+      try {
+        const popupW = 500;
+        const popupH = 620;
+        const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - popupW) / 2));
+        const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - popupH) / 2));
+        popup = window.open(
+          "about:blank",
+          "mivo-google-auth",
+          `popup=yes,width=${popupW},height=${popupH},left=${left},top=${top},resizable=yes,scrollbars=yes`
+        );
+      } catch {
+        popup = null;
+      }
+    }
+
+    if (opts?.fromSwitcher) {
+      setMessage(
+        popup && !popup.closed
+          ? `Google लॉगिन विंडो खुली है (${opts.loginHint || ""})...`
+          : `Opening Google sign-in for ${opts.loginHint || "account"}...`
+      );
+    } else {
+      setAuthMsg(
+        popup && !popup.closed
+          ? "Google लॉगिन विंडो खुली है... लॉगिन होते ही यही स्क्रीन अपने-आप अपडेट हो जाएगी।"
+          : inWebView
+            ? "Google पेज खुल रहा है... (इन-ऐप ब्राउज़र/WebView में दिक्कत आए तो Chrome/Safari में खोलें या Email/Password से Login करें।)"
+            : "Google पेज खुल रहा है..."
+      );
+    }
     setGoogleBusy(true);
+
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
+      const queryParams: Record<string, string> = opts?.loginHint
+        ? { login_hint: opts.loginHint }
+        : { prompt: "select_account" };
+
+      const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
           redirectTo: window.location.origin,
-          queryParams: { prompt: "select_account" }
+          skipBrowserRedirect: true,
+          queryParams
         }
       });
-      if (error) {
-        console.error("Google OAuth error:", error);
-        setAuthMsg(formatAuthError(error.message));
+
+      if (error || !data?.url) {
+        if (popup && !popup.closed) {
+          try { popup.close(); } catch {}
+        }
+        clearAuthReturnState();
+        const errMsg = formatAuthError(error?.message || "Could not start Google login.");
+        if (opts?.fromSwitcher) setMessage(errMsg);
+        else setAuthMsg(errMsg);
         setGoogleBusy(false);
         return;
       }
-      // Supabase handles the full-page redirect natively; release busy state only if browser cancels back to page
+
+      if (popup && !popup.closed) {
+        googlePopupRef.current = popup;
+        try {
+          popup.location.href = data.url;
+        } catch {
+          try { popup.close(); } catch {}
+          googlePopupRef.current = null;
+          window.location.assign(data.url);
+          return;
+        }
+        googlePopupPollRef.current = window.setInterval(() => {
+          const w = googlePopupRef.current;
+          if (!w || w.closed) {
+            if (googlePopupPollRef.current !== null) {
+              window.clearInterval(googlePopupPollRef.current);
+              googlePopupPollRef.current = null;
+            }
+            googlePopupRef.current = null;
+            setGoogleBusy(false);
+            setAuthMsg(prev => (prev.includes("Google लॉगिन विंडो") ? "" : prev));
+          }
+        }, 500);
+        return;
+      }
+
+      // Popup was blocked or running in standalone PWA/WebView: seamlessly fall back to redirect while return state restores exact position
+      window.location.assign(data.url);
       googleRedirectTimerRef.current = window.setTimeout(() => {
         googleRedirectTimerRef.current = null;
         setGoogleBusy(false);
       }, 15000);
     } catch (err) {
+      if (popup && !popup.closed) {
+        try { popup.close(); } catch {}
+      }
       const msg = err instanceof Error ? err.message : "";
       console.error("Google OAuth exception:", err);
-      setAuthMsg(formatAuthError(msg));
+      if (opts?.fromSwitcher) setMessage(formatAuthError(msg));
+      else setAuthMsg(formatAuthError(msg));
       setGoogleBusy(false);
     }
+  };
+
+  const loginWithGoogle = async () => {
+    await startGoogleOAuthSmooth();
   };
 
   const forgotPassword = async () => {
@@ -3663,20 +3940,9 @@ export default function App() {
         removeAccountSession(acc.id, acc.email);
       }
 
-      // No valid stored session: trigger Google OAuth directly with login_hint (never show password login)
+      // No valid stored session: trigger smooth popup-first Google OAuth directly with login_hint (never show password login)
       setShowAccountSwitcher(false);
-      setMessage(`Opening Google sign-in for ${acc.email}...`);
-      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: window.location.origin,
-          queryParams: { login_hint: acc.email }
-        }
-      });
-      if (oauthErr) {
-        setMessage(formatAuthError(oauthErr.message));
-        return;
-      }
+      await startGoogleOAuthSmooth({ loginHint: acc.email, fromSwitcher: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not switch account.";
       setMessage(formatAuthError(msg));
