@@ -3289,17 +3289,16 @@ export default function App() {
     const inWebView = isEmbeddedWebView();
     setAuthMsg(
       inWebView
-        ? "Google पेज खुल रहा है... (नोट: इन-ऐप ब्राउज़र/WebView में Google Login ब्लॉक हो सकता है। न खुले तो Chrome/Safari में खोलें या Email/Password से Login करें।)"
+        ? "Google पेज खुल रहा है... (इन-ऐप ब्राउज़र/WebView में दिक्कत आए तो Chrome/Safari में खोलें या Email/Password से Login करें।)"
         : "Google पेज खुल रहा है..."
     );
     setGoogleBusy(true);
     try {
-      const { data, error } = await supabase.auth.signInWithOAuth({
+      const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
           redirectTo: window.location.origin,
-          queryParams: { prompt: "select_account" },
-          skipBrowserRedirect: true
+          queryParams: { prompt: "select_account" }
         }
       });
       if (error) {
@@ -3308,21 +3307,11 @@ export default function App() {
         setGoogleBusy(false);
         return;
       }
-      if (!data?.url || !/^https?:\/\//i.test(data.url)) {
-        setAuthMsg("Google Login लिंक नहीं बन सका। कृपया दोबारा कोशिश करें या Email/Password से Login करें।");
-        setGoogleBusy(false);
-        return;
-      }
-      window.location.assign(data.url);
+      // Supabase handles the full-page redirect natively; release busy state only if browser cancels back to page
       googleRedirectTimerRef.current = window.setTimeout(() => {
         googleRedirectTimerRef.current = null;
         setGoogleBusy(false);
-        setAuthMsg(
-          inWebView
-            ? "इस ऐप/इन-ऐप ब्राउज़र ने Google Login पेज को ब्लॉक कर दिया है। कृपया Chrome या Safari में https://mivo-nu.vercel.app खोलकर Login करें, या Email/Password का उपयोग करें।"
-            : "Google Login पेज नहीं खुल सका। कृपया popup/redirect blocker जाँचें और दोबारा कोशिश करें।"
-        );
-      }, 6000);
+      }, 15000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       console.error("Google OAuth exception:", err);
@@ -3645,36 +3634,19 @@ export default function App() {
       }
 
       // No valid stored session: trigger Google OAuth directly with login_hint (never show password login)
-      const inWebView = isEmbeddedWebView();
       setShowAccountSwitcher(false);
       setMessage(`Opening Google sign-in for ${acc.email}...`);
-      const { data: oauthData, error: oauthErr } = await supabase.auth.signInWithOAuth({
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
           redirectTo: window.location.origin,
-          queryParams: { login_hint: acc.email },
-          skipBrowserRedirect: true
+          queryParams: { login_hint: acc.email }
         }
       });
-      if (oauthErr || !oauthData?.url || !/^https?:\/\//i.test(oauthData.url)) {
-        const errText = oauthErr
-          ? formatAuthError(oauthErr.message)
-          : "Google sign-in link could not be created. Please try again.";
-        setMessage(errText);
+      if (oauthErr) {
+        setMessage(formatAuthError(oauthErr.message));
         return;
       }
-      if (googleRedirectTimerRef.current !== null) {
-        window.clearTimeout(googleRedirectTimerRef.current);
-      }
-      window.location.assign(oauthData.url);
-      googleRedirectTimerRef.current = window.setTimeout(() => {
-        googleRedirectTimerRef.current = null;
-        setMessage(
-          inWebView
-            ? "In-app browser blocked Google sign-in. Open https://mivo-nu.vercel.app in Chrome or Safari to switch accounts."
-            : "Google sign-in did not open. Please check popup/redirect settings and try again."
-        );
-      }, 6000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not switch account.";
       setMessage(formatAuthError(msg));
