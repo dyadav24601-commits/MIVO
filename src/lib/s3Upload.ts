@@ -229,13 +229,13 @@ async function uploadSinglePut(params: {
   }
 
   const signed = new Set((presign.signedHeaders || []).map(h => h.toLowerCase()));
-  const headers: Array<[string, string]> = [];
-  if (signed.size === 0 || signed.has("content-type")) {
-    headers.push(["Content-Type", presign.contentType || resolvedType]);
-  }
-  if (signed.has("cache-control") && presign.cacheControl) {
+  const headers: Array<[string, string]> = [
+    ["Content-Type", presign.contentType || resolvedType]
+  ];
+  if (presign.cacheControl) {
     headers.push(["Cache-Control", presign.cacheControl]);
   }
+  // Only send x-amz-acl as a header if it was signed as a header (otherwise it is already hoisted in query params)
   if (signed.has("x-amz-acl") && presign.acl) {
     headers.push(["x-amz-acl", presign.acl]);
   }
