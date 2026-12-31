@@ -77,7 +77,7 @@
     </style>
     <script>
       (function () {
-        var PURGE_KEY = 'mivo_cache_purged_v83';
+        var PURGE_KEY = 'mivo_cache_purged_v84';
         try {
           if (sessionStorage.getItem(PURGE_KEY) === '1') return;
         } catch (e) {
@@ -92,7 +92,7 @@
               return Promise.all(
                 regs.map(function (reg) {
                   var url = (reg.active && reg.active.scriptURL) || (reg.waiting && reg.waiting.scriptURL) || (reg.installing && reg.installing.scriptURL) || '';
-                  if (url.indexOf('v=81') === -1) {
+                  if (url.indexOf('v=84') === -1) {
                     hadOld = true;
                     return reg.unregister();
                   }
@@ -108,7 +108,7 @@
               if (!keys || !keys.length) return;
               return Promise.all(
                 keys.map(function (k) {
-                  if (k !== 'mivo-static-v81') {
+                  if (k !== 'mivo-static-v84') {
                     hadOld = true;
                     return window.caches.delete(k);
                   }

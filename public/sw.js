@@ -1,4 +1,4 @@
-const CACHE_NAME = "mivo-static-v83";
+const CACHE_NAME = "mivo-static-v84";
 const CORE_ASSETS = [
   "/manifest.json?v=6",
   "/icon-192.png?v=3",

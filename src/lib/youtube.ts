@@ -140,6 +140,10 @@ export function getYouTubeEmbedUrl(
     muted?: boolean;
     loop?: boolean;
     controls?: boolean;
+    showinfo?: boolean;
+    ivLoadPolicy?: 1 | 3;
+    disablekb?: boolean;
+    fs?: boolean;
     enableJsApi?: boolean;
   }
 ): string {
@@ -148,10 +152,14 @@ export function getYouTubeEmbedUrl(
   if (typeof opts?.muted === "boolean") {
     params.set("mute", opts.muted ? "1" : "0");
   }
-  params.set("playsinline", "1");
-  params.set("rel", "0");
-  params.set("modestbranding", "1");
   if (opts?.controls === false) params.set("controls", "0");
+  params.set("modestbranding", "1");
+  params.set("rel", "0");
+  if (opts?.showinfo === false) params.set("showinfo", "0");
+  if (typeof opts?.ivLoadPolicy === "number") params.set("iv_load_policy", String(opts.ivLoadPolicy));
+  if (opts?.disablekb) params.set("disablekb", "1");
+  if (opts?.fs === false) params.set("fs", "0");
+  params.set("playsinline", "1");
   if (opts?.enableJsApi) {
     params.set("enablejsapi", "1");
     if (typeof window !== "undefined" && window.location?.origin) {

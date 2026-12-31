@@ -1383,7 +1383,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
                 overflow: "hidden",
                 background: "#000",
                 position: "relative",
-                pointerEvents: "auto"
+                pointerEvents: "none"
               }}
             >
               <img
@@ -1408,11 +1408,15 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
                   autoplay: true,
                   muted: true,
                   loop: true,
+                  controls: false,
+                  showinfo: false,
+                  ivLoadPolicy: 3,
+                  disablekb: true,
+                  fs: false,
                   enableJsApi: true
                 })}
                 title={video.title || "YouTube Short"}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
                 referrerPolicy="strict-origin-when-cross-origin"
                 style={{
                   position: "absolute",
@@ -1424,7 +1428,9 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
                   background: "transparent",
                   display: "block",
                   zIndex: 1,
-                  pointerEvents: "auto"
+                  pointerEvents: "none",
+                  transform: "scale(1.15)",
+                  transformOrigin: "center center"
                 }}
               />
             </div>
@@ -1670,8 +1676,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
           </div>
         )}
 
-        {/* Transparent touch-capture overlay only for native IDrive/direct videos so YouTube controls remain clickable */}
-        {active && !clearScreen && !ytId && (
+        {/* Transparent touch-capture overlay so only MIVO controls and Play/Pause handle taps across all Shorts */}
+        {active && !clearScreen && (
           <div
             aria-label="Toggle Play or Pause"
             onTouchStart={e => {

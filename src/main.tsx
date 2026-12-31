@@ -85,8 +85,8 @@ if (rootEl) {
   );
 }
 
-const CURRENT_SW_CACHE = 'mivo-static-v83';
-const RELOAD_GUARD_KEY = 'mivo_sw_reloaded_v83';
+const CURRENT_SW_CACHE = 'mivo-static-v84';
+const RELOAD_GUARD_KEY = 'mivo_sw_reloaded_v84';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   // Immediately delete stale caches from older Service Worker versions
@@ -123,7 +123,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js?v=83', { updateViaCache: 'none' })
+      .register('/sw.js?v=84', { updateViaCache: 'none' })
       .then(reg => {
         reg.update().catch(() => {});
       })
