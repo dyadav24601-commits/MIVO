@@ -274,7 +274,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     responseChecksumValidation: "WHEN_REQUIRED"
   });
 
-  // GET /api/s3-sign?url=<encodedIdriveUrl> -> 302 redirect to fresh presigned GET URL
+  // GET /api/s3-sign?url=<encodedIdriveUrl>
+  // - For .m3u8 playlists: fetches the tiny manifest, rewrites child .m3u8 lines back through
+  //   /api/s3-sign and rewrites .ts/.m4s segment lines to direct 6h presigned IDrive e2 URLs
+  //   (so heavy video segments never flow through Vercel bandwidth).
+  // - For all other files: 302 redirect to fresh presigned GET URL.
   if (req.method === "GET") {
     let targetUrl = "";
     try {
@@ -288,7 +292,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     }
     try {
       const responseContentType = inferResponseContentType(key);
-      const cacheHeader = responseContentType === "application/vnd.apple.mpegurl"
+      const isManifest = responseContentType === "application/vnd.apple.mpegurl";
+      const cacheHeader = isManifest
         ? "public, max-age=60"
         : "public, max-age=21600, immutable";
       const signedUrl = await getSignedUrl(
@@ -301,6 +306,66 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         }),
         { expiresIn: PRESIGN_GET_EXPIRES_SEC }
       );
+
+      if (isManifest) {
+        const m3u8Res = await fetch(signedUrl);
+        if (!m3u8Res.ok) {
+          res.setHeader("Content-Type", "application/json");
+          return res.status(m3u8Res.status === 404 ? 404 : 502).json({ error: "Could not load HLS playlist." });
+        }
+        const manifestText = await m3u8Res.text();
+        if (manifestText.length > 512 * 1024) {
+          res.setHeader("Content-Type", "application/json");
+          return res.status(413).json({ error: "HLS playlist too large." });
+        }
+        const baseObjUrl = targetUrl.trim().split("#")[0].split("?")[0];
+        const signEntryUri = async (rawRef: string): Promise<string> => {
+          const ref = rawRef.trim();
+          if (!ref || /^data:/i.test(ref)) return ref;
+          const resolvedUrl = new URL(ref, baseObjUrl).href;
+          const childKey = extractBucketKey(resolvedUrl, endpointHost, bucket);
+          if (!childKey) return ref;
+          const childType = inferResponseContentType(childKey);
+          if (childType === "application/vnd.apple.mpegurl") {
+            return `/api/s3-sign?url=${encodeURIComponent(resolvedUrl.split("#")[0].split("?")[0])}`;
+          }
+          return getSignedUrl(
+            s3,
+            new GetObjectCommand({
+              Bucket: bucket,
+              Key: childKey,
+              ...(childType ? { ResponseContentType: childType } : {}),
+              ResponseCacheControl: "public, max-age=21600, immutable"
+            }),
+            { expiresIn: PRESIGN_GET_EXPIRES_SEC }
+          );
+        };
+
+        const lines = manifestText.split(/\r?\n/);
+        const rewrittenLines = await Promise.all(
+          lines.map(async line => {
+            const trimmed = line.trim();
+            if (!trimmed) return line;
+            if (trimmed.startsWith("#")) {
+              const uriMatch = trimmed.match(/URI="([^"]+)"/);
+              if (uriMatch?.[1]) {
+                const signedUri = await signEntryUri(uriMatch[1]);
+                return line.replace(`URI="${uriMatch[1]}"`, `URI="${signedUri}"`);
+              }
+              return line;
+            }
+            return signEntryUri(trimmed);
+          })
+        );
+
+        res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
+        res.setHeader("Cache-Control", "private, max-age=60");
+        res.setHeader("Access-Control-Allow-Origin", origin || "*");
+        const r200 = res.status(200) as VercelRes & { send?: (body: string) => void };
+        if (typeof r200.send === "function") return r200.send(rewrittenLines.join("\n"));
+        return r200.json({ playlist: rewrittenLines.join("\n") });
+      }
+
       res.setHeader("Cache-Control", "private, max-age=300");
       res.setHeader("Location", signedUrl);
       const r302 = res.status(302);

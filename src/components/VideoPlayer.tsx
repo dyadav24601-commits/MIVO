@@ -20,7 +20,7 @@ import {
   useResolvedMediaState,
   useResolvedMediaUrl
 } from "../lib/mediaUrls";
-import { attachHlsStream, isHlsUrl } from "../lib/hlsPlayer";
+import { attachHlsController, isHlsUrl, type HlsController } from "../lib/hlsPlayer";
 import {
   clearMediaSession,
   isAudioUrl,
@@ -229,6 +229,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const mediaResignTriedRef = useRef(false);
     const lockedMediaRef = useRef<{ key: string; url: string } | null>(null);
     const playStartedForKeyRef = useRef<string | null>(null);
+    const hlsCtrlRef = useRef<HlsController | null>(null);
     const mediaLockKey = videoId || src;
 
     const effectiveMediaSrc = useMemo(() => {
@@ -263,16 +264,27 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     }, [mediaLockKey, src]);
 
     useEffect(() => {
-      if (youtubeId || useAudioElement || !effectiveMediaSrc || !isHlsMedia) return;
+      if (youtubeId || useAudioElement || !effectiveMediaSrc || !isHlsMedia) {
+        hlsCtrlRef.current = null;
+        return;
+      }
       const el = videoRef.current;
       if (!el) return;
-      return attachHlsStream(el, effectiveMediaSrc, {
+      const ctrl = attachHlsController(el, effectiveMediaSrc, {
         onError: msg => {
           setBuffering(false);
           setPlaying(false);
           setVideoError(msg);
+        },
+        onLevelSwitched: height => {
+          setReportedYtQuality(`${height}p`);
         }
       });
+      hlsCtrlRef.current = ctrl;
+      return () => {
+        ctrl.destroy();
+        if (hlsCtrlRef.current === ctrl) hlsCtrlRef.current = null;
+      };
     }, [youtubeId, useAudioElement, effectiveMediaSrc, isHlsMedia]);
 
     const updateBufferedRange = (el: HTMLMediaElement) => {
@@ -1651,6 +1663,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       setSelectedQuality(opt.id);
       if (youtubeId) {
         sendYouTubeCommand(ytIframeRef.current, "setPlaybackQuality", [opt.ytCode]);
+      } else if (isHlsMedia && hlsCtrlRef.current) {
+        const targetHeight = opt.id === "auto" ? null : parseInt(opt.id, 10) || null;
+        hlsCtrlRef.current.setTargetHeight(targetHeight);
       }
       showToast(`Quality: ${opt.label}`);
       closeSettingsSheet();
