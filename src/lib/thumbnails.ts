@@ -1,6 +1,7 @@
 import { supabase } from "./supabase";
 import { extractYouTubeVideoId } from "./youtube";
 import { uploadToIdriveS3 } from "./s3Upload";
+import { requestSignedMediaUrl } from "./mediaUrls";
 
 const DEFAULT_MAX_THUMB_BYTES = 40 * 1024; // 40 KB target for ultra-fast, low-egress thumbnails
 const STORAGE_CACHE_PREFIX = "mivo_auto_thumb_v1_";
@@ -348,7 +349,8 @@ export function autoHealVideoThumbnail(opts: {
       .catch(() => {})
       .then(async () => {
         try {
-          const thumbFile = await captureVideoThumbnailFromUrl(videoUrl, seekSeconds, DEFAULT_MAX_THUMB_BYTES);
+          const playableUrl = (await requestSignedMediaUrl(videoUrl)) || videoUrl;
+          const thumbFile = await captureVideoThumbnailFromUrl(playableUrl, seekSeconds, DEFAULT_MAX_THUMB_BYTES);
           if (!thumbFile) {
             failedHealSet.add(videoId);
             resolve(null);

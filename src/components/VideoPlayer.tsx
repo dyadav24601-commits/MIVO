@@ -14,6 +14,11 @@ import {
   subscribeYouTubeIframe
 } from "../lib/youtube";
 import {
+  isIdriveMediaUrl,
+  requestSignedMediaUrl,
+  useResolvedMediaUrl
+} from "../lib/mediaUrls";
+import {
   clearMediaSession,
   isAudioUrl,
   saveLastPlaybackState,
@@ -211,7 +216,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const isAudioFile = !youtubeId && isAudioUrl(src);
     const effectiveAudioMode = isAudioFile || audioOnly;
     const useAudioElement = !youtubeId && effectiveAudioMode;
-    const { src: resolvedPoster, fallback: posterFallback } = resolveCleanThumbnail(poster, src);
+    const { src: rawResolvedPoster, fallback: posterFallback } = resolveCleanThumbnail(poster, src);
+    const signedMediaSrc = useResolvedMediaUrl(!youtubeId ? src : "");
+    const resolvedPoster = useResolvedMediaUrl(rawResolvedPoster);
+    const [resignedMediaSrc, setResignedMediaSrc] = useState<string | null>(null);
+    const mediaResignTriedRef = useRef(false);
+    const effectiveMediaSrc = resignedMediaSrc || signedMediaSrc || src;
+
+    useEffect(() => {
+      setResignedMediaSrc(null);
+      mediaResignTriedRef.current = false;
+    }, [src]);
 
     const [playing, setPlaying] = useState(false);
     const [muted, setMuted] = useState(false);
@@ -1709,9 +1724,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             />
           ) : useAudioElement ? (
             <audio
-              key={`audio:${src}`}
+              key={`audio:${effectiveMediaSrc}`}
               ref={videoRef as React.RefObject<HTMLAudioElement>}
-              src={src}
+              src={effectiveMediaSrc}
               autoPlay={autoPlay}
               loop={effectiveLoop}
               preload="auto"
@@ -1774,6 +1789,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 setControlsVisible(true);
               }}
               onError={() => {
+                if (isIdriveMediaUrl(src) && !mediaResignTriedRef.current) {
+                  mediaResignTriedRef.current = true;
+                  void requestSignedMediaUrl(src, true).then(fresh => {
+                    if (fresh) {
+                      setResignedMediaSrc(fresh);
+                    } else {
+                      setBuffering(false);
+                      setPlaying(false);
+                      setAudioError("Audio stream load nahi hua. Internet ya file URL jaanch kar dubara koshish karein.");
+                    }
+                  });
+                  return;
+                }
                 setBuffering(false);
                 setPlaying(false);
                 setAudioError("Audio stream load nahi hua. Internet ya file URL jaanch kar dubara koshish karein.");
@@ -1809,9 +1837,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             />
           ) : (
             <video
-              key={`video:${src}`}
+              key={`video:${effectiveMediaSrc}`}
               ref={videoRef as React.RefObject<HTMLVideoElement>}
-              src={src}
+              src={effectiveMediaSrc}
               poster={resolvedPoster || poster}
               playsInline
               autoPlay={autoPlay}
@@ -1887,7 +1915,17 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 clearHideTimer();
                 setControlsVisible(true);
               }}
-              onError={() => setBuffering(false)}
+              onError={() => {
+                if (isIdriveMediaUrl(src) && !mediaResignTriedRef.current) {
+                  mediaResignTriedRef.current = true;
+                  void requestSignedMediaUrl(src, true).then(fresh => {
+                    if (fresh) setResignedMediaSrc(fresh);
+                    else setBuffering(false);
+                  });
+                  return;
+                }
+                setBuffering(false);
+              }}
               onLoadedMetadata={e => {
                 const v = e.currentTarget;
                 if (!userMutedRef.current) {

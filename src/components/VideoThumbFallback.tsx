@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { extractYouTubeVideoId, resolveCleanThumbnail } from "../lib/youtube";
 import {
   autoHealVideoThumbnail,
   getHealedThumbnailUrl,
   subscribeThumbnailHealed
 } from "../lib/thumbnails";
+import {
+  isIdriveMediaUrl,
+  requestSignedMediaUrl,
+  useResolvedMediaUrl
+} from "../lib/mediaUrls";
 
 export function MivoThumbFallback({
   title,
@@ -134,23 +139,37 @@ export function SmartCardThumb({
   onDuration?: (dur: number) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [videoFrameFailed, setVideoFrameFailed] = useState(false);
   const [fallbackStep, setFallbackStep] = useState(0);
   const [healedUrl, setHealedUrl] = useState<string | null>(() => getHealedThumbnailUrl(videoId));
-  const [healFailed, setHealFailed] = useState(false);
+  const [signedOverrideThumb, setSignedOverrideThumb] = useState<string | null>(null);
+  const [signedOverrideVideo, setSignedOverrideVideo] = useState<string | null>(null);
+  const thumbResignTriedRef = useRef(false);
+  const videoResignTriedRef = useRef(false);
 
   const ytId = extractYouTubeVideoId(videoUrl);
   const isYt = Boolean(ytId);
   const { src: rawThumb, fallback: thumbFallback } = resolveCleanThumbnail(thumbnailUrl, videoUrl);
+  const resolvedThumb = useResolvedMediaUrl(rawThumb);
+  const resolvedHealed = useResolvedMediaUrl(healedUrl);
+  const resolvedVideo = useResolvedMediaUrl(videoUrl);
   const ytMqFallback = ytId ? `https://img.youtube.com/vi/${encodeURIComponent(ytId)}/mqdefault.jpg` : null;
-  const candidateSrcs = [rawThumb || healedUrl || null, thumbFallback, ytMqFallback].filter(
+
+  const primaryThumb = signedOverrideThumb || (rawThumb ? resolvedThumb : resolvedHealed) || null;
+  const candidateSrcs = [primaryThumb, thumbFallback, ytMqFallback].filter(
     (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
   );
   const activeThumb = candidateSrcs[fallbackStep] || null;
+  const effectiveVideoUrl = signedOverrideVideo || resolvedVideo;
 
   useEffect(() => {
     setFailed(false);
+    setVideoFrameFailed(false);
     setFallbackStep(0);
-    setHealFailed(false);
+    setSignedOverrideThumb(null);
+    setSignedOverrideVideo(null);
+    thumbResignTriedRef.current = false;
+    videoResignTriedRef.current = false;
     setHealedUrl(getHealedThumbnailUrl(videoId));
   }, [videoId, videoUrl, thumbnailUrl]);
 
@@ -160,48 +179,47 @@ export function SmartCardThumb({
       setHealedUrl(url);
       setFailed(false);
       setFallbackStep(0);
-      setHealFailed(false);
     });
   }, [videoId]);
 
   const isOfflineNow = typeof navigator !== "undefined" && navigator.onLine === false;
 
   useEffect(() => {
-    if (!videoId || !videoUrl || isYt) return;
-    if (isOfflineNow) {
-      setHealFailed(true);
-      return;
-    }
-    if (rawThumb && !failed) return;
-    if (healedUrl && !failed) return;
+    if (!videoId || !effectiveVideoUrl || isYt || isOfflineNow) return;
+    if (primaryThumb && !failed) return;
     let cancelled = false;
-    // Safety timeout so a stalled video metadata/frame capture never leaves a blank box
-    const timeoutId = window.setTimeout(() => {
-      if (!cancelled) setHealFailed(true);
-    }, 8000);
     void autoHealVideoThumbnail({
       videoId,
-      videoUrl,
+      videoUrl: effectiveVideoUrl,
       ownerUserId,
       seekSeconds: 0.5
     }).then(url => {
-      window.clearTimeout(timeoutId);
-      if (cancelled) return;
-      if (url) {
-        setHealedUrl(url);
-        setFailed(false);
-        setFallbackStep(0);
-      } else {
-        setHealFailed(true);
-      }
+      if (cancelled || !url) return;
+      setHealedUrl(url);
+      setFailed(false);
+      setFallbackStep(0);
     });
     return () => {
       cancelled = true;
-      window.clearTimeout(timeoutId);
     };
-  }, [videoId, videoUrl, ownerUserId, isYt, isOfflineNow, rawThumb, healedUrl, failed]);
+  }, [videoId, effectiveVideoUrl, ownerUserId, isYt, isOfflineNow, primaryThumb, failed]);
 
   const advanceOrFail = () => {
+    if (rawThumb && isIdriveMediaUrl(rawThumb) && !thumbResignTriedRef.current && !isOfflineNow) {
+      thumbResignTriedRef.current = true;
+      void requestSignedMediaUrl(rawThumb, true).then(fresh => {
+        if (fresh) {
+          setSignedOverrideThumb(fresh);
+          setFailed(false);
+          setFallbackStep(0);
+        } else if (fallbackStep + 1 < candidateSrcs.length) {
+          setFallbackStep(s => s + 1);
+        } else {
+          setFailed(true);
+        }
+      });
+      return;
+    }
     if (fallbackStep + 1 < candidateSrcs.length) {
       setFallbackStep(s => s + 1);
     } else {
@@ -236,8 +254,41 @@ export function SmartCardThumb({
     );
   }
 
-  if (!isYt && videoUrl && !healFailed && !isOfflineNow) {
-    return <ThumbLoadingBox compact={compact} aspectRatio={aspectRatio} />;
+  // Fallback for direct uploaded videos / Shorts: render first video frame instead of a blank purple box
+  if (!isYt && effectiveVideoUrl && !videoFrameFailed && !isOfflineNow) {
+    const frameSrc = effectiveVideoUrl.includes("#")
+      ? effectiveVideoUrl
+      : `${effectiveVideoUrl}#t=0.5`;
+    return (
+      <video
+        key={frameSrc}
+        src={frameSrc}
+        preload="metadata"
+        muted
+        playsInline
+        aria-label={title}
+        onError={() => {
+          if (isIdriveMediaUrl(videoUrl) && !videoResignTriedRef.current) {
+            videoResignTriedRef.current = true;
+            void requestSignedMediaUrl(videoUrl, true).then(fresh => {
+              if (fresh) setSignedOverrideVideo(fresh);
+              else setVideoFrameFailed(true);
+            });
+            return;
+          }
+          setVideoFrameFailed(true);
+        }}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          display: "block",
+          background: "#000",
+          pointerEvents: "none",
+          aspectRatio
+        }}
+      />
+    );
   }
 
   return <MivoThumbFallback title={title} compact={compact} aspectRatio={aspectRatio} />;

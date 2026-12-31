@@ -59,6 +59,12 @@ import {
   subscribeThumbnailHealed
 } from "./lib/thumbnails";
 import { uploadToIdriveS3, formatFileSize } from "./lib/s3Upload";
+import {
+  isIdriveMediaUrl,
+  prefetchSignedMediaUrls,
+  requestSignedMediaUrl,
+  useResolvedMediaUrl
+} from "./lib/mediaUrls";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -988,26 +994,42 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   });
   const [pulseIcon, setPulseIcon] = useState<"play" | "pause" | null>(null);
   const [thumbFailed, setThumbFailed] = useState(false);
+  const [posterVideoFailed, setPosterVideoFailed] = useState(false);
   const [healedThumb, setHealedThumb] = useState<string | null>(() => getHealedThumbnailUrl(video.id));
   const [healFailed, setHealFailed] = useState(false);
+  const [resignedVideoUrl, setResignedVideoUrl] = useState<string | null>(null);
+  const [resignedThumbUrl, setResignedThumbUrl] = useState<string | null>(null);
+  const videoResignTriedRef = useRef(false);
+  const thumbResignTriedRef = useRef(false);
   const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const ytId = extractYouTubeVideoId(video.video_url);
   const { src: rawYtThumb, fallback: ytThumbFallback } = resolveCleanThumbnail(video.thumbnail_url, video.video_url);
-  const ytThumb = rawYtThumb || healedThumb || null;
+  const signedShortVideo = useResolvedMediaUrl(!ytId ? video.video_url : "");
+  const signedShortThumb = useResolvedMediaUrl(rawYtThumb);
+  const effectiveVideoUrl = resignedVideoUrl || signedShortVideo || video.video_url;
+  const effectiveThumbUrl = resignedThumbUrl || (rawYtThumb ? signedShortThumb : healedThumb) || null;
+  const ytThumb = effectiveThumbUrl;
 
   useEffect(() => {
     setCurTime(0);
     const raw = Number(video.duration || 0);
     setDur(Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0);
     setThumbFailed(false);
+    setPosterVideoFailed(false);
     setHealFailed(false);
+    setResignedVideoUrl(null);
+    setResignedThumbUrl(null);
+    videoResignTriedRef.current = false;
+    thumbResignTriedRef.current = false;
     setHealedThumb(getHealedThumbnailUrl(video.id));
     ytPlayingRef.current = true;
+  }, [video.id, video.video_url, video.thumbnail_url, video.duration]);
+
+  useEffect(() => {
     const v = vid.current;
-    if (!v) return;
+    if (!v || ytId) return;
     if (active) {
-      v.currentTime = 0;
       v.muted = muted;
       v.playbackRate = playbackRate;
       v.play().catch(() => {
@@ -1017,7 +1039,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     } else {
       v.pause();
     }
-  }, [active, video.duration]);
+  }, [active, effectiveVideoUrl, ytId]);
 
   useEffect(() => {
     if (vid.current) vid.current.muted = muted;
@@ -1153,6 +1175,18 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           }
         }}
         onError={e => {
+          if (rawYtThumb && isIdriveMediaUrl(rawYtThumb) && !thumbResignTriedRef.current) {
+            thumbResignTriedRef.current = true;
+            void requestSignedMediaUrl(rawYtThumb, true).then(fresh => {
+              if (fresh) {
+                setResignedThumbUrl(fresh);
+                setThumbFailed(false);
+              } else {
+                setThumbFailed(true);
+              }
+            });
+            return;
+          }
           if (ytThumbFallback && e.currentTarget.src !== ytThumbFallback) {
             e.currentTarget.src = ytThumbFallback;
           } else {
@@ -1168,8 +1202,34 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           pointerEvents: "none"
         }}
       />
-    ) : !ytId && video.video_url && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false) ? (
-      <ThumbLoadingBox />
+    ) : !ytId && effectiveVideoUrl && !posterVideoFailed && !(typeof navigator !== "undefined" && navigator.onLine === false) ? (
+      <video
+        key={`poster:${effectiveVideoUrl}`}
+        src={effectiveVideoUrl.includes("#") ? effectiveVideoUrl : `${effectiveVideoUrl}#t=0.5`}
+        preload="metadata"
+        muted
+        playsInline
+        aria-label={video.title}
+        onError={() => {
+          if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
+            videoResignTriedRef.current = true;
+            void requestSignedMediaUrl(video.video_url, true).then(fresh => {
+              if (fresh) setResignedVideoUrl(fresh);
+              else setPosterVideoFailed(true);
+            });
+            return;
+          }
+          setPosterVideoFailed(true);
+        }}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          background: "#000",
+          display: "block",
+          pointerEvents: "none"
+        }}
+      />
     ) : (
       <MivoThumbFallback title={video.title} />
     );
@@ -1231,12 +1291,15 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           )
         ) : active ? (
           <video
+            key={`short:${effectiveVideoUrl}`}
             ref={vid}
-            src={video.video_url}
-            poster={video.thumbnail_url || healedThumb || undefined}
+            src={effectiveVideoUrl}
+            poster={effectiveThumbUrl || healedThumb || undefined}
+            autoPlay
+            muted={muted}
             loop
             playsInline
-            preload={preloadMode}
+            preload="auto"
             style={{
               width: "100%",
               height: "100%",
@@ -1245,13 +1308,30 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               display: "block",
               pointerEvents: "none"
             }}
+            onCanPlay={e => {
+              const v = e.currentTarget;
+              if (active && v.paused) {
+                v.play().catch(() => {
+                  v.muted = true;
+                  v.play().catch(() => {});
+                });
+              }
+            }}
+            onError={() => {
+              if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
+                videoResignTriedRef.current = true;
+                void requestSignedMediaUrl(video.video_url, true).then(fresh => {
+                  if (fresh) setResignedVideoUrl(fresh);
+                });
+              }
+            }}
             onLoadedMetadata={e => {
               const d = e.currentTarget.duration;
               if (Number.isFinite(d) && d > 0) setDur(d);
               if (!video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
                 void autoHealVideoThumbnail({
                   videoId: video.id,
-                  videoUrl: video.video_url,
+                  videoUrl: effectiveVideoUrl,
                   ownerUserId: video.user_id,
                   seekSeconds: 0.5
                 }).then(url => {
@@ -2356,6 +2436,9 @@ export default function App() {
         }));
         setVideos(list);
         saveCachedVideos(list);
+        void prefetchSignedMediaUrls(
+          list.flatMap(v => [v.video_url, v.thumbnail_url])
+        );
         // Keep active playing/Short view count synced with fresh DB list
         const viewsById = new Map(list.map(v => [v.id, v.views]));
         setPlaying(prev => {
@@ -4037,12 +4120,17 @@ export default function App() {
       }
 
       let thumbnailUrl: string | null = null;
-      if (payload.thumbnailFile) {
+      let shortThumbFile: File | null = payload.thumbnailFile;
+      if (!shortThumbFile) {
+        onProgress(79, "Generating thumbnail...");
+        shortThumbFile = await captureVideoThumbnailBlob(payload.videoFile, 0.8, 40 * 1024);
+      }
+      if (shortThumbFile) {
         onProgress(80, "Uploading thumbnail...");
         const { publicUrl: uploadedThumbUrl, error: tErr } = await uploadMediaToS3(
           "thumbnails",
-          payload.thumbnailFile,
-          payload.thumbnailFile.type || "image/jpeg",
+          shortThumbFile,
+          shortThumbFile.type || "image/jpeg",
           pct => onProgress(80 + Math.round(pct * 0.14), "Uploading thumbnail...")
         );
         if (!tErr && uploadedThumbUrl) {
