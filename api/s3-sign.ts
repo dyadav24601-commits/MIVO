@@ -166,8 +166,14 @@ function extractBucketKey(rawUrl: string, endpointHost: string, bucket: string):
     const targetHost = parsed.host.toLowerCase();
     const expectedHost = endpointHost.toLowerCase();
     const bucketLower = bucket.toLowerCase();
-    const isPathStyle = targetHost === expectedHost;
-    const isVirtualStyle = targetHost === `${bucketLower}.${expectedHost}`;
+    const isExpectedPath = targetHost === expectedHost;
+    const isExpectedVirtual = targetHost === `${bucketLower}.${expectedHost}`;
+    const isIdriveHost =
+      /(?:^|\.)idrivee2(?:-\d+)?\.com$/i.test(targetHost) ||
+      /(?:^|\.)e2-\d+\.dev$/i.test(targetHost) ||
+      /(?:^|\.)idrivecloud\.io$/i.test(targetHost);
+    const isVirtualStyle = isExpectedVirtual || (isIdriveHost && targetHost.startsWith(`${bucketLower}.`));
+    const isPathStyle = isExpectedPath || (isIdriveHost && !isVirtualStyle);
     if (!isPathStyle && !isVirtualStyle) return null;
 
     let path = parsed.pathname.replace(/^\/+/, "");

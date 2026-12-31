@@ -8,6 +8,7 @@ import {
 import {
   isIdriveMediaUrl,
   requestSignedMediaUrl,
+  useResolvedMediaState,
   useResolvedMediaUrl
 } from "../lib/mediaUrls";
 
@@ -150,11 +151,14 @@ export function SmartCardThumb({
   const ytId = extractYouTubeVideoId(videoUrl);
   const isYt = Boolean(ytId);
   const { src: rawThumb, fallback: thumbFallback } = resolveCleanThumbnail(thumbnailUrl, videoUrl);
-  const resolvedThumb = useResolvedMediaUrl(rawThumb);
+  const thumbState = useResolvedMediaState(rawThumb);
+  const resolvedThumb = thumbState.url;
   const resolvedHealed = useResolvedMediaUrl(healedUrl);
-  const resolvedVideo = useResolvedMediaUrl(videoUrl);
+  const videoState = useResolvedMediaState(!isYt ? videoUrl : "");
+  const resolvedVideo = videoState.url;
   const ytMqFallback = ytId ? `https://img.youtube.com/vi/${encodeURIComponent(ytId)}/mqdefault.jpg` : null;
 
+  const isThumbSigning = Boolean(rawThumb && isIdriveMediaUrl(rawThumb) && thumbState.loading && !signedOverrideThumb);
   const primaryThumb = signedOverrideThumb || (rawThumb ? resolvedThumb : resolvedHealed) || null;
   const candidateSrcs = [primaryThumb, thumbFallback, ytMqFallback].filter(
     (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
@@ -186,6 +190,7 @@ export function SmartCardThumb({
 
   useEffect(() => {
     if (!videoId || !effectiveVideoUrl || isYt || isOfflineNow) return;
+    if (isThumbSigning) return;
     if (primaryThumb && !failed) return;
     let cancelled = false;
     void autoHealVideoThumbnail({
@@ -202,7 +207,7 @@ export function SmartCardThumb({
     return () => {
       cancelled = true;
     };
-  }, [videoId, effectiveVideoUrl, ownerUserId, isYt, isOfflineNow, primaryThumb, failed]);
+  }, [videoId, effectiveVideoUrl, ownerUserId, isYt, isOfflineNow, isThumbSigning, primaryThumb, failed]);
 
   const advanceOrFail = () => {
     if (rawThumb && isIdriveMediaUrl(rawThumb) && !thumbResignTriedRef.current && !isOfflineNow) {
@@ -226,6 +231,10 @@ export function SmartCardThumb({
       setFailed(true);
     }
   };
+
+  if (isThumbSigning) {
+    return <ThumbLoadingBox compact={compact} aspectRatio={aspectRatio} />;
+  }
 
   if (activeThumb && !failed) {
     return (
@@ -289,6 +298,10 @@ export function SmartCardThumb({
         }}
       />
     );
+  }
+
+  if (!isYt && isIdriveMediaUrl(videoUrl) && videoState.loading && !isOfflineNow) {
+    return <ThumbLoadingBox compact={compact} aspectRatio={aspectRatio} />;
   }
 
   return <MivoThumbFallback title={title} compact={compact} aspectRatio={aspectRatio} />;

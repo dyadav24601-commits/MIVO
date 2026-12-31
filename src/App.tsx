@@ -63,6 +63,7 @@ import {
   isIdriveMediaUrl,
   prefetchSignedMediaUrls,
   requestSignedMediaUrl,
+  useResolvedMediaState,
   useResolvedMediaUrl
 } from "./lib/mediaUrls";
 import InfoPage, {
@@ -999,15 +1000,23 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const [healFailed, setHealFailed] = useState(false);
   const [resignedVideoUrl, setResignedVideoUrl] = useState<string | null>(null);
   const [resignedThumbUrl, setResignedThumbUrl] = useState<string | null>(null);
+  const [videoError, setVideoError] = useState<string>("");
   const videoResignTriedRef = useRef(false);
   const thumbResignTriedRef = useRef(false);
   const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const ytId = extractYouTubeVideoId(video.video_url);
+  const shortIsIdriveVideo = !ytId && isIdriveMediaUrl(video.video_url);
   const { src: rawYtThumb, fallback: ytThumbFallback } = resolveCleanThumbnail(video.thumbnail_url, video.video_url);
-  const signedShortVideo = useResolvedMediaUrl(!ytId ? video.video_url : "");
-  const signedShortThumb = useResolvedMediaUrl(rawYtThumb);
-  const effectiveVideoUrl = resignedVideoUrl || signedShortVideo || video.video_url;
+  const shortVideoSignState = useResolvedMediaState(!ytId ? video.video_url : "");
+  const shortThumbSignState = useResolvedMediaState(rawYtThumb);
+  const signedShortVideo = shortVideoSignState.url;
+  const signedShortThumb = shortThumbSignState.url;
+  const effectiveVideoUrl = shortIsIdriveVideo
+    ? (resignedVideoUrl || signedShortVideo || "")
+    : video.video_url;
+  const isShortThumbSigning = Boolean(rawYtThumb && isIdriveMediaUrl(rawYtThumb) && shortThumbSignState.loading && !resignedThumbUrl);
+  const isShortVideoSigning = Boolean(shortIsIdriveVideo && shortVideoSignState.loading && !resignedVideoUrl);
   const effectiveThumbUrl = resignedThumbUrl || (rawYtThumb ? signedShortThumb : healedThumb) || null;
   const ytThumb = effectiveThumbUrl;
 
@@ -1018,6 +1027,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     setThumbFailed(false);
     setPosterVideoFailed(false);
     setHealFailed(false);
+    setVideoError("");
     setResignedVideoUrl(null);
     setResignedThumbUrl(null);
     videoResignTriedRef.current = false;
@@ -1025,6 +1035,12 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     setHealedThumb(getHealedThumbnailUrl(video.id));
     ytPlayingRef.current = true;
   }, [video.id, video.video_url, video.thumbnail_url, video.duration]);
+
+  useEffect(() => {
+    if (shortIsIdriveVideo && shortVideoSignState.failed && !resignedVideoUrl && active) {
+      setVideoError("Could not authorize Short stream. Tap Retry.");
+    }
+  }, [shortIsIdriveVideo, shortVideoSignState.failed, resignedVideoUrl, active]);
 
   useEffect(() => {
     const v = vid.current;
@@ -1162,7 +1178,9 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     : "";
 
   const renderPosterFallback = () =>
-    ytThumb && !thumbFailed ? (
+    isShortThumbSigning ? (
+      <ThumbLoadingBox />
+    ) : ytThumb && !thumbFailed ? (
       <img
         src={ytThumb}
         alt={video.title}
@@ -1230,6 +1248,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           pointerEvents: "none"
         }}
       />
+    ) : isShortVideoSigning ? (
+      <ThumbLoadingBox />
     ) : (
       <MivoThumbFallback title={video.title} />
     );
@@ -1241,6 +1261,20 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
       setHealFailed(false);
     });
   }, [video.id]);
+
+  const retryShortPlayback = () => {
+    setVideoError("");
+    videoResignTriedRef.current = true;
+    if (isIdriveMediaUrl(video.video_url)) {
+      void requestSignedMediaUrl(video.video_url, true).then(fresh => {
+        if (fresh) setResignedVideoUrl(fresh);
+        else setVideoError("Could not load fresh streaming URL. Tap Retry.");
+      });
+    } else if (vid.current) {
+      vid.current.load();
+      vid.current.play().catch(() => {});
+    }
+  };
 
   return (
     <div className="shortitem">
@@ -1290,64 +1324,123 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
             renderPosterFallback()
           )
         ) : active ? (
-          <video
-            key={`short:${effectiveVideoUrl}`}
-            ref={vid}
-            src={effectiveVideoUrl}
-            poster={effectiveThumbUrl || healedThumb || undefined}
-            autoPlay
-            muted={muted}
-            loop
-            playsInline
-            preload="auto"
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "contain",
-              background: "#000",
-              display: "block",
-              pointerEvents: "none"
-            }}
-            onCanPlay={e => {
-              const v = e.currentTarget;
-              if (active && v.paused) {
-                v.play().catch(() => {
-                  v.muted = true;
-                  v.play().catch(() => {});
-                });
-              }
-            }}
-            onError={() => {
-              if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
-                videoResignTriedRef.current = true;
-                void requestSignedMediaUrl(video.video_url, true).then(fresh => {
-                  if (fresh) setResignedVideoUrl(fresh);
-                });
-              }
-            }}
-            onLoadedMetadata={e => {
-              const d = e.currentTarget.duration;
-              if (Number.isFinite(d) && d > 0) setDur(d);
-              if (!video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
-                void autoHealVideoThumbnail({
-                  videoId: video.id,
-                  videoUrl: effectiveVideoUrl,
-                  ownerUserId: video.user_id,
-                  seekSeconds: 0.5
-                }).then(url => {
-                  if (url) setHealedThumb(url);
-                  else setHealFailed(true);
-                });
-              }
-            }}
-            onTimeUpdate={e => {
-              const v = e.currentTarget;
-              if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
-              if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
-            }}
-          />
+          effectiveVideoUrl ? (
+            <video
+              key={`short:${effectiveVideoUrl}`}
+              ref={vid}
+              src={effectiveVideoUrl}
+              poster={effectiveThumbUrl || healedThumb || undefined}
+              autoPlay
+              muted={muted}
+              loop
+              playsInline
+              preload="auto"
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                background: "#000",
+                display: "block",
+                pointerEvents: "none"
+              }}
+              onCanPlay={e => {
+                setVideoError("");
+                const v = e.currentTarget;
+                if (active && v.paused) {
+                  v.play().catch(() => {
+                    v.muted = true;
+                    v.play().catch(() => {});
+                  });
+                }
+              }}
+              onPlaying={() => setVideoError("")}
+              onError={e => {
+                const code = e.currentTarget.error?.code;
+                if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
+                  videoResignTriedRef.current = true;
+                  void requestSignedMediaUrl(video.video_url, true).then(fresh => {
+                    if (fresh) {
+                      setResignedVideoUrl(fresh);
+                    } else {
+                      setVideoError("Could not authorize Short stream. Tap Retry.");
+                    }
+                  });
+                  return;
+                }
+                setVideoError(
+                  code === 2
+                    ? "Network error while streaming Short."
+                    : code === 3
+                    ? "Video format decode error on this browser."
+                    : code === 4
+                    ? "Short video source could not be loaded."
+                    : "Unable to play this Short. Tap Retry."
+                );
+              }}
+              onLoadedMetadata={e => {
+                const d = e.currentTarget.duration;
+                if (Number.isFinite(d) && d > 0) setDur(d);
+                if (!video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
+                  void autoHealVideoThumbnail({
+                    videoId: video.id,
+                    videoUrl: effectiveVideoUrl,
+                    ownerUserId: video.user_id,
+                    seekSeconds: 0.5
+                  }).then(url => {
+                    if (url) setHealedThumb(url);
+                    else setHealFailed(true);
+                  });
+                }
+              }}
+              onTimeUpdate={e => {
+                const v = e.currentTarget;
+                if (Number.isFinite(v.duration) && v.duration > 0) setDur(v.duration);
+                if (!scrubbingRef.current) setCurTime(v.currentTime || 0);
+              }}
+            />
+          ) : (
+            renderPosterFallback()
+          )
         ) : (
           renderPosterFallback()
+        )}
+
+        {active && !ytId && videoError && (
+          <div
+            role="alert"
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 15,
+              background: "rgba(10, 6, 20, 0.82)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 10,
+              padding: "0 24px",
+              textAlign: "center",
+              color: "#fff"
+            }}
+          >
+            <div style={{ fontSize: 13.5, fontWeight: 600, maxWidth: 280 }}>{videoError}</div>
+            <button
+              type="button"
+              onClick={retryShortPlayback}
+              style={{
+                background: "linear-gradient(135deg, #7C3AED, #4F46E5)",
+                border: "none",
+                color: "#fff",
+                borderRadius: 999,
+                padding: "8px 20px",
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: "pointer"
+              }}
+            >
+              Retry
+            </button>
+          </div>
         )}
 
         {/* Transparent touch-capture overlay: never calls preventDefault so vertical swipes scroll smoothly; tap toggles Play/Pause */}

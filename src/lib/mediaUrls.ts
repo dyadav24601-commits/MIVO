@@ -5,8 +5,10 @@
 
 import { useEffect, useState } from "react";
 
-const CACHE_TTL_MS = 5 * 60 * 60 * 1000; // 5h cache (server signs for 6h)
+const CACHE_TTL_MS = 4 * 60 * 60 * 1000; // 4h cache (server signs for 6h)
 const FAILED_RETRY_MS = 30 * 1000;
+const STORAGE_KEY = "mivo_signed_urls_v1";
+const MAX_STORED_ENTRIES = 250;
 
 const signedCache = new Map<string, { url: string; expiresAt: number }>();
 const failedCache = new Map<string, number>();
@@ -14,10 +16,52 @@ const listeners = new Map<string, Set<(signedUrl: string) => void>>();
 const pendingQueue = new Set<string>();
 let flushTimer: number | null = null;
 let inFlightBatch: Promise<void> | null = null;
+let storageHydrated = false;
 
 function stripHash(url: string): string {
   const idx = url.indexOf("#");
   return idx === -1 ? url : url.slice(0, idx);
+}
+
+function hydrateCacheFromStorage() {
+  if (storageHydrated || typeof window === "undefined") return;
+  storageHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, { url?: string; expiresAt?: number }>;
+    if (!parsed || typeof parsed !== "object") return;
+    const now = Date.now();
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.url === "string" && typeof v.expiresAt === "number" && v.expiresAt > now) {
+        signedCache.set(k, { url: v.url, expiresAt: v.expiresAt });
+      }
+    }
+  } catch {
+    // Ignore corrupt/restricted storage
+  }
+}
+
+let persistTimer: number | null = null;
+function schedulePersistCache() {
+  if (typeof window === "undefined" || persistTimer !== null) return;
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    try {
+      const now = Date.now();
+      const entries = Array.from(signedCache.entries())
+        .filter(([, v]) => v.expiresAt > now)
+        .sort((a, b) => b[1].expiresAt - a[1].expiresAt)
+        .slice(0, MAX_STORED_ENTRIES);
+      const obj: Record<string, { url: string; expiresAt: number }> = {};
+      for (const [k, v] of entries) {
+        obj[k] = v;
+      }
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+    } catch {
+      // Ignore quota/storage errors
+    }
+  }, 150);
 }
 
 /**
@@ -39,13 +83,26 @@ export function isIdriveMediaUrl(url: string | null | undefined): boolean {
 
 export function getCachedSignedUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl) return null;
+  hydrateCacheFromStorage();
   const key = stripHash(rawUrl.trim());
   const hit = signedCache.get(key);
   if (hit && hit.expiresAt > Date.now()) {
     return hit.url;
   }
-  if (hit) signedCache.delete(key);
+  if (hit) {
+    signedCache.delete(key);
+    schedulePersistCache();
+  }
   return null;
+}
+
+export function isMediaSignFailed(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  const key = stripHash(rawUrl.trim());
+  const failUntil = failedCache.get(key);
+  if (failUntil && failUntil > Date.now()) return true;
+  if (failUntil) failedCache.delete(key);
+  return false;
 }
 
 function notifyUrl(rawUrl: string, signedUrl: string) {
@@ -75,31 +132,49 @@ function subscribeSignedUrl(rawUrl: string, cb: (signedUrl: string) => void): ()
 
 async function sendBatch(urls: string[]): Promise<Record<string, string>> {
   if (urls.length === 0) return {};
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return {};
+  hydrateCacheFromStorage();
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    for (const u of urls) {
+      failedCache.set(u, Date.now() + 5000);
+      notifyUrl(u, "");
+    }
+    return {};
+  }
   try {
     const res = await fetch("/api/s3-sign", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ urls })
     });
-    if (!res.ok) return {};
+    if (!res.ok) {
+      for (const u of urls) {
+        failedCache.set(u, Date.now() + FAILED_RETRY_MS);
+        notifyUrl(u, "");
+      }
+      return {};
+    }
     const data = (await res.json().catch(() => null)) as { signed?: Record<string, string> } | null;
     const map = data?.signed && typeof data.signed === "object" ? data.signed : {};
     const expiresAt = Date.now() + CACHE_TTL_MS;
+    let added = false;
     for (const u of urls) {
       const signed = map[u];
       if (signed) {
         signedCache.set(u, { url: signed, expiresAt });
         failedCache.delete(u);
+        added = true;
         notifyUrl(u, signed);
       } else {
         failedCache.set(u, Date.now() + FAILED_RETRY_MS);
+        notifyUrl(u, "");
       }
     }
+    if (added) schedulePersistCache();
     return map;
   } catch {
     for (const u of urls) {
       failedCache.set(u, Date.now() + FAILED_RETRY_MS);
+      notifyUrl(u, "");
     }
     return {};
   }
@@ -125,6 +200,7 @@ function scheduleFlush() {
  * Prefetches Presigned GET URLs for a list of media URLs in a single batched API call.
  */
 export async function prefetchSignedMediaUrls(urls: Array<string | null | undefined>): Promise<void> {
+  hydrateCacheFromStorage();
   const toFetch: string[] = [];
   const seen = new Set<string>();
   const now = Date.now();
@@ -152,6 +228,7 @@ export async function requestSignedMediaUrl(
   forceRefresh = false
 ): Promise<string | null> {
   if (!rawUrl || !isIdriveMediaUrl(rawUrl)) return rawUrl || null;
+  hydrateCacheFromStorage();
   const clean = stripHash(rawUrl.trim());
   if (!forceRefresh) {
     const hit = getCachedSignedUrl(clean);
@@ -159,52 +236,71 @@ export async function requestSignedMediaUrl(
   } else {
     signedCache.delete(clean);
     failedCache.delete(clean);
+    schedulePersistCache();
   }
   const map = await sendBatch([clean]);
   return map[clean] || null;
+}
+
+export function useResolvedMediaState(rawUrl: string | null | undefined): {
+  url: string;
+  loading: boolean;
+  failed: boolean;
+} {
+  const clean = rawUrl ? stripHash(rawUrl.trim()) : "";
+  const needsSign = Boolean(clean && isIdriveMediaUrl(clean));
+
+  const [state, setState] = useState<{ url: string; loading: boolean; failed: boolean }>(() => {
+    if (!clean) return { url: "", loading: false, failed: false };
+    if (!needsSign) return { url: rawUrl!.trim(), loading: false, failed: false };
+    const cached = getCachedSignedUrl(clean);
+    if (cached) return { url: cached, loading: false, failed: false };
+    if (isMediaSignFailed(clean)) return { url: "", loading: false, failed: true };
+    return { url: "", loading: true, failed: false };
+  });
+
+  useEffect(() => {
+    if (!clean) {
+      setState({ url: "", loading: false, failed: false });
+      return;
+    }
+    if (!needsSign) {
+      setState({ url: rawUrl!.trim(), loading: false, failed: false });
+      return;
+    }
+    const cached = getCachedSignedUrl(clean);
+    if (cached) {
+      setState({ url: cached, loading: false, failed: false });
+      return;
+    }
+    if (isMediaSignFailed(clean)) {
+      setState({ url: "", loading: false, failed: true });
+      return;
+    }
+    setState({ url: "", loading: true, failed: false });
+    const unsub = subscribeSignedUrl(clean, signed => {
+      if (signed) {
+        setState({ url: signed, loading: false, failed: false });
+      } else {
+        setState({ url: "", loading: false, failed: true });
+      }
+    });
+    pendingQueue.add(clean);
+    scheduleFlush();
+    return unsub;
+  }, [clean, needsSign, rawUrl]);
+
+  return state;
 }
 
 /**
  * React hook returning the playback-ready URL:
  * - Non-IDrive URLs (YouTube, legacy Supabase, data/blob URLs) pass through immediately.
  * - IDrive e2 URLs return their cached Presigned GET URL immediately when ready, or
- *   coalesce into a single batched /api/s3-sign request and update automatically.
+ *   "" while coalescing into a single batched /api/s3-sign request (NEVER returning
+ *   the raw unsigned IDrive e2 URL which hits CloudFront text/html).
  */
 export function useResolvedMediaUrl(rawUrl: string | null | undefined): string {
-  const clean = rawUrl ? stripHash(rawUrl.trim()) : "";
-  const needsSign = Boolean(clean && isIdriveMediaUrl(clean));
-
-  const [resolved, setResolved] = useState<string>(() => {
-    if (!clean) return "";
-    if (!needsSign) return rawUrl!.trim();
-    return getCachedSignedUrl(clean) || clean;
-  });
-
-  useEffect(() => {
-    if (!clean) {
-      setResolved("");
-      return;
-    }
-    if (!needsSign) {
-      setResolved(rawUrl!.trim());
-      return;
-    }
-    const cached = getCachedSignedUrl(clean);
-    if (cached) {
-      setResolved(cached);
-      return;
-    }
-    setResolved(clean);
-    const unsub = subscribeSignedUrl(clean, signed => {
-      setResolved(signed);
-    });
-    const failUntil = failedCache.get(clean);
-    if (!failUntil || failUntil <= Date.now()) {
-      pendingQueue.add(clean);
-      scheduleFlush();
-    }
-    return unsub;
-  }, [clean, needsSign, rawUrl]);
-
-  return resolved;
+  return useResolvedMediaState(rawUrl).url;
 }
+
