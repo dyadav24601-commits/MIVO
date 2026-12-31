@@ -267,7 +267,7 @@ export function SmartCardThumb({
   if (!isYt && effectiveVideoUrl && !videoFrameFailed && !isOfflineNow) {
     const frameSrc = effectiveVideoUrl.includes("#")
       ? effectiveVideoUrl
-      : `${effectiveVideoUrl}#t=0.5`;
+      : `${effectiveVideoUrl}#t=0.1`;
     return (
       <video
         key={frameSrc}

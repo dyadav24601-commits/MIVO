@@ -66,6 +66,7 @@ import {
   useResolvedMediaState,
   useResolvedMediaUrl
 } from "./lib/mediaUrls";
+import { attachHlsStream, isHlsUrl } from "./lib/hlsPlayer";
 import InfoPage, {
   SiteFooter,
   INFO_PAGE_PATHS,
@@ -1005,6 +1006,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const [buffering, setBuffering] = useState<boolean>(false);
   const videoResignTriedRef = useRef(false);
   const thumbResignTriedRef = useRef(false);
+  const shortStallTimerRef = useRef<number | null>(null);
+  const shortStallAttemptsRef = useRef(0);
   const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const ytId = extractYouTubeVideoId(video.video_url);
@@ -1017,10 +1020,56 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const effectiveVideoUrl = shortIsIdriveVideo
     ? (resignedVideoUrl || signedShortVideo || "")
     : video.video_url;
+  const isShortHls = !ytId && isHlsUrl(effectiveVideoUrl);
   const isShortThumbSigning = Boolean(rawYtThumb && isIdriveMediaUrl(rawYtThumb) && shortThumbSignState.loading && !resignedThumbUrl);
   const isShortVideoSigning = Boolean(shortIsIdriveVideo && shortVideoSignState.loading && !resignedVideoUrl);
   const effectiveThumbUrl = resignedThumbUrl || (rawYtThumb ? signedShortThumb : healedThumb) || null;
   const ytThumb = effectiveThumbUrl;
+
+  const clearShortStall = () => {
+    if (shortStallTimerRef.current !== null) {
+      window.clearTimeout(shortStallTimerRef.current);
+      shortStallTimerRef.current = null;
+    }
+  };
+
+  const scheduleShortStallRecovery = (el: HTMLVideoElement | null) => {
+    if (!el || !active || ytId) return;
+    clearShortStall();
+    shortStallTimerRef.current = window.setTimeout(() => {
+      shortStallTimerRef.current = null;
+      if (!active || !el) return;
+      if (el.readyState >= 3 && !el.paused) return;
+      shortStallAttemptsRef.current += 1;
+      if (shortStallAttemptsRef.current === 1) {
+        try {
+          if (Number.isFinite(el.currentTime) && el.readyState < 3 && el.currentTime > 0) {
+            el.currentTime = el.currentTime;
+          }
+          el.play().catch(() => {
+            el.muted = true;
+            el.play().catch(() => {});
+          });
+        } catch {}
+        scheduleShortStallRecovery(el);
+        return;
+      }
+      if (shortStallAttemptsRef.current === 2 && isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
+        videoResignTriedRef.current = true;
+        void requestSignedMediaUrl(video.video_url, true).then(fresh => {
+          if (fresh) {
+            setResignedVideoUrl(fresh);
+          } else {
+            setBuffering(false);
+            setVideoError("Short stalled on slow network. Tap Retry.");
+          }
+        });
+        return;
+      }
+      setBuffering(false);
+      setVideoError("Short stalled on slow network. Tap Retry.");
+    }, shortStallAttemptsRef.current === 0 ? 3000 : 4000);
+  };
 
   useEffect(() => {
     setCurTime(0);
@@ -1036,9 +1085,26 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     setResignedThumbUrl(null);
     videoResignTriedRef.current = false;
     thumbResignTriedRef.current = false;
+    shortStallAttemptsRef.current = 0;
+    clearShortStall();
     setHealedThumb(getHealedThumbnailUrl(video.id));
     ytPlayingRef.current = true;
+    return () => clearShortStall();
   }, [video.id, video.video_url, video.thumbnail_url, video.duration]);
+
+  useEffect(() => {
+    if (ytId || !effectiveVideoUrl || !isShortHls || (!active && preloadMode !== "metadata")) return;
+    const el = vid.current;
+    if (!el) return;
+    return attachHlsStream(el, effectiveVideoUrl, {
+      onError: msg => {
+        if (active) {
+          setBuffering(false);
+          setVideoError(msg);
+        }
+      }
+    });
+  }, [ytId, effectiveVideoUrl, isShortHls, active, preloadMode]);
 
   useEffect(() => {
     if (shortIsIdriveVideo && shortVideoSignState.failed && !resignedVideoUrl && active) {
@@ -1227,7 +1293,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     ) : !ytId && effectiveVideoUrl && !posterVideoFailed && !(typeof navigator !== "undefined" && navigator.onLine === false) ? (
       <video
         key={`poster:${effectiveVideoUrl}`}
-        src={effectiveVideoUrl.includes("#") ? effectiveVideoUrl : `${effectiveVideoUrl}#t=0.5`}
+        src={effectiveVideoUrl.includes("#") ? effectiveVideoUrl : `${effectiveVideoUrl}#t=0.1`}
         preload="metadata"
         muted
         playsInline
@@ -1333,7 +1399,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
               <video
                 key={`short:${effectiveVideoUrl}`}
                 ref={vid}
-                src={effectiveVideoUrl}
+                src={isShortHls ? undefined : effectiveVideoUrl}
                 poster={effectiveThumbUrl || healedThumb || undefined}
                 autoPlay={active}
                 muted={active ? muted : true}
@@ -1352,20 +1418,35 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   if (active) setBuffering(true);
                 }}
                 onLoadedData={() => {
+                  clearShortStall();
+                  shortStallAttemptsRef.current = 0;
                   setHasFirstFrame(true);
                   setBuffering(false);
                 }}
-                onWaiting={() => {
-                  if (active) setBuffering(true);
+                onWaiting={e => {
+                  if (active) {
+                    setBuffering(true);
+                    scheduleShortStallRecovery(e.currentTarget);
+                  }
+                }}
+                onStalled={e => {
+                  if (active) {
+                    setBuffering(true);
+                    scheduleShortStallRecovery(e.currentTarget);
+                  }
                 }}
                 onSeeking={() => {
                   if (active) setBuffering(true);
                 }}
                 onSeeked={() => {
+                  clearShortStall();
+                  shortStallAttemptsRef.current = 0;
                   setHasFirstFrame(true);
                   setBuffering(false);
                 }}
                 onCanPlay={e => {
+                  clearShortStall();
+                  shortStallAttemptsRef.current = 0;
                   setVideoError("");
                   setBuffering(false);
                   const v = e.currentTarget;
@@ -1377,11 +1458,14 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   }
                 }}
                 onPlaying={() => {
+                  clearShortStall();
+                  shortStallAttemptsRef.current = 0;
                   setVideoError("");
                   setHasFirstFrame(true);
                   setBuffering(false);
                 }}
                 onError={e => {
+                  clearShortStall();
                   const code = e.currentTarget.error?.code;
                   setBuffering(false);
                   if (isIdriveMediaUrl(video.video_url) && !videoResignTriedRef.current) {
@@ -1952,9 +2036,9 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             right: 0,
             zIndex: 8,
             display: "flex",
-            alignItems: "flex-start",
+            alignItems: "center",
             justifyContent: "space-between",
-            padding: "calc(10px + env(safe-area-inset-top, 0px)) 12px 0",
+            padding: "calc(12px + env(safe-area-inset-top, 0px)) 12px 0",
             pointerEvents: "none"
           }}
         >
@@ -1964,7 +2048,6 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             aria-label="Close shorts"
             style={{
               pointerEvents: "auto",
-              marginTop: 46,
               width: 36,
               height: 36,
               borderRadius: "50%",
@@ -9357,7 +9440,7 @@ export default function App() {
                             />
                           ) : showFileFrame ? (
                             <video
-                              src={`${videoPreview}#t=0.5`}
+                              src={`${videoPreview}#t=0.1`}
                               preload="metadata"
                               muted
                               playsInline

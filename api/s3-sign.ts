@@ -33,6 +33,9 @@ const EXT_TO_CONTENT_TYPE: Record<string, string> = {
   "3gpp": "video/3gpp",
   ogv: "video/ogg",
   mkv: "video/x-matroska",
+  m3u8: "application/vnd.apple.mpegurl",
+  m4s: "video/iso.segment",
+  ts: "video/mp2t",
   mp3: "audio/mpeg",
   mpeg: "audio/mpeg",
   m4a: "audio/mp4",
@@ -285,13 +288,16 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     }
     try {
       const responseContentType = inferResponseContentType(key);
+      const cacheHeader = responseContentType === "application/vnd.apple.mpegurl"
+        ? "public, max-age=60"
+        : "public, max-age=21600, immutable";
       const signedUrl = await getSignedUrl(
         s3,
         new GetObjectCommand({
           Bucket: bucket,
           Key: key,
           ...(responseContentType ? { ResponseContentType: responseContentType } : {}),
-          ResponseCacheControl: "public, max-age=21600, immutable"
+          ResponseCacheControl: cacheHeader
         }),
         { expiresIn: PRESIGN_GET_EXPIRES_SEC }
       );
@@ -335,13 +341,16 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       if (!key) return;
       try {
         const responseContentType = inferResponseContentType(key);
+        const cacheHeader = responseContentType === "application/vnd.apple.mpegurl"
+          ? "public, max-age=60"
+          : "public, max-age=21600, immutable";
         const signedUrl = await getSignedUrl(
           s3,
           new GetObjectCommand({
             Bucket: bucket,
             Key: key,
             ...(responseContentType ? { ResponseContentType: responseContentType } : {}),
-            ResponseCacheControl: "public, max-age=21600, immutable"
+            ResponseCacheControl: cacheHeader
           }),
           { expiresIn: PRESIGN_GET_EXPIRES_SEC }
         );
