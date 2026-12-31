@@ -1010,7 +1010,6 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
   const shortStallAttemptsRef = useRef(0);
   const userPausedRef = useRef(false);
   const lastPlayErrRef = useRef("");
-  const [debugLine, setDebugLine] = useState("v76 | init");
   const tapTouchRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const ytId = extractYouTubeVideoId(video.video_url);
@@ -1099,38 +1098,6 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
     ytPlayingRef.current = true;
     return () => clearShortStall();
   }, [video.id, video.video_url, video.thumbnail_url, video.duration]);
-
-  useEffect(() => {
-    if (!active) return;
-    const updateDebug = () => {
-      if (ytId) {
-        setDebugLine(`v76 | YT:${ytId} | m:${muted ? "Y" : "N"} | p:${ytPlayingRef.current ? "N" : "Y"} | t:${curTime.toFixed(1)}`);
-        return;
-      }
-      const el = vid.current;
-      const srcType = isShortHls ? "HLS" : shortIsIdriveVideo ? "IDrive" : "Direct";
-      const signStatus = shortIsIdriveVideo
-        ? (resignedVideoUrl ? "re-signed" : shortVideoSignState.loading ? "signing" : shortVideoSignState.failed ? "signFAIL" : signedShortVideo ? "signed" : "empty")
-        : "raw";
-      if (!el) {
-        setDebugLine(`v76 | ${srcType}(${signStatus}) | no-<video>${lastPlayErrRef.current ? " | " + lastPlayErrRef.current.slice(0, 48) : ""}`);
-        return;
-      }
-      const errTxt = el.error
-        ? `ERR(${el.error.code}):${el.error.message || ""}`
-        : lastPlayErrRef.current
-        ? `PLAY:${lastPlayErrRef.current}`
-        : videoError
-        ? `UI:${videoError}`
-        : "";
-      setDebugLine(
-        `v76 | ${srcType}(${signStatus}) | RS:${el.readyState} NS:${el.networkState} | P:${el.paused ? "Y" : "N"} M:${el.muted ? "Y" : "N"} t:${(el.currentTime || 0).toFixed(1)}${errTxt ? " | " + errTxt.slice(0, 64) : ""}`
-      );
-    };
-    updateDebug();
-    const id = window.setInterval(updateDebug, 400);
-    return () => window.clearInterval(id);
-  }, [active, ytId, isShortHls, shortIsIdriveVideo, resignedVideoUrl, shortVideoSignState.loading, shortVideoSignState.failed, signedShortVideo, muted, curTime, videoError]);
 
   useEffect(() => {
     if (ytId || !effectiveVideoUrl || !isShortHls || (!active && preloadMode !== "metadata")) return;
@@ -1479,7 +1446,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                 muted={active ? muted : true}
                 loop
                 playsInline
-                preload={active ? "auto" : "metadata"}
+                preload="metadata"
                 style={{
                   width: "100%",
                   height: "100%",
@@ -1579,8 +1546,24 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
                   }
                 }}
                 onLoadedMetadata={e => {
-                  const d = e.currentTarget.duration;
+                  const v = e.currentTarget;
+                  const d = v.duration;
                   if (Number.isFinite(d) && d > 0) setDur(d);
+                  if (active && v.paused && !userPausedRef.current) {
+                    v.muted = muted;
+                    v.playbackRate = playbackRate;
+                    v.play()
+                      .then(() => {
+                        lastPlayErrRef.current = "";
+                      })
+                      .catch(err => {
+                        lastPlayErrRef.current = err?.name ? `${err.name}: ${err.message || ""}` : String(err || "");
+                        v.muted = true;
+                        v.play().catch(e2 => {
+                          lastPlayErrRef.current = e2?.name ? `${e2.name}: ${e2.message || ""}` : String(e2 || "");
+                        });
+                      });
+                  }
                   if (active && !video.thumbnail_url && !healedThumb && !healFailed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
                     void autoHealVideoThumbnail({
                       videoId: video.id,
@@ -1703,40 +1686,6 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, clearScree
           )
         ) : (
           renderPosterFallback()
-        )}
-
-        {/* Temporary on-screen v76 debug badge to diagnose mobile Shorts playback live */}
-        {active && (
-          <div
-            data-mivo-debug="v76"
-            style={{
-              position: "absolute",
-              top: "calc(56px + env(safe-area-inset-top, 0px))",
-              left: 12,
-              right: 12,
-              zIndex: 25,
-              pointerEvents: "none",
-              display: "flex",
-              justifyContent: "flex-start"
-            }}
-          >
-            <span
-              style={{
-                background: "rgba(0,0,0,0.72)",
-                color: "#d8b4fe",
-                border: "1px solid rgba(167,139,250,0.45)",
-                borderRadius: 6,
-                padding: "3px 7px",
-                fontSize: 10,
-                lineHeight: 1.3,
-                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                wordBreak: "break-word",
-                maxWidth: "100%"
-              }}
-            >
-              {debugLine}
-            </span>
-          </div>
         )}
 
         {active && !ytId && videoError && (

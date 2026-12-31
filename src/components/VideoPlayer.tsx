@@ -1986,7 +1986,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               playsInline
               autoPlay={autoPlay}
               loop={effectiveLoop}
-              preload="auto"
+              preload="metadata"
               aria-label={title || "Video player"}
               style={{
                 position: "absolute",
@@ -2125,6 +2125,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 setDuration(v.duration || 0);
                 updateBufferedRange(v);
                 applyPendingMediaSwitch(v);
+                if (autoPlay && v.paused && !userPausedRef.current && !pendingMediaSwitchRef.current) {
+                  v.play()
+                    .then(() => setAutoplayBlocked(false))
+                    .catch(() => setAutoplayBlocked(true));
+                }
               }}
               onTimeUpdate={e => {
                 const v = e.currentTarget;
