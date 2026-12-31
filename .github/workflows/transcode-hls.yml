@@ -1,0 +1,201 @@
+name: Convert Video to Adaptive HLS (Free FFmpeg)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: "Original video URL (IDrive e2 URL or direct HTTPS MP4 URL). Original file is NEVER modified or deleted."
+        required: true
+        type: string
+      output_prefix:
+        description: "Target folder prefix in IDrive e2 bucket (e.g. hls/test_vn20261229)"
+        required: true
+        default: "hls/test_video"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  transcode-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate required secrets
+        env:
+          IDRIVE_ACCESS_KEY_ID: ${{ secrets.IDRIVE_ACCESS_KEY_ID }}
+          IDRIVE_SECRET_ACCESS_KEY: ${{ secrets.IDRIVE_SECRET_ACCESS_KEY }}
+          IDRIVE_ENDPOINT: ${{ secrets.IDRIVE_ENDPOINT }}
+          IDRIVE_REGION: ${{ secrets.IDRIVE_REGION }}
+          IDRIVE_BUCKET_NAME: ${{ secrets.IDRIVE_BUCKET_NAME }}
+        run: |
+          missing=""
+          for name in IDRIVE_ACCESS_KEY_ID IDRIVE_SECRET_ACCESS_KEY IDRIVE_ENDPOINT IDRIVE_REGION IDRIVE_BUCKET_NAME; do
+            val="${!name}"
+            if [ -z "${val// }" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GitHub Repository Secrets:$missing"
+            echo "Add these 5 secrets under Settings -> Secrets and variables -> Actions (same values as Vercel)."
+            exit 1
+          fi
+          echo "All 5 IDrive e2 secrets are present."
+
+      - name: Install free FFmpeg and boto3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python3 -m pip install --quiet boto3
+
+      - name: Download source video (read-only, original untouched)
+        env:
+          SOURCE_URL: ${{ github.event.inputs.source_url }}
+          IDRIVE_ACCESS_KEY_ID: ${{ secrets.IDRIVE_ACCESS_KEY_ID }}
+          IDRIVE_SECRET_ACCESS_KEY: ${{ secrets.IDRIVE_SECRET_ACCESS_KEY }}
+          IDRIVE_ENDPOINT: ${{ secrets.IDRIVE_ENDPOINT }}
+          IDRIVE_REGION: ${{ secrets.IDRIVE_REGION }}
+          IDRIVE_BUCKET_NAME: ${{ secrets.IDRIVE_BUCKET_NAME }}
+        run: |
+          python3 - <<'PY'
+          import os, re, urllib.request
+          from urllib.parse import urlparse, unquote
+          import boto3
+          from botocore.config import Config
+
+          def clean(name):
+              v = os.environ.get(name, "")
+              return re.sub(r"[\r\n\t\u00a0\u200b-\u200d\ufeff]", "", v).strip().strip("\"'`").strip()
+
+          endpoint = clean("IDRIVE_ENDPOINT")
+          if endpoint and not re.match(r"^https?://", endpoint, re.I):
+              endpoint = "https://" + endpoint
+          endpoint = re.sub(r"^http://", "https://", endpoint, flags=re.I).rstrip("/")
+
+          region_env = clean("IDRIVE_REGION")
+          m = re.search(r"([a-z]{2}-[a-z]+-\d)", endpoint, re.I) or re.search(r"([a-z]{2}-[a-z]+-\d)", region_env, re.I)
+          region = (m.group(1) if m else "ap-southeast-2").lower()
+          bucket = clean("IDRIVE_BUCKET_NAME")
+          source_url = os.environ["SOURCE_URL"].strip().split("#")[0]
+
+          parsed = urlparse(source_url)
+          host = (parsed.netloc or "").lower()
+          path = unquote((parsed.path or "").lstrip("/"))
+          is_idrive = bool(re.search(r"idrivee2|e2-\d+\.dev|idrivecloud\.io", host, re.I)) or host == urlparse(endpoint).netloc.lower()
+
+          dest = "/tmp/mivo_source.mp4"
+          if is_idrive:
+              if host.startswith(bucket.lower() + "."):
+                  key = path
+              elif path.startswith(bucket + "/"):
+                  key = path[len(bucket) + 1:]
+              else:
+                  key = path
+              s3 = boto3.client(
+                  "s3",
+                  endpoint_url=endpoint,
+                  region_name=region,
+                  aws_access_key_id=clean("IDRIVE_ACCESS_KEY_ID"),
+                  aws_secret_access_key=clean("IDRIVE_SECRET_ACCESS_KEY"),
+                  config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+              )
+              print(f"Downloading from bucket '{bucket}' key '{key}'...")
+              s3.download_file(bucket, key, dest)
+          else:
+              print("Downloading via HTTPS...")
+              urllib.request.urlretrieve(source_url, dest)
+
+          size_mb = os.path.getsize(dest) / (1024 * 1024)
+          print(f"Downloaded {size_mb:.2f} MiB to {dest}")
+          PY
+
+      - name: Transcode to 240p, 360p, 720p Adaptive HLS
+        run: |
+          rm -rf /tmp/mivo_hls_out
+          chmod +x scripts/transcode-hls.sh
+          ./scripts/transcode-hls.sh /tmp/mivo_source.mp4 /tmp/mivo_hls_out
+
+      - name: Upload HLS package to IDrive e2 (new folder only)
+        env:
+          OUTPUT_PREFIX: ${{ github.event.inputs.output_prefix }}
+          IDRIVE_ACCESS_KEY_ID: ${{ secrets.IDRIVE_ACCESS_KEY_ID }}
+          IDRIVE_SECRET_ACCESS_KEY: ${{ secrets.IDRIVE_SECRET_ACCESS_KEY }}
+          IDRIVE_ENDPOINT: ${{ secrets.IDRIVE_ENDPOINT }}
+          IDRIVE_REGION: ${{ secrets.IDRIVE_REGION }}
+          IDRIVE_BUCKET_NAME: ${{ secrets.IDRIVE_BUCKET_NAME }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from urllib.parse import urlparse
+          import boto3
+          from botocore.config import Config
+
+          def clean(name):
+              v = os.environ.get(name, "")
+              return re.sub(r"[\r\n\t\u00a0\u200b-\u200d\ufeff]", "", v).strip().strip("\"'`").strip()
+
+          endpoint = clean("IDRIVE_ENDPOINT")
+          if endpoint and not re.match(r"^https?://", endpoint, re.I):
+              endpoint = "https://" + endpoint
+          endpoint = re.sub(r"^http://", "https://", endpoint, flags=re.I).rstrip("/")
+
+          region_env = clean("IDRIVE_REGION")
+          m = re.search(r"([a-z]{2}-[a-z]+-\d)", endpoint, re.I) or re.search(r"([a-z]{2}-[a-z]+-\d)", region_env, re.I)
+          region = (m.group(1) if m else "ap-southeast-2").lower()
+          bucket = clean("IDRIVE_BUCKET_NAME")
+
+          prefix = os.environ["OUTPUT_PREFIX"].strip().strip("/")
+          if not prefix or ".." in prefix:
+              raise SystemExit(f"Invalid output_prefix: {prefix}")
+
+          s3 = boto3.client(
+              "s3",
+              endpoint_url=endpoint,
+              region_name=region,
+              aws_access_key_id=clean("IDRIVE_ACCESS_KEY_ID"),
+              aws_secret_access_key=clean("IDRIVE_SECRET_ACCESS_KEY"),
+              config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+          )
+
+          out_dir = "/tmp/mivo_hls_out"
+          uploaded = 0
+          total_bytes = 0
+          for root, _dirs, files in os.walk(out_dir):
+              for fname in sorted(files):
+                  full = os.path.join(root, fname)
+                  rel = os.path.relpath(full, out_dir).replace("\\", "/")
+                  key = f"{prefix}/{rel}"
+                  if fname.endswith(".m3u8"):
+                      ctype = "application/vnd.apple.mpegurl"
+                      cc = "public, max-age=60"
+                  elif fname.endswith(".ts"):
+                      ctype = "video/mp2t"
+                      cc = "public, max-age=31536000, immutable"
+                  else:
+                      continue
+                  s3.upload_file(
+                      full,
+                      bucket,
+                      key,
+                      ExtraArgs={"ContentType": ctype, "CacheControl": cc},
+                  )
+                  uploaded += 1
+                  total_bytes += os.path.getsize(full)
+
+          master_url = f"{endpoint}/{bucket}/{prefix}/master.m3u8"
+          print(f"Uploaded {uploaded} files ({total_bytes / (1024 * 1024):.2f} MiB)")
+          print(f"MASTER_URL={master_url}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write("### Adaptive HLS Conversion Complete\n")
+                  sf.write(f"- **Files uploaded:** {uploaded}\n")
+                  sf.write(f"- **Total size (240p + 360p + 720p):** {total_bytes / (1024 * 1024):.2f} MiB\n")
+                  sf.write(f"- **Master playlist URL:** `{master_url}`\n")
+                  sf.write("\nUse this URL in a **new test video row** in Supabase (`video_url`). Original video was not modified.\n")
+          PY
