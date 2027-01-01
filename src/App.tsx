@@ -4361,8 +4361,17 @@ export default function App() {
     } catch (err) {
       console.warn("Sign out warning:", err);
     }
+    lastAuthUserIdRef.current = null;
+    setEditProfileOpen(false);
     setUserId(null);
     setUserEmail("");
+    setUserDisplayName("");
+    setUserAvatarUrl("");
+    setUserUsername("");
+    setUserAbout("");
+    setUserBannerUrl("");
+    setUserWebsiteUrl("");
+    setUserSocialLinks({});
     setPlaying(null);
     setShortsOpen(false);
     setShowComments(false);
