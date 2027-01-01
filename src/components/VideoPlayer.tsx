@@ -17,6 +17,14 @@ import {
   type YTPlayerInstance
 } from "../lib/youtube";
 import {
+  clearYtDiag,
+  formatYtDiagReport,
+  getYtDiagEntries,
+  logYtDiag,
+  subscribeYtDiag,
+  ytDiagStateName
+} from "../lib/ytDiag";
+import {
   isIdriveMediaUrl,
   requestSignedMediaUrl,
   useResolvedMediaState,
@@ -466,6 +474,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const [ytErrorCode, setYtErrorCode] = useState<number | null>(null);
     const [ytErrorResumeAt, setYtErrorResumeAt] = useState<number>(0);
     const [ytRetrySeed, setYtRetrySeed] = useState<number>(0);
+    const [ytDiagOpen, setYtDiagOpen] = useState<boolean>(false);
+    const [ytDiagCopied, setYtDiagCopied] = useState<boolean>(false);
+    const [, setYtDiagTick] = useState<number>(0);
+    const ytCreateCountRef = useRef<number>(0);
+    const ytLastPollTimeRef = useRef<number>(-1);
+    const ytStuckSinceRef = useRef<number>(0);
+    const ytStuckLoggedRef = useRef<boolean>(false);
+    const ytLastIframeSrcRef = useRef<string>("");
     const [curtainVisible, setCurtainVisible] = useState<boolean>(false);
     const [isStarted, setIsStarted] = useState<boolean>(false);
     const [posterFailed, setPosterFailed] = useState<boolean>(false);
@@ -1143,6 +1159,21 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         return;
       }
 
+      ytCreateCountRef.current += 1;
+      const createIdx = ytCreateCountRef.current;
+      ytLastPollTimeRef.current = -1;
+      ytStuckSinceRef.current = 0;
+      ytStuckLoggedRef.current = false;
+      ytLastIframeSrcRef.current = "";
+
+      logYtDiag("yt_effect_start", youtubeId, {
+        createIdx,
+        retrySeed: ytRetrySeed,
+        resumeAt: Math.floor(ytResumeAtRef.current || 0),
+        online: typeof navigator !== "undefined" ? navigator.onLine : null,
+        vis: typeof document !== "undefined" ? document.visibilityState : null
+      }, true);
+
       let disposed = false;
       const stopPolling = () => {
         if (ytPollTimerRef.current !== null) {
@@ -1158,19 +1189,82 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           if (!p) return;
           try {
             const t = p.getCurrentTime?.();
+            const dur = p.getDuration?.();
+            const frac = p.getVideoLoadedFraction?.();
+            const rawState = p.getPlayerState?.();
+            const iframe = ytIframeRef.current;
+            const rect = iframe?.getBoundingClientRect?.();
+
+            if (iframe) {
+              if (!iframe.isConnected) {
+                logYtDiag("iframe_disconnected", youtubeId, { t: Math.round((t || 0) * 10) / 10 }, true);
+              }
+              if (rect && (rect.width < 10 || rect.height < 10) && !ytStuckLoggedRef.current) {
+                logYtDiag("iframe_zero_size", youtubeId, {
+                  w: Math.round(rect.width),
+                  h: Math.round(rect.height),
+                  t: Math.round((t || 0) * 10) / 10
+                }, true);
+              }
+              if (ytLastIframeSrcRef.current && iframe.src !== ytLastIframeSrcRef.current) {
+                logYtDiag("iframe_src_changed", youtubeId, {
+                  t: Math.round((t || 0) * 10) / 10,
+                  srcChanged: true
+                }, true);
+              }
+              if (iframe.src) ytLastIframeSrcRef.current = iframe.src;
+            }
+
             if (typeof t === "number" && Number.isFinite(t) && t >= 0) {
+              // Detect time jumping backwards significantly (e.g. unexpected restart) or getting stuck during PLAYING/BUFFERING
+              if (ytLastPollTimeRef.current > 5 && t < 1 && rawState === 1) {
+                logYtDiag("yt_unexpected_reset_to_zero", youtubeId, {
+                  prevT: Math.round(ytLastPollTimeRef.current * 10) / 10,
+                  t: Math.round(t * 10) / 10,
+                  state: ytDiagStateName(rawState)
+                }, true);
+              }
+              if (rawState === 1 || rawState === 3) {
+                if (ytLastPollTimeRef.current >= 0 && Math.abs(t - ytLastPollTimeRef.current) < 0.05) {
+                  if (!ytStuckSinceRef.current) {
+                    ytStuckSinceRef.current = Date.now();
+                  } else if (!ytStuckLoggedRef.current && Date.now() - ytStuckSinceRef.current >= 4000) {
+                    ytStuckLoggedRef.current = true;
+                    logYtDiag("yt_time_stuck", youtubeId, {
+                      state: ytDiagStateName(rawState),
+                      t: Math.round(t * 10) / 10,
+                      dur: typeof dur === "number" ? Math.round(dur) : null,
+                      bufPct: typeof frac === "number" ? Math.round(frac * 100) : null,
+                      stuckMs: Date.now() - ytStuckSinceRef.current,
+                      online: typeof navigator !== "undefined" ? navigator.onLine : null,
+                      vis: typeof document !== "undefined" ? document.visibilityState : null,
+                      w: rect ? Math.round(rect.width) : null,
+                      h: rect ? Math.round(rect.height) : null
+                    }, true);
+                  }
+                } else {
+                  if (ytStuckLoggedRef.current) {
+                    logYtDiag("yt_time_resumed", youtubeId, {
+                      state: ytDiagStateName(rawState),
+                      t: Math.round(t * 10) / 10,
+                      bufPct: typeof frac === "number" ? Math.round(frac * 100) : null
+                    });
+                  }
+                  ytStuckSinceRef.current = 0;
+                  ytStuckLoggedRef.current = false;
+                }
+              }
+              ytLastPollTimeRef.current = t;
               ytTimeRef.current = t;
               if (t > 0) ytLastGoodTimeRef.current = t;
               if (!scrubbingRef.current) setCurrentTime(t);
             }
-            const dur = p.getDuration?.();
             if (typeof dur === "number" && Number.isFinite(dur) && dur > 0) {
               if (dur !== ytDurationRef.current) {
                 ytDurationRef.current = dur;
                 setDuration(dur);
               }
             }
-            const frac = p.getVideoLoadedFraction?.();
             if (typeof frac === "number" && Number.isFinite(frac) && ytDurationRef.current > 0) {
               setBufferedEnd(frac * ytDurationRef.current);
             }
@@ -1182,8 +1276,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
       const createPlayer = async () => {
         const yt = await loadYouTubeIframeApi();
-        if (disposed) return;
+        if (disposed) {
+          logYtDiag("yt_api_resolved_after_dispose", youtubeId, { createIdx });
+          return;
+        }
         if (!yt?.Player) {
+          logYtDiag("yt_api_failed", youtubeId, {
+            createIdx,
+            online: typeof navigator !== "undefined" ? navigator.onLine : null
+          }, true);
           setYtError("YouTube प्लेयर लोड नहीं हो सका। इंटरनेट कनेक्शन जाँचकर दोबारा चलाएँ।");
           setYtErrorCode(-1);
           setYtErrorResumeAt(Math.max(0, Math.floor(ytLastGoodTimeRef.current || ytTimeRef.current || 0)));
@@ -1191,7 +1292,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         }
 
         const hostEl = ytHostRef.current;
-        if (!hostEl) return;
+        if (!hostEl) {
+          logYtDiag("yt_host_missing", youtubeId, { createIdx }, true);
+          return;
+        }
         // Mount inside a fresh imperative child div so React never clashes with YT.Player.destroy()
         hostEl.innerHTML = "";
         const target = document.createElement("div");
@@ -1221,6 +1325,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           playerVars.start = resumeStart;
         }
 
+        logYtDiag("yt_player_new", youtubeId, {
+          createIdx,
+          resumeStart,
+          preferMuted,
+          autoplay: playerVars.autoplay
+        });
+
         try {
           const instance = new yt.Player(target, {
             width: "100%",
@@ -1236,6 +1347,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 const iframe = p.getIframe?.() || hostEl.querySelector("iframe");
                 if (iframe) {
                   ytIframeRef.current = iframe;
+                  ytLastIframeSrcRef.current = iframe.src || "";
                   iframe.setAttribute("allowfullscreen", "true");
                   iframe.setAttribute(
                     "allow",
@@ -1248,7 +1360,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   iframe.style.display = "block";
                   iframe.style.background = "#000";
                 }
+                const rect = iframe?.getBoundingClientRect?.();
                 const dur = p.getDuration?.() || 0;
+                logYtDiag("yt_onReady", youtubeId, {
+                  createIdx,
+                  dur: Number.isFinite(dur) ? Math.round(dur) : 0,
+                  preferMuted,
+                  w: rect ? Math.round(rect.width) : null,
+                  h: rect ? Math.round(rect.height) : null
+                }, true);
                 if (Number.isFinite(dur) && dur > 0) {
                   ytDurationRef.current = dur;
                   setDuration(dur);
@@ -1275,8 +1395,29 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 const st = event.data;
                 setYtState(st);
 
+                let curT = 0;
+                let curDur = 0;
+                let bufPct = 0;
+                let qual = "";
+                try {
+                  curT = p.getCurrentTime?.() || 0;
+                  curDur = p.getDuration?.() || 0;
+                  bufPct = Math.round((p.getVideoLoadedFraction?.() || 0) * 100);
+                  qual = p.getPlaybackQuality?.() || "";
+                } catch {}
+                logYtDiag(`yt_state_${ytDiagStateName(st)}`, youtubeId, {
+                  t: Number.isFinite(curT) ? Math.round(curT * 10) / 10 : null,
+                  dur: Number.isFinite(curDur) ? Math.round(curDur) : null,
+                  bufPct,
+                  qual: qual || undefined,
+                  online: typeof navigator !== "undefined" ? navigator.onLine : null,
+                  vis: typeof document !== "undefined" ? document.visibilityState : null
+                });
+
                 if (st === 1) {
                   // PLAYING: never call mute/unMute/seekTo here so seeking & buffering stay rock-solid
+                  ytStuckSinceRef.current = 0;
+                  ytStuckLoggedRef.current = false;
                   setYtError("");
                   setYtErrorCode(null);
                   setAutoplayBlocked(false);
@@ -1293,6 +1434,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   if (Number.isFinite(t) && t > 0) {
                     ytTimeRef.current = t;
                     ytLastGoodTimeRef.current = t;
+                    ytLastPollTimeRef.current = t;
                   }
                   startPolling();
                 } else if (st === 2) {
@@ -1328,6 +1470,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               },
               onPlaybackQualityChange: event => {
                 if (disposed) return;
+                logYtDiag("yt_quality_change", youtubeId, {
+                  qual: event.data,
+                  t: Math.round((ytTimeRef.current || 0) * 10) / 10
+                });
                 const mapped = YT_QUALITY_LABEL[event.data];
                 if (mapped) setReportedYtQuality(mapped);
               },
@@ -1343,6 +1489,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   }
                 } catch {}
                 const resumeSec = Math.max(0, Math.floor(savedTime));
+                logYtDiag("yt_onError", youtubeId, {
+                  code,
+                  resumeSec,
+                  lastGood: Math.round(ytLastGoodTimeRef.current * 10) / 10,
+                  online: typeof navigator !== "undefined" ? navigator.onLine : null,
+                  vis: typeof document !== "undefined" ? document.visibilityState : null
+                }, true);
                 ytLastGoodTimeRef.current = resumeSec;
                 setYtErrorCode(code);
                 setYtErrorResumeAt(resumeSec);
@@ -1354,7 +1507,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             }
           });
           ytPlayerRef.current = instance;
-        } catch {
+        } catch (err) {
+          logYtDiag("yt_new_player_throw", youtubeId, {
+            err: err instanceof Error ? err.message : String(err),
+            createIdx
+          }, true);
           setYtError("YouTube प्लेयर शुरू नहीं हो सका। कृपया दोबारा चलाएँ।");
           setYtErrorCode(-1);
           setYtErrorResumeAt(Math.max(0, Math.floor(ytLastGoodTimeRef.current || ytTimeRef.current || 0)));
@@ -1366,6 +1523,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
       return () => {
         disposed = true;
         stopPolling();
+        logYtDiag("yt_destroy", youtubeId, {
+          createIdx,
+          lastT: Math.round((ytLastGoodTimeRef.current || ytTimeRef.current || 0) * 10) / 10,
+          dur: Math.round(ytDurationRef.current || 0)
+        }, true);
         ytTimersRef.current.forEach(id => window.clearTimeout(id));
         ytTimersRef.current = [];
         try {
@@ -1378,6 +1540,109 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         }
       };
     }, [youtubeId, ytRetrySeed]);
+
+    // Read-only environment telemetry while a YouTube long video is open
+    useEffect(() => {
+      if (!youtubeId) return;
+      const getT = () => Math.round((ytLastGoodTimeRef.current || ytTimeRef.current || 0) * 10) / 10;
+      const onVis = () => {
+        logYtDiag("env_visibility", youtubeId, { vis: document.visibilityState, t: getT() }, true);
+      };
+      const onOnline = () => {
+        logYtDiag("env_online", youtubeId, { t: getT() }, true);
+      };
+      const onOffline = () => {
+        logYtDiag("env_offline", youtubeId, { t: getT() }, true);
+      };
+      const onOrient = () => {
+        const ori = (screen as Screen & { orientation?: { type?: string; angle?: number } }).orientation;
+        logYtDiag("env_orientation", youtubeId, {
+          type: ori?.type || null,
+          angle: typeof ori?.angle === "number" ? ori.angle : null,
+          w: window.innerWidth,
+          h: window.innerHeight,
+          t: getT()
+        });
+      };
+      const onFs = () => {
+        const fsEl =
+          document.fullscreenElement ||
+          (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement;
+        logYtDiag("env_fullscreen", youtubeId, {
+          active: Boolean(fsEl),
+          tag: fsEl?.tagName || null,
+          t: getT()
+        });
+      };
+      const onSwCtrl = () => {
+        logYtDiag("env_sw_controllerchange", youtubeId, { t: getT() }, true);
+      };
+      const onWinErr = (e: ErrorEvent) => {
+        logYtDiag("env_window_error", youtubeId, {
+          msg: String(e.message || "").slice(0, 120),
+          t: getT()
+        }, true);
+      };
+      const onRej = (e: PromiseRejectionEvent) => {
+        const reason = e.reason instanceof Error ? e.reason.message : String(e.reason || "");
+        logYtDiag("env_unhandledrejection", youtubeId, {
+          msg: reason.slice(0, 120),
+          t: getT()
+        }, true);
+      };
+      const onPageHide = () => {
+        logYtDiag("env_pagehide", youtubeId, { t: getT() }, true);
+      };
+
+      document.addEventListener("visibilitychange", onVis);
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+      window.addEventListener("orientationchange", onOrient);
+      document.addEventListener("fullscreenchange", onFs);
+      document.addEventListener("webkitfullscreenchange", onFs);
+      window.addEventListener("error", onWinErr);
+      window.addEventListener("unhandledrejection", onRej);
+      window.addEventListener("pagehide", onPageHide);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.addEventListener("controllerchange", onSwCtrl);
+      }
+
+      return () => {
+        document.removeEventListener("visibilitychange", onVis);
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+        window.removeEventListener("orientationchange", onOrient);
+        document.removeEventListener("fullscreenchange", onFs);
+        document.removeEventListener("webkitfullscreenchange", onFs);
+        window.removeEventListener("error", onWinErr);
+        window.removeEventListener("unhandledrejection", onRej);
+        window.removeEventListener("pagehide", onPageHide);
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.removeEventListener("controllerchange", onSwCtrl);
+        }
+      };
+    }, [youtubeId]);
+
+    useEffect(() => {
+      if (!youtubeId) return;
+      logYtDiag("prop_minimized", youtubeId, {
+        minimized,
+        t: Math.round((ytLastGoodTimeRef.current || ytTimeRef.current || 0) * 10) / 10
+      });
+    }, [youtubeId, minimized]);
+
+    useEffect(() => {
+      if (!youtubeId) return;
+      logYtDiag("prop_audioOnly", youtubeId, {
+        audioOnly,
+        t: Math.round((ytLastGoodTimeRef.current || ytTimeRef.current || 0) * 10) / 10
+      });
+    }, [youtubeId, audioOnly]);
+
+    useEffect(() => {
+      if (!ytDiagOpen) return;
+      return subscribeYtDiag(() => setYtDiagTick(n => n + 1));
+    }, [ytDiagOpen]);
 
     // Clean up timers on unmount
     useEffect(() => {
@@ -2068,6 +2333,26 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
               </span>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <button
+                type="button"
+                aria-label="Open YouTube diagnostic log"
+                onClick={() => {
+                  setYtDiagCopied(false);
+                  setYtDiagOpen(true);
+                }}
+                style={{
+                  background: "rgba(255,255,255,0.12)",
+                  border: "1px solid rgba(255,255,255,0.22)",
+                  color: "#e4e4e7",
+                  borderRadius: 999,
+                  padding: "4px 9px",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: "pointer"
+                }}
+              >
+                Log
+              </button>
               {!isAudioFile && onToggleAudioOnly && (
                 <button
                   type="button"
@@ -3861,6 +4146,227 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             </div>
           </div>
         )}
+
+        {ytDiagOpen && youtubeId && (() => {
+          const iframe = ytIframeRef.current;
+          const rect = iframe?.getBoundingClientRect?.();
+          const fsEl =
+            typeof document !== "undefined"
+              ? document.fullscreenElement ||
+                (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement
+              : null;
+          const ori =
+            typeof screen !== "undefined"
+              ? (screen as Screen & { orientation?: { type?: string; angle?: number } }).orientation
+              : undefined;
+          const snapshot = {
+            videoId: youtubeId,
+            createCount: ytCreateCountRef.current,
+            retrySeed: ytRetrySeed,
+            state: ytDiagStateName(ytState),
+            t: `${Math.round(currentTime * 10) / 10}s`,
+            lastGoodT: `${Math.round(ytLastGoodTimeRef.current * 10) / 10}s`,
+            dur: `${Math.round(duration)}s`,
+            bufPct: `${Math.round(bufferedPct)}%`,
+            quality: reportedYtQuality || "auto",
+            ytError: ytError ? `${ytErrorCode}: ${ytError}` : "none",
+            iframeConnected: Boolean(iframe?.isConnected),
+            iframeSize: rect ? `${Math.round(rect.width)}x${Math.round(rect.height)}` : "none",
+            online: typeof navigator !== "undefined" ? navigator.onLine : null,
+            vis: typeof document !== "undefined" ? document.visibilityState : null,
+            fullscreen: fsEl ? fsEl.tagName : "none",
+            orientation: ori ? `${ori.type || ""} ${typeof ori.angle === "number" ? ori.angle : ""}`.trim() : "n/a",
+            minimized,
+            audioOnly
+          };
+          const diagEntries = getYtDiagEntries().slice().reverse();
+          const reportText = formatYtDiagReport(snapshot);
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="YouTube Diagnostic Log"
+              onClick={() => setYtDiagOpen(false)}
+              style={{
+                position: "fixed",
+                inset: 0,
+                background: "rgba(0, 0, 0, 0.72)",
+                zIndex: 10000,
+                display: "flex",
+                alignItems: "flex-end",
+                justifyContent: "center"
+              }}
+            >
+              <div
+                onClick={e => e.stopPropagation()}
+                style={{
+                  width: "100%",
+                  maxWidth: 640,
+                  maxHeight: "82vh",
+                  background: "#121216",
+                  color: "#f4f4f5",
+                  borderRadius: "16px 16px 0 0",
+                  borderTop: "1px solid rgba(255,255,255,0.14)",
+                  display: "flex",
+                  flexDirection: "column",
+                  paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))"
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    padding: "12px 14px",
+                    borderBottom: "1px solid rgba(255,255,255,0.1)"
+                  }}
+                >
+                  <strong style={{ fontSize: 14 }}>YouTube Log ({diagEntries.length})</strong>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(reportText);
+                          setYtDiagCopied(true);
+                          window.setTimeout(() => setYtDiagCopied(false), 2000);
+                        } catch {
+                          const ta = document.createElement("textarea");
+                          ta.value = reportText;
+                          ta.style.position = "fixed";
+                          ta.style.opacity = "0";
+                          document.body.appendChild(ta);
+                          ta.select();
+                          try {
+                            document.execCommand("copy");
+                            setYtDiagCopied(true);
+                            window.setTimeout(() => setYtDiagCopied(false), 2000);
+                          } catch {}
+                          document.body.removeChild(ta);
+                        }
+                      }}
+                      style={{
+                        background: ytDiagCopied ? "#16a34a" : "#7c3aed",
+                        color: "#fff",
+                        border: 0,
+                        borderRadius: 999,
+                        padding: "5px 12px",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer"
+                      }}
+                    >
+                      {ytDiagCopied ? "Copied" : "Copy"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearYtDiag();
+                        setYtDiagTick(n => n + 1);
+                      }}
+                      style={{
+                        background: "rgba(255,255,255,0.12)",
+                        color: "#fca5a5",
+                        border: 0,
+                        borderRadius: 999,
+                        padding: "5px 10px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer"
+                      }}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setYtDiagOpen(false)}
+                      style={{
+                        background: "rgba(255,255,255,0.12)",
+                        color: "#fff",
+                        border: 0,
+                        borderRadius: 999,
+                        padding: "5px 10px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer"
+                      }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    padding: "8px 14px",
+                    fontSize: 11,
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                    color: "#c4b5fd",
+                    background: "rgba(124,58,237,0.12)",
+                    borderBottom: "1px solid rgba(255,255,255,0.08)",
+                    lineHeight: 1.5,
+                    userSelect: "text",
+                    WebkitUserSelect: "text"
+                  }}
+                >
+                  {`id=${snapshot.videoId} creates=${snapshot.createCount} state=${snapshot.state} t=${snapshot.t}/${snapshot.dur} buf=${snapshot.bufPct} qual=${snapshot.quality} err=${snapshot.ytError} iframe=${snapshot.iframeConnected ? snapshot.iframeSize : "DETACHED"} online=${snapshot.online} vis=${snapshot.vis} fs=${snapshot.fullscreen} ori=${snapshot.orientation}`}
+                </div>
+                <div
+                  style={{
+                    overflowY: "auto",
+                    padding: "8px 14px",
+                    fontSize: 11,
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                    lineHeight: 1.5,
+                    userSelect: "text",
+                    WebkitUserSelect: "text",
+                    flex: 1
+                  }}
+                >
+                  {diagEntries.length === 0 ? (
+                    <div style={{ color: "#a1a1aa", padding: "12px 0" }}>No events logged yet.</div>
+                  ) : (
+                    diagEntries.map((entry, idx) => {
+                      const isAlert =
+                        entry.event.includes("error") ||
+                        entry.event.includes("Error") ||
+                        entry.event.includes("stuck") ||
+                        entry.event.includes("disconnect") ||
+                        entry.event.includes("zero_size") ||
+                        entry.event.includes("reset_to_zero") ||
+                        entry.event.includes("offline") ||
+                        entry.event.includes("src_changed") ||
+                        entry.event.includes("destroy") ||
+                        entry.event.includes("sw_controllerchange");
+                      return (
+                        <div
+                          key={`${entry.epochMs}-${idx}`}
+                          style={{
+                            padding: "4px 0",
+                            borderBottom: "1px solid rgba(255,255,255,0.06)",
+                            color: isAlert ? "#fca5a5" : "#e4e4e7",
+                            wordBreak: "break-word"
+                          }}
+                        >
+                          <span style={{ color: "#a1a1aa" }}>[{entry.ts}]</span>{" "}
+                          <strong>{entry.event}</strong>
+                          {entry.data
+                            ? " " +
+                              Object.entries(entry.data)
+                                .filter(([, v]) => v !== undefined)
+                                .map(([k, v]) => `${k}=${String(v)}`)
+                                .join(" ")
+                            : ""}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </>
     );
   }
