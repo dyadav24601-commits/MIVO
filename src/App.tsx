@@ -3772,10 +3772,52 @@ export default function App() {
       }
 
       if (data.session?.user) {
-        setUserId(data.session.user.id);
-        setUserEmail(data.session.user.email ?? cleanEmail);
-        setUserDisplayName(fullName.trim());
-        setUserAvatarUrl(photoUrl.trim());
+        const u = data.session.user;
+        const initName = fullName.trim();
+        const initAvatar = photoUrl.trim();
+        lastAuthUserIdRef.current = u.id;
+        setUserId(u.id);
+        setUserEmail(u.email ?? cleanEmail);
+        setUserDisplayName(initName);
+        setUserAvatarUrl(initAvatar);
+        setUserUsername("");
+        setUserAbout("");
+        setUserBannerUrl("");
+        setUserWebsiteUrl("");
+        setUserSocialLinks({});
+        if (initName || initAvatar) {
+          setProfilesMap(prev => {
+            const next = {
+              ...prev,
+              [u.id]: {
+                ...prev[u.id],
+                full_name: initName || prev[u.id]?.full_name || null,
+                avatar_url: initAvatar || prev[u.id]?.avatar_url || null
+              }
+            };
+            try {
+              localStorage.setItem("mivo_profiles_cache_v1", JSON.stringify(next));
+            } catch {}
+            return next;
+          });
+          // Create initial profile row only if absent so existing rows are never overwritten
+          void (async () => {
+            try {
+              const { data: existing, error: selErr } = await supabase
+                .from("profiles")
+                .select("id")
+                .eq("id", u.id)
+                .maybeSingle();
+              if (selErr || existing) return;
+              await supabase.from("profiles").upsert({
+                id: u.id,
+                ...(initName ? { full_name: initName } : {}),
+                ...(initAvatar ? { avatar_url: initAvatar } : {}),
+                updated_at: new Date().toISOString()
+              });
+            } catch {}
+          })();
+        }
         setShowAuth(false);
         setAuthMsg("");
         setEmail("");
@@ -4176,18 +4218,57 @@ export default function App() {
       if (data.session?.user) {
         const u = data.session.user;
         const meta = u.user_metadata as
-          | { full_name?: string; name?: string; username?: string; about?: string; avatar_url?: string; picture?: string }
+          | {
+              full_name?: string;
+              name?: string;
+              username?: string;
+              about?: string;
+              avatar_url?: string;
+              picture?: string;
+              banner_url?: string;
+              website_url?: string;
+              social_links?: { instagram?: string; youtube?: string; twitter?: string };
+            }
           | undefined;
+        let cachedRow: Record<string, unknown> | null = null;
+        try {
+          const rawCache = localStorage.getItem("mivo_profiles_cache_v1");
+          if (rawCache) {
+            const parsed = JSON.parse(rawCache) as Record<string, Record<string, unknown>>;
+            if (parsed && parsed[u.id] && typeof parsed[u.id] === "object") {
+              cachedRow = parsed[u.id];
+            }
+          }
+        } catch {}
+        const cName = typeof cachedRow?.full_name === "string" ? cachedRow.full_name.trim() : "";
+        const cAvatar = typeof cachedRow?.avatar_url === "string" ? cachedRow.avatar_url.trim() : "";
+        const cUsername = typeof cachedRow?.username === "string" ? cachedRow.username.trim() : "";
+        const cAbout = typeof cachedRow?.about === "string" ? cachedRow.about : "";
+        const cBanner = typeof cachedRow?.banner_url === "string" ? cachedRow.banner_url.trim() : "";
+        const cWebsite = typeof cachedRow?.website_url === "string" ? cachedRow.website_url.trim() : "";
+        const cSocial =
+          cachedRow?.social_links && typeof cachedRow.social_links === "object"
+            ? (cachedRow.social_links as { instagram?: string; youtube?: string; twitter?: string })
+            : null;
+
+        lastAuthUserIdRef.current = u.id;
         setUserId(u.id);
         setUserEmail(u.email ?? cleanEmail);
-        setUserDisplayName(meta?.full_name || meta?.name || "");
-        setUserAvatarUrl(meta?.avatar_url || meta?.picture || "");
-        setUserUsername(meta?.username || "");
-        setUserAbout(meta?.about || "");
+        setUserDisplayName(cName || meta?.full_name || meta?.name || "");
+        setUserAvatarUrl(cAvatar || meta?.avatar_url || meta?.picture || "");
+        setUserUsername((cUsername && !cUsername.includes("@") ? cUsername : "") || meta?.username || "");
+        setUserAbout(cAbout || meta?.about || "");
+        setUserBannerUrl(cBanner || meta?.banner_url || "");
+        setUserWebsiteUrl(cWebsite || meta?.website_url || "");
+        setUserSocialLinks(
+          cSocial ||
+            (meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {})
+        );
         setActive("Your Channel");
         setSelectedChannel(null);
         setShowYouTab(true);
         loadMySubCount(u.id);
+        loadProfilesRef.current?.();
       }
       setShowAuth(false);
       setAuthMsg("");
@@ -6619,6 +6700,7 @@ export default function App() {
       return;
     }
     // 2) Active sheets/modals in LIFO priority order
+    if (editProfileOpen) { setEditProfileOpen(false); return; }
     if (showVoiceSearch) { setShowVoiceSearch(false); return; }
     if (showReport) { setShowReport(false); return; }
     if (analyticsVideo) { setAnalyticsVideo(null); return; }
@@ -11378,7 +11460,10 @@ export default function App() {
                 onCreatePost={openPostComposer}
                 onRemoveWatchLater={toggleWatchLater}
                 onOpenPlaylists={loadPlaylists}
-                onEditProfile={() => setEditProfileOpen(true)}
+                onEditProfile={() => {
+                  pushNavState("editProfile");
+                  setEditProfileOpen(true);
+                }}
                 onAnalytics={v => openAnalyticsModal(v as Video)}
                 fmt={fmt}
                 timeAgo={timeAgo}
@@ -13031,6 +13116,7 @@ export default function App() {
           onUpdateSettings={updateSettings}
           onEditProfile={() => {
             setShowSettings(false);
+            pushNavState("editProfile");
             setEditProfileOpen(true);
           }}
           onOpenEarn={() => {

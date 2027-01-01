@@ -126,12 +126,12 @@ export function computeExportDimensions(
   srcH: number
 ): { outW: number; outH: number } {
   if (mode === "banner") {
-    const outW = Math.min(1920, Math.max(960, Math.round(srcW || 1600)));
+    const outW = Math.min(1280, Math.max(800, Math.round(srcW || 1280)));
     const outH = Math.round(outW / BANNER_ASPECT);
     return { outW, outH };
   }
-  const base = Math.max(srcW || 800, srcH || 800);
-  const side = Math.min(800, Math.max(400, Math.round(base)));
+  const base = Math.max(srcW || 640, srcH || 640);
+  const side = Math.min(640, Math.max(360, Math.round(base)));
   return { outW: side, outH: side };
 }
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import ImageCropEditor from "./ImageCropEditor";
 import type { CropMode } from "../lib/imageCrop";
+import { saveProfileSafely } from "../lib/profilePersistence";
 
 export type SocialLinks = {
   instagram?: string;
@@ -76,11 +77,13 @@ export default function EditProfileModal({
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState(initial.avatarUrl);
   const [avatarMime, setAvatarMime] = useState<string>("image/jpeg");
+  const [removedAvatar, setRemovedAvatar] = useState(false);
 
   const [bannerUrl, setBannerUrl] = useState(initial.bannerUrl || "");
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreview, setBannerPreview] = useState(initial.bannerUrl || "");
   const [bannerMime, setBannerMime] = useState<string>("image/jpeg");
+  const [removedBanner, setRemovedBanner] = useState(false);
 
   const [cropSession, setCropSession] = useState<{
     mode: CropMode;
@@ -161,6 +164,7 @@ export default function EditProfileModal({
     setAvatarFile(null);
     setAvatarUrl("");
     setAvatarPreview("");
+    setRemovedAvatar(true);
     if (avatarFileRef.current) avatarFileRef.current.value = "";
   };
 
@@ -215,6 +219,7 @@ export default function EditProfileModal({
     setBannerFile(null);
     setBannerUrl("");
     setBannerPreview("");
+    setRemovedBanner(true);
     if (bannerFileRef.current) bannerFileRef.current.value = "";
   };
 
@@ -239,6 +244,7 @@ export default function EditProfileModal({
       setAvatarMime(cropSession.preferredMime);
       setAvatarFile(croppedFile);
       setAvatarPreview(previewUrl);
+      setRemovedAvatar(false);
     } else {
       if (bannerBlobRef.current) URL.revokeObjectURL(bannerBlobRef.current);
       bannerBlobRef.current = previewUrl;
@@ -250,6 +256,7 @@ export default function EditProfileModal({
       setBannerMime(cropSession.preferredMime);
       setBannerFile(croppedFile);
       setBannerPreview(previewUrl);
+      setRemovedBanner(false);
     }
     setCropSession(null);
     setMsg("");
@@ -270,7 +277,7 @@ export default function EditProfileModal({
     };
 
     if (!cleanName) {
-      setMsg("Please enter your display name.");
+      setMsg("कृपया अपना Display Name भरें।");
       return;
     }
 
@@ -281,6 +288,8 @@ export default function EditProfileModal({
     try {
       let finalAvatarUrl = avatarUrl.trim();
       let finalBannerUrl = bannerUrl.trim();
+      const hasNewAvatarUpload = Boolean(avatarFile);
+      const hasNewBannerUpload = Boolean(bannerFile);
 
       // Upload new avatar if chosen
       if (avatarFile) {
@@ -291,7 +300,7 @@ export default function EditProfileModal({
           .upload(path, avatarFile, { upsert: true, contentType: avatarFile.type, cacheControl: "31536000" });
 
         if (uploadErr) {
-          setMsg(`Profile photo upload error: ${uploadErr.message}`);
+          setMsg(`Profile photo upload error: ${uploadErr.message}। आपका पुराना डेटा सुरक्षित है।`);
           return;
         }
         newlyUploaded.push(path);
@@ -311,7 +320,7 @@ export default function EditProfileModal({
           if (newlyUploaded.length > 0) {
             await supabase.storage.from("avatars").remove(newlyUploaded).catch(() => {});
           }
-          setMsg(`Banner upload error: ${uploadErr.message}`);
+          setMsg(`Banner upload error: ${uploadErr.message}। आपका पुराना डेटा सुरक्षित है।`);
           return;
         }
         newlyUploaded.push(path);
@@ -319,120 +328,95 @@ export default function EditProfileModal({
         finalBannerUrl = pub.publicUrl;
       }
 
-      // 1) Update Supabase Auth user_metadata so profile persists across logout/login
-      const { error: authErr } = await supabase.auth.updateUser({
-        data: {
-          full_name: cleanName,
-          username: cleanUser || null,
-          about: cleanAbout || null,
-          avatar_url: finalAvatarUrl || null,
-          banner_url: finalBannerUrl || null,
-          website_url: cleanWebsite || null,
-          social_links: cleanLinks
+      const result = await saveProfileSafely(
+        {
+          readProfile: async uid => {
+            const { data, error } = await supabase!
+              .from("profiles")
+              .select("*")
+              .eq("id", uid)
+              .maybeSingle();
+            return {
+              data: (data || null) as Record<string, unknown> | null,
+              error: error
+                ? {
+                    message: error.message,
+                    code: error.code,
+                    details: error.details
+                  }
+                : null
+            };
+          },
+          upsertProfile: async row => {
+            const { error } = await supabase!.from("profiles").upsert(row);
+            return {
+              error: error
+                ? {
+                    message: error.message,
+                    code: error.code,
+                    details: error.details
+                  }
+                : null
+            };
+          },
+          updateAuthMetadata: async data => {
+            const { error } = await supabase!.auth.updateUser({ data });
+            return {
+              error: error
+                ? {
+                    message: error.message,
+                    code: (error as { code?: string }).code
+                  }
+                : null
+            };
+          },
+          removeStorageFiles: async paths => {
+            if (paths.length === 0) return;
+            await supabase!.storage.from("avatars").remove(paths);
+          }
+        },
+        {
+          userId,
+          initial,
+          next: {
+            fullName: cleanName,
+            username: cleanUser,
+            about: cleanAbout,
+            avatarUrl: finalAvatarUrl,
+            bannerUrl: finalBannerUrl,
+            websiteUrl: cleanWebsite,
+            socialLinks: cleanLinks
+          },
+          removedAvatar,
+          removedBanner,
+          newlyUploadedPaths: newlyUploaded,
+          hasNewAvatarUpload,
+          hasNewBannerUpload,
+          extractBucketPath: extractAvatarBucketPath
         }
-      });
+      );
 
-      if (authErr) {
-        if (newlyUploaded.length > 0) {
-          await supabase.storage.from("avatars").remove(newlyUploaded).catch(() => {});
-        }
-        setMsg("Account update error: " + authErr.message);
+      if (!result.ok) {
+        // NEVER call onSaved when DB save or read-back verification failed!
+        setMsg(result.errorMessage);
         return;
       }
 
-      // 2) Upsert public.profiles so every viewer sees the updated profile
-      const baseRow = {
-        id: userId,
-        full_name: cleanName,
-        username: cleanUser || null,
-        about: cleanAbout || null,
-        avatar_url: finalAvatarUrl || null,
-        updated_at: new Date().toISOString()
-      };
-
-      let { error: profErr } = await supabase.from("profiles").upsert({
-        ...baseRow,
-        banner_url: finalBannerUrl || null,
-        website_url: cleanWebsite || null,
-        social_links: cleanLinks
-      });
-
-      // Safe fallback if extended or newer columns haven't been added to public.profiles yet
-      if (
-        profErr &&
-        /(banner_url|website_url|social_links|full_name|about|updated_at)/i.test(profErr.message) &&
-        /(column|schema cache|does not exist)/i.test(profErr.message)
-      ) {
-        const hasFullName = !(/full_name/i.test(profErr.message));
-        const hasAbout = !(/about/i.test(profErr.message));
-        const hasUpdatedAt = !(/updated_at/i.test(profErr.message));
-        const retryRow: Record<string, unknown> = {
-          id: userId,
-          username: cleanUser || null,
-          avatar_url: finalAvatarUrl || null,
-          banner_url: finalBannerUrl || null,
-          website_url: cleanWebsite || null,
-          social_links: cleanLinks
-        };
-        if (hasFullName) retryRow.full_name = cleanName;
-        if (hasAbout) retryRow.about = cleanAbout || null;
-        else retryRow.bio = cleanAbout || null;
-        if (hasUpdatedAt) retryRow.updated_at = new Date().toISOString();
-
-        let retry = await supabase.from("profiles").upsert(retryRow);
-        if (
-          retry.error &&
-          /(column|schema cache|does not exist)/i.test(retry.error.message)
-        ) {
-          retry = await supabase.from("profiles").upsert({
-            id: userId,
-            username: cleanUser || null,
-            avatar_url: finalAvatarUrl || null,
-            bio: cleanAbout || null
-          });
-        }
-        profErr = retry.error;
-      }
-
-      // Clean up old replaced/removed images only after DB succeeded
-      if (!profErr) {
-        const toRemoveOld: string[] = [];
-        if (initial.avatarUrl && initial.avatarUrl !== finalAvatarUrl) {
-          const oldPath = extractAvatarBucketPath(initial.avatarUrl, userId);
-          if (oldPath) toRemoveOld.push(oldPath);
-        }
-        if (initial.bannerUrl && initial.bannerUrl !== finalBannerUrl) {
-          const oldBanner = extractAvatarBucketPath(initial.bannerUrl, userId);
-          if (oldBanner) toRemoveOld.push(oldBanner);
-        }
-        if (toRemoveOld.length > 0) {
-          await supabase.storage.from("avatars").remove(toRemoveOld).catch(() => {});
-        }
-      }
-
-      const updated: EditableProfile = {
-        fullName: cleanName,
-        username: cleanUser,
-        about: cleanAbout,
-        avatarUrl: finalAvatarUrl,
-        bannerUrl: finalBannerUrl,
-        websiteUrl: cleanWebsite,
-        socialLinks: cleanLinks
-      };
-
-      if (profErr) {
-        onSaved(updated);
-        setMsg(`Saved to your account, but profile table returned: ${profErr.message}`);
+      onSaved(result.confirmed);
+      if (result.authWarning) {
+        setMsg(result.authWarning);
         return;
       }
-
-      onSaved(updated);
       onClose();
     } catch (err) {
       if (newlyUploaded.length > 0) {
         await supabase.storage.from("avatars").remove(newlyUploaded).catch(() => {});
       }
-      setMsg(err instanceof Error ? err.message : "Profile save failed.");
+      setMsg(
+        err instanceof Error
+          ? `${err.message}। आपका पुराना डेटा सुरक्षित है।`
+          : "प्रोफ़ाइल सेव नहीं हुई। आपका पुराना डेटा सुरक्षित है।"
+      );
     } finally {
       setBusy(false);
     }
@@ -700,7 +684,20 @@ export default function EditProfileModal({
         </div>
 
         {msg && (
-          <p style={{ color: msg.toLowerCase().includes("error") ? "#B91C1C" : "#fbbf24", fontSize: 12.5, lineHeight: 1.5, marginTop: 12 }}>
+          <p
+            role="alert"
+            style={{
+              color: "#991B1B",
+              background: "#FEF2F2",
+              border: "1px solid #FECACA",
+              borderRadius: 10,
+              padding: "9px 12px",
+              fontSize: 12.5,
+              fontWeight: 600,
+              lineHeight: 1.5,
+              marginTop: 12
+            }}
+          >
             {msg}
           </p>
         )}
