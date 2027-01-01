@@ -84,7 +84,7 @@
           hasReturnState ||
           /[?&#](code|access_token|error_description)=/.test(window.location.search + window.location.hash);
         if (isOAuthCtx) return;
-        var PURGE_KEY = 'mivo_cache_purged_v88';
+        var PURGE_KEY = 'mivo_cache_purged_v91';
         try {
           if (sessionStorage.getItem(PURGE_KEY) === '1') return;
         } catch (e) {
@@ -98,7 +98,7 @@
               return Promise.all(
                 regs.map(function (reg) {
                   var url = (reg.active && reg.active.scriptURL) || (reg.waiting && reg.waiting.scriptURL) || (reg.installing && reg.installing.scriptURL) || '';
-                  if (url.indexOf('v=88') === -1) {
+                  if (url.indexOf('v=91') === -1) {
                     return reg.unregister();
                   }
                   return false;
@@ -113,7 +113,7 @@
               if (!keys || !keys.length) return;
               return Promise.all(
                 keys.map(function (k) {
-                  if (k !== 'mivo-static-v88') {
+                  if (k !== 'mivo-static-v91') {
                     return window.caches.delete(k);
                   }
                   return false;
