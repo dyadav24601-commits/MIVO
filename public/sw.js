@@ -1,4 +1,4 @@
-const CACHE_NAME = "mivo-static-v87";
+const CACHE_NAME = "mivo-static-v88";
 const CORE_ASSETS = [
   "/manifest.json?v=6",
   "/icon-192.png?v=3",
@@ -24,13 +24,8 @@ self.addEventListener("activate", event => {
           .filter(key => key !== CACHE_NAME)
           .map(key => caches.delete(key))
       );
+      // Claim clients quietly without forcing a disruptive mid-session page reload
       await self.clients.claim();
-      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const client of clients) {
-        try {
-          client.postMessage({ type: "MIVO_SW_UPDATED", version: CACHE_NAME });
-        } catch {}
-      }
     })()
   );
 });
@@ -59,15 +54,23 @@ self.addEventListener("fetch", event => {
 
   // Network-first so web browsers and Android WebView always get the latest UI immediately
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-store" })
       .then(res => {
-        if (res && res.status === 200 && res.type === "basic") {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+        if (res && res.ok && res.type === "basic") {
+          const isStaticAsset =
+            /\.(png|svg|ico|webp|jpg|jpeg|json|css|js|woff2?)$/i.test(url.pathname);
+          if (isStaticAsset) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+          }
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(async () => {
+        const cached = await caches.match(req);
+        if (cached) return cached;
+        return new Response("Offline", { status: 503, statusText: "Offline" });
+      })
   );
 });
 
@@ -122,3 +125,4 @@ self.addEventListener("notificationclick", event => {
     })
   );
 });
+

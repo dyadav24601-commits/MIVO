@@ -77,16 +77,20 @@
     </style>
     <script>
       (function () {
-        var isOAuthCtx = window.name === 'mivo-google-auth' || /[?&#](code|access_token|error_description)=/.test(window.location.search + window.location.hash);
+        var hasReturnState = false;
+        try { hasReturnState = Boolean(sessionStorage.getItem('mivo_auth_return_state_v1')); } catch (e) {}
+        var isOAuthCtx =
+          window.name === 'mivo-google-auth' ||
+          hasReturnState ||
+          /[?&#](code|access_token|error_description)=/.test(window.location.search + window.location.hash);
         if (isOAuthCtx) return;
-        var PURGE_KEY = 'mivo_cache_purged_v87';
+        var PURGE_KEY = 'mivo_cache_purged_v88';
         try {
           if (sessionStorage.getItem(PURGE_KEY) === '1') return;
         } catch (e) {
           return;
         }
         var tasks = [];
-        var hadOld = false;
         if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
           tasks.push(
             navigator.serviceWorker.getRegistrations().then(function (regs) {
@@ -94,8 +98,7 @@
               return Promise.all(
                 regs.map(function (reg) {
                   var url = (reg.active && reg.active.scriptURL) || (reg.waiting && reg.waiting.scriptURL) || (reg.installing && reg.installing.scriptURL) || '';
-                  if (url.indexOf('v=87') === -1) {
-                    hadOld = true;
+                  if (url.indexOf('v=88') === -1) {
                     return reg.unregister();
                   }
                   return false;
@@ -110,8 +113,7 @@
               if (!keys || !keys.length) return;
               return Promise.all(
                 keys.map(function (k) {
-                  if (k !== 'mivo-static-v87') {
-                    hadOld = true;
+                  if (k !== 'mivo-static-v88') {
                     return window.caches.delete(k);
                   }
                   return false;
@@ -126,9 +128,6 @@
         }
         Promise.all(tasks).then(function () {
           try { sessionStorage.setItem(PURGE_KEY, '1'); } catch (e) {}
-          if (hadOld) {
-            window.location.reload();
-          }
         }).catch(function () {
           try { sessionStorage.setItem(PURGE_KEY, '1'); } catch (e) {}
         });

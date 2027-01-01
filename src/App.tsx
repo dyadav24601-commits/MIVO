@@ -343,6 +343,8 @@ const isEmbeddedWebView = (): boolean => {
 const AUTH_RETURN_STATE_KEY = "mivo_auth_return_state_v1";
 const AUTH_RETURN_TTL_MS = 10 * 60 * 1000;
 
+const AUTH_RETURN_INFO_PAGES: ReadonlyArray<InfoPageKey> = ["about", "contact", "privacy", "terms"];
+
 type AuthReturnState = {
   active: string;
   selectedChannel: { id: string; name: string } | null;
@@ -351,6 +353,11 @@ type AuthReturnState = {
   miniPlayer: boolean;
   shortsOpen: boolean;
   shortVideoId: string | null;
+  showSettings: boolean;
+  showPlaylists: boolean;
+  showUpload: boolean;
+  ownerDashOpen: boolean;
+  infoPage: InfoPageKey | null;
   scrollY: number;
   savedAt: number;
 };
@@ -378,6 +385,10 @@ const consumeAuthReturnState = (): AuthReturnState | null => {
     const parsed = JSON.parse(raw) as Partial<AuthReturnState>;
     if (!parsed || typeof parsed.savedAt !== "number") return null;
     if (Date.now() - parsed.savedAt > AUTH_RETURN_TTL_MS) return null;
+    const rawInfoPage = typeof parsed.infoPage === "string" ? parsed.infoPage : "";
+    const safeInfoPage = AUTH_RETURN_INFO_PAGES.includes(rawInfoPage as InfoPageKey)
+      ? (rawInfoPage as InfoPageKey)
+      : null;
     return {
       active: typeof parsed.active === "string" && parsed.active ? parsed.active : "Home",
       selectedChannel:
@@ -391,6 +402,11 @@ const consumeAuthReturnState = (): AuthReturnState | null => {
       miniPlayer: Boolean(parsed.miniPlayer),
       shortsOpen: Boolean(parsed.shortsOpen),
       shortVideoId: typeof parsed.shortVideoId === "string" ? parsed.shortVideoId : null,
+      showSettings: Boolean(parsed.showSettings),
+      showPlaylists: Boolean(parsed.showPlaylists),
+      showUpload: Boolean(parsed.showUpload),
+      ownerDashOpen: Boolean(parsed.ownerDashOpen),
+      infoPage: safeInfoPage,
       scrollY: typeof parsed.scrollY === "number" && Number.isFinite(parsed.scrollY) ? Math.max(0, parsed.scrollY) : 0,
       savedAt: parsed.savedAt
     };
@@ -2594,6 +2610,7 @@ export default function App() {
   const googleRedirectTimerRef = useRef<number | null>(null);
   const googlePopupRef = useRef<Window | null>(null);
   const googlePopupPollRef = useRef<number | null>(null);
+  const lastAuthUserIdRef = useRef<string | null>(null);
   const [watchLater, setWatchLater] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("mivo_watch_later") || "[]");
@@ -3065,6 +3082,11 @@ export default function App() {
               setActive(ret.active || "Home");
               setShowYouTab(ret.showYouTab);
               setSelectedChannel(ret.selectedChannel);
+              if (ret.showSettings) setShowSettings(true);
+              if (ret.showPlaylists) setShowPlaylists(true);
+              if (ret.showUpload) setShowUpload(true);
+              if (ret.ownerDashOpen) setOwnerDashOpen(true);
+              if (ret.infoPage) setInfoPage(ret.infoPage);
               if (ret.shortsOpen && ret.shortVideoId) {
                 const shortList = list.filter(v => v.is_short);
                 const foundShort = shortList.find(v => v.id === ret.shortVideoId);
@@ -3220,11 +3242,17 @@ export default function App() {
       const { authName, authAvatar } = getAuthProfileData(user);
       syncedAuthUsers.add(user.id);
       try {
-        const { data: existingRaw } = await supabase
+        const { data: existingRaw, error: selectErr } = await supabase
           .from("profiles")
           .select("*")
           .eq("id", user.id)
           .maybeSingle();
+        if (selectErr) {
+          // Never treat a network/RLS error as a missing profile or upsert over DB data!
+          syncedAuthUsers.delete(user.id);
+          console.warn("Profile read skipped (keeping existing data):", selectErr.message);
+          return;
+        }
         const existing = (existingRaw || null) as Record<string, unknown> | null;
         const existingFullName = typeof existing?.full_name === "string" ? existing.full_name.trim() : "";
         const existingAvatar = typeof existing?.avatar_url === "string" ? existing.avatar_url.trim() : "";
@@ -3279,9 +3307,9 @@ export default function App() {
           if (existingUsername && !existingUsername.includes("@")) {
             setUserUsername(existingUsername);
           }
-          if (existingAbout) setUserAbout(prev => prev || existingAbout);
-          if (existingBanner) setUserBannerUrl(prev => prev || existingBanner);
-          if (existingWebsite) setUserWebsiteUrl(prev => prev || existingWebsite);
+          if (existingAbout) setUserAbout(existingAbout);
+          if (existingBanner) setUserBannerUrl(existingBanner);
+          if (existingWebsite) setUserWebsiteUrl(existingWebsite);
           if (existingSocial) setUserSocialLinks(existingSocial);
           if (nextName || nextAvatar || (existingUsername && !existingUsername.includes("@"))) {
             setProfilesMap(prev => {
@@ -3310,21 +3338,69 @@ export default function App() {
           }
         }
       } catch {
-        // Ignore silently (e.g. RLS or offline)
+        // Allow retry when connection returns; never overwrite profile state
+        syncedAuthUsers.delete(user.id);
       }
     };
 
     const applyAuthUserState = (user?: AuthUserLike | null) => {
-      const { meta, authName, authAvatar, authUsername } = getAuthProfileData(user);
-      setUserId(user?.id ?? null);
+      const nextUid = user?.id ?? null;
+      if (!nextUid) {
+        lastAuthUserIdRef.current = null;
+        setUserId(null);
+        setUserEmail("");
+        setUserDisplayName("");
+        setUserAvatarUrl("");
+        setUserUsername("");
+        setUserAbout("");
+        setUserBannerUrl("");
+        setUserWebsiteUrl("");
+        setUserSocialLinks({});
+        return;
+      }
+
+      const prevUid = lastAuthUserIdRef.current;
+      lastAuthUserIdRef.current = nextUid;
+      setUserId(nextUid);
       setUserEmail(user?.email ?? "");
-      setUserDisplayName(authName);
-      setUserAvatarUrl(authAvatar);
-      setUserUsername(authUsername);
-      setUserAbout(meta?.about || "");
-      setUserBannerUrl(meta?.banner_url || "");
-      setUserWebsiteUrl(meta?.website_url || "");
-      setUserSocialLinks(meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {});
+
+      // Same authenticated user (TOKEN_REFRESHED / repeated SIGNED_IN):
+      // keep DB-loaded/edited profile state intact instead of overwriting with stale metadata.
+      if (prevUid === nextUid) return;
+
+      const { meta, authName, authAvatar, authUsername } = getAuthProfileData(user);
+      let cachedRow: Record<string, unknown> | null = null;
+      try {
+        const rawCache = localStorage.getItem("mivo_profiles_cache_v1");
+        if (rawCache) {
+          const parsed = JSON.parse(rawCache) as Record<string, Record<string, unknown>>;
+          if (parsed && parsed[nextUid] && typeof parsed[nextUid] === "object") {
+            cachedRow = parsed[nextUid];
+          }
+        }
+      } catch {}
+
+      const cachedName = typeof cachedRow?.full_name === "string" ? cachedRow.full_name.trim() : "";
+      const cachedAvatar = typeof cachedRow?.avatar_url === "string" ? cachedRow.avatar_url.trim() : "";
+      const cachedUsername = typeof cachedRow?.username === "string" ? cachedRow.username.trim() : "";
+      const cachedAbout = typeof cachedRow?.about === "string" ? cachedRow.about : "";
+      const cachedBanner = typeof cachedRow?.banner_url === "string" ? cachedRow.banner_url.trim() : "";
+      const cachedWebsite = typeof cachedRow?.website_url === "string" ? cachedRow.website_url.trim() : "";
+      const cachedSocial =
+        cachedRow?.social_links && typeof cachedRow.social_links === "object"
+          ? (cachedRow.social_links as { instagram?: string; youtube?: string; twitter?: string })
+          : null;
+
+      setUserDisplayName(cachedName || authName);
+      setUserAvatarUrl(cachedAvatar || authAvatar);
+      setUserUsername((cachedUsername && !cachedUsername.includes("@") ? cachedUsername : "") || authUsername);
+      setUserAbout(cachedAbout || meta?.about || "");
+      setUserBannerUrl(cachedBanner || meta?.banner_url || "");
+      setUserWebsiteUrl(cachedWebsite || meta?.website_url || "");
+      setUserSocialLinks(
+        cachedSocial ||
+          (meta?.social_links && typeof meta.social_links === "object" ? meta.social_links : {})
+      );
     };
 
     supabase.auth
@@ -3467,10 +3543,11 @@ export default function App() {
       googlePopupRef.current = null;
     };
 
-    const onOAuthPopupMessage = async (event: MessageEvent) => {
+    let lastHandledOAuthToken = "";
+    const handleOAuthPopupPayload = async (
+      payload: { type?: string; access_token?: string; refresh_token?: string; error?: string } | null | undefined
+    ) => {
       if (!mounted || !supabase) return;
-      if (event.origin !== window.location.origin) return;
-      const payload = event.data as { type?: string; access_token?: string; refresh_token?: string; error?: string } | null;
       if (!payload || typeof payload !== "object") return;
       if (payload.type === "MIVO_OAUTH_ERROR") {
         stopPopupWait();
@@ -3480,6 +3557,9 @@ export default function App() {
         return;
       }
       if (payload.type !== "MIVO_OAUTH_DONE") return;
+      if (payload.access_token && payload.access_token === lastHandledOAuthToken) return;
+      if (payload.access_token) lastHandledOAuthToken = payload.access_token;
+
       stopPopupWait();
       clearAuthReturnState();
       try {
@@ -3489,6 +3569,11 @@ export default function App() {
             refresh_token: payload.refresh_token
           });
           if (!error && data?.session?.user) {
+            saveAccountSession(data.session.user.id, data.session.user.email || "", {
+              access_token: data.session.access_token,
+              refresh_token: data.session.refresh_token,
+              expires_at: data.session.expires_at
+            });
             applyAuthUserState(data.session.user);
             void syncOwnProfileFromAuth(data.session.user);
             setShowAuth(false);
@@ -3500,6 +3585,13 @@ export default function App() {
         }
         const { data } = await supabase.auth.getSession();
         if (data?.session?.user) {
+          if (data.session.access_token && data.session.refresh_token) {
+            saveAccountSession(data.session.user.id, data.session.user.email || "", {
+              access_token: data.session.access_token,
+              refresh_token: data.session.refresh_token,
+              expires_at: data.session.expires_at
+            });
+          }
           applyAuthUserState(data.session.user);
           void syncOwnProfileFromAuth(data.session.user);
           setShowAuth(false);
@@ -3513,12 +3605,37 @@ export default function App() {
       }
     };
 
+    const onOAuthPopupMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      void handleOAuthPopupPayload(event.data);
+    };
+
+    let authChannel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        authChannel = new BroadcastChannel("mivo-auth-channel");
+        authChannel.onmessage = (event: MessageEvent) => {
+          void handleOAuthPopupPayload(event.data);
+        };
+      }
+    } catch {
+      authChannel = null;
+    }
+
     const onAuthStorageSync = (event: StorageEvent) => {
       if (!mounted || !supabase) return;
       if (event.key !== "mivo-auth-token" || !event.newValue) return;
       void supabase.auth.getSession().then(({ data }) => {
         if (!mounted || !data?.session?.user) return;
+        if (data.session.access_token && data.session.refresh_token) {
+          saveAccountSession(data.session.user.id, data.session.user.email || "", {
+            access_token: data.session.access_token,
+            refresh_token: data.session.refresh_token,
+            expires_at: data.session.expires_at
+          });
+        }
         applyAuthUserState(data.session.user);
+        void syncOwnProfileFromAuth(data.session.user);
         stopPopupWait();
         clearAuthReturnState();
         setShowAuth(false);
@@ -3604,6 +3721,9 @@ export default function App() {
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("message", onOAuthPopupMessage);
       window.removeEventListener("storage", onAuthStorageSync);
+      try {
+        authChannel?.close();
+      } catch {}
       stopPopupWait();
       listener.subscription.unsubscribe();
     };
@@ -3704,6 +3824,11 @@ export default function App() {
       miniPlayer,
       shortsOpen,
       shortVideoId: curShort?.id || shortsList[shortsStart]?.id || null,
+      showSettings,
+      showPlaylists,
+      showUpload,
+      ownerDashOpen,
+      infoPage,
       scrollY: typeof window !== "undefined" ? window.scrollY || 0 : 0
     });
 

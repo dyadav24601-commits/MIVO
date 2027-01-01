@@ -76,19 +76,12 @@ class ErrorBoundary extends React.Component<
 
 const isOAuthPopupWindow =
   typeof window !== 'undefined' &&
-  window.name === 'mivo-google-auth' &&
-  Boolean(window.opener && window.opener !== window);
-
-const hasOAuthCallbackParams =
-  typeof window !== 'undefined' &&
-  /[?&#](code|access_token|error_description|error)=/.test(
-    window.location.search + window.location.hash
-  );
+  window.name === 'mivo-google-auth';
 
 const rootEl = document.getElementById('root');
 if (rootEl && isOAuthPopupWindow) {
   rootEl.innerHTML =
-    '<div style="min-height:100vh;display:grid;place-items:center;background:#fff;color:#111;font-family:Roboto,Arial,sans-serif;padding:24px;text-align:center;"><div><div style="width:28px;height:28px;border:3px solid #e9d5ff;border-top-color:#7c3aed;border-radius:50%;margin:0 auto 12px;animation:mivoSpin .8s linear infinite;"></div><div style="font-size:14px;font-weight:600;">Completing Google sign-in…</div></div><style>@keyframes mivoSpin{to{transform:rotate(360deg)}}</style></div>';
+    '<div style="min-height:100vh;display:grid;place-items:center;background:#fff;color:#111;font-family:Roboto,Arial,sans-serif;padding:24px;text-align:center;"><div><div style="width:28px;height:28px;border:3px solid #e9d5ff;border-top-color:#7c3aed;border-radius:50%;margin:0 auto 12px;animation:mivoSpin .8s linear infinite;"></div><div style="font-size:14px;font-weight:600;">Google लॉगिन पूरा हो रहा है…</div></div><style>@keyframes mivoSpin{to{transform:rotate(360deg)}}</style></div>';
 
   void import('./lib/supabase').then(async ({ supabase }) => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -103,29 +96,32 @@ if (rootEl && isOAuthPopupWindow) {
       hashParams.get('error') ||
       '';
 
-    const finishWithError = (message: string) => {
+    const broadcastAuth = (msg: Record<string, unknown>) => {
       try {
-        window.opener?.postMessage(
-          { type: 'MIVO_OAUTH_ERROR', error: message },
-          window.location.origin
-        );
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('mivo-auth-channel');
+          ch.postMessage(msg);
+          ch.close();
+        }
       } catch {}
+      try {
+        window.opener?.postMessage(msg, window.location.origin);
+      } catch {}
+    };
+
+    const finishWithError = (message: string) => {
+      broadcastAuth({ type: 'MIVO_OAUTH_ERROR', error: message });
       try {
         window.close();
       } catch {}
     };
 
     const finishWithSession = (access_token?: string, refresh_token?: string) => {
-      try {
-        window.opener?.postMessage(
-          {
-            type: 'MIVO_OAUTH_DONE',
-            access_token: access_token || '',
-            refresh_token: refresh_token || ''
-          },
-          window.location.origin
-        );
-      } catch {}
+      broadcastAuth({
+        type: 'MIVO_OAUTH_DONE',
+        access_token: access_token || '',
+        refresh_token: refresh_token || ''
+      });
       try {
         window.close();
       } catch {}
@@ -190,11 +186,10 @@ if (rootEl && isOAuthPopupWindow) {
   );
 }
 
-const CURRENT_SW_CACHE = 'mivo-static-v87';
-const RELOAD_GUARD_KEY = 'mivo_sw_reloaded_v87';
+const CURRENT_SW_CACHE = 'mivo-static-v88';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isOAuthPopupWindow) {
-  // Immediately delete stale caches from older Service Worker versions
+  // Clean stale caches quietly in the background without ever forcing a page reload mid-session
   if ('caches' in window) {
     caches.keys().then(keys => {
       keys
@@ -203,33 +198,9 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isOAuthPopupWindow)
     }).catch(() => {});
   }
 
-  const reloadOnce = () => {
-    if (hasOAuthCallbackParams) return;
-    try {
-      if (sessionStorage.getItem(RELOAD_GUARD_KEY) === '1') return;
-      sessionStorage.setItem(RELOAD_GUARD_KEY, '1');
-    } catch {}
-    window.location.reload();
-  };
-
-  navigator.serviceWorker.addEventListener('message', event => {
-    if (event.data && event.data.type === 'MIVO_SW_UPDATED' && event.data.version === CURRENT_SW_CACHE) {
-      reloadOnce();
-    }
-  });
-
-  let hadController = Boolean(navigator.serviceWorker.controller);
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) {
-      hadController = true;
-      return;
-    }
-    reloadOnce();
-  });
-
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js?v=87', { updateViaCache: 'none' })
+      .register('/sw.js?v=88', { updateViaCache: 'none' })
       .then(reg => {
         reg.update().catch(() => {});
       })
