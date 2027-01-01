@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   supabase,
   supabaseConfigError,
@@ -23,6 +23,8 @@ import {
 } from "./lib/aiAssist";
 import YTVideoPlayer, {
   QUALITY_OPTIONS,
+  readUserMutedPref,
+  writeUserMutedPref,
   type QualityOption,
   type SpeedOption
 } from "./components/VideoPlayer";
@@ -1030,11 +1032,27 @@ const fmtShortTime = (s: number) => {
   return `${m}:${sec < 10 ? "0" : ""}${sec}`;
 };
 
-function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, clearScreen, ccEnabled, onRestoreScreen, ui, actions }: {
+const scrollAppToTopInstant = () => {
+  if (typeof window === "undefined") return;
+  try {
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  } catch {
+    try { window.scrollTo(0, 0); } catch {}
+  }
+  try { document.documentElement.scrollTop = 0; } catch {}
+  try { document.body.scrollTop = 0; } catch {}
+  try {
+    const root = document.getElementById("root");
+    if (root && root.scrollTop > 0) root.scrollTop = 0;
+  } catch {}
+};
+
+function ShortItem({ video, active, preloadMode, muted, onUnmuteAll, playbackRate, quality, clearScreen, ccEnabled, onRestoreScreen, ui, actions }: {
   video: Video;
   active: boolean;
   preloadMode: "auto" | "metadata" | "none";
   muted: boolean;
+  onUnmuteAll: () => void;
   playbackRate: SpeedOption;
   quality: QualityOption;
   clearScreen: boolean;
@@ -1048,6 +1066,10 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
   const ytIframeRef = useRef<HTMLIFrameElement>(null);
   const ytTimersRef = useRef<number[]>([]);
   const ytPlayingRef = useRef(true);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const mutedFallbackRef = useRef(false);
+  const [needsUnmuteBtn, setNeedsUnmuteBtn] = useState(false);
   const scrubbingRef = useRef(false);
   const pulseTimer = useRef<number | null>(null);
   const [curTime, setCurTime] = useState(0);
@@ -1104,20 +1126,46 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
   const ytThumb = effectiveThumbUrl;
 
   const playShortOnce = (el: HTMLVideoElement | null, force = false) => {
-    if (!el || !active || ytId || userPausedRef.current) return;
+    if (!el || !activeRef.current || ytId || userPausedRef.current) return;
     if (!force && playStartedForIdRef.current === video.id && !el.paused) return;
     playStartedForIdRef.current = video.id;
-    el.muted = muted;
+    const shouldMute = muted || mutedFallbackRef.current;
+    el.muted = shouldMute;
+    if (!shouldMute) el.volume = 1.0;
     el.playbackRate = playbackRate;
     const p = el.play();
-    if (p && typeof p.catch === "function") {
-      p.catch(err => {
-        if (err?.name === "AbortError") return;
-        if (!el.muted) {
+    if (p && typeof p.then === "function") {
+      p.then(() => {
+        if (!activeRef.current) {
           el.muted = true;
-          el.play().catch(e2 => {
-            if (e2?.name === "AbortError") return;
-          });
+          el.pause();
+          return;
+        }
+        if (!shouldMute) {
+          mutedFallbackRef.current = false;
+          setNeedsUnmuteBtn(false);
+        }
+      }).catch(err => {
+        if (err?.name === "AbortError") return;
+        if (!activeRef.current) {
+          el.muted = true;
+          el.pause();
+          return;
+        }
+        if (!el.muted) {
+          mutedFallbackRef.current = true;
+          el.muted = true;
+          setNeedsUnmuteBtn(true);
+          el.play()
+            .then(() => {
+              if (!activeRef.current) {
+                el.muted = true;
+                el.pause();
+              }
+            })
+            .catch(e2 => {
+              if (e2?.name === "AbortError") return;
+            });
         }
       });
     }
@@ -1135,6 +1183,8 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
     setBuffering(false);
     setResignedVideoUrl(null);
     setResignedThumbUrl(null);
+    mutedFallbackRef.current = false;
+    setNeedsUnmuteBtn(false);
     videoResignTriedRef.current = false;
     thumbResignTriedRef.current = false;
     playStartedForIdRef.current = null;
@@ -1199,14 +1249,39 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
       }
     } else {
       playStartedForIdRef.current = null;
+      v.muted = true;
       v.pause();
+      setNeedsUnmuteBtn(false);
     }
   }, [active, effectiveVideoUrl, ytId]);
 
   useEffect(() => {
-    if (vid.current) vid.current.muted = muted;
-    if (ytId && active) {
-      sendYouTubeCommand(ytIframeRef.current, muted ? "mute" : "unMute");
+    if (vid.current) {
+      if (active) {
+        const shouldMute = muted;
+        if (!shouldMute) {
+          mutedFallbackRef.current = false;
+          setNeedsUnmuteBtn(false);
+        }
+        vid.current.muted = shouldMute;
+        if (!shouldMute) vid.current.volume = 1.0;
+      } else {
+        vid.current.muted = true;
+      }
+    }
+    if (ytId) {
+      if (active) {
+        if (muted) {
+          setNeedsUnmuteBtn(false);
+          sendYouTubeCommand(ytIframeRef.current, "mute");
+        } else {
+          sendYouTubeCommand(ytIframeRef.current, "unMute");
+          sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
+        }
+      } else if (ytIframeRef.current) {
+        sendYouTubeCommand(ytIframeRef.current, "mute");
+        sendYouTubeCommand(ytIframeRef.current, "pauseVideo");
+      }
     }
   }, [muted, ytId, active]);
 
@@ -1226,14 +1301,22 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
       if (!payload || typeof payload !== "object") return;
       const msg = payload as {
         event?: string;
-        info?: { currentTime?: number; duration?: number; playerState?: number };
+        info?: { currentTime?: number; duration?: number; playerState?: number; muted?: boolean };
       };
       if (msg.event === "onReady") {
         subscribeYouTubeIframe(iframe);
-        sendYouTubeCommand(iframe, muted ? "mute" : "unMute");
+        if (muted) {
+          sendYouTubeCommand(iframe, "mute");
+        } else {
+          sendYouTubeCommand(iframe, "unMute");
+          sendYouTubeCommand(iframe, "setVolume", [100]);
+        }
       }
       const info = msg.info;
       if (!info || typeof info !== "object") return;
+      if (typeof info.muted === "boolean" && !muted) {
+        setNeedsUnmuteBtn(info.muted && ytPlayingRef.current);
+      }
       if (typeof info.duration === "number" && Number.isFinite(info.duration) && info.duration > 0) {
         setDur(info.duration);
       }
@@ -1241,12 +1324,24 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
         setCurTime(info.currentTime);
       }
       if (typeof info.playerState === "number") {
-        if (info.playerState === 1) ytPlayingRef.current = true;
-        else if (info.playerState === 2 || info.playerState === 0) ytPlayingRef.current = false;
+        if (info.playerState === 1) {
+          ytPlayingRef.current = true;
+          if (!muted) {
+            sendYouTubeCommand(iframe, "unMute");
+            sendYouTubeCommand(iframe, "setVolume", [100]);
+          }
+        } else if (info.playerState === 2 || info.playerState === 0) {
+          ytPlayingRef.current = false;
+        }
       }
     };
     window.addEventListener("message", onMessage);
     return () => {
+      // Strictly stop & mute background Short when swiping away
+      if (ytIframeRef.current) {
+        sendYouTubeCommand(ytIframeRef.current, "mute");
+        sendYouTubeCommand(ytIframeRef.current, "pauseVideo");
+      }
       window.removeEventListener("message", onMessage);
       ytTimersRef.current.forEach(id => window.clearTimeout(id));
       ytTimersRef.current = [];
@@ -1465,7 +1560,7 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
                 onLoad={handleYtLoad}
                 src={getYouTubeEmbedUrl(ytId, {
                   autoplay: true,
-                  muted: true,
+                  muted: !active || muted,
                   loop: true,
                   controls: false,
                   showinfo: false,
@@ -1864,9 +1959,56 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
               </div>
 
               <div className="shorttitle">
-                {((video.title || "").replace(/#[\p{L}\p{N}_]+/gu, "").replace(/\s{2,}/g, " ").trim()) || video.title}
+                {((video.title || "").replace(/#[\p{L}\p{M}\p{N}_]+/gu, "").replace(/\s{2,}/g, " ").trim()) || video.title}
               </div>
             </div>
+
+            {active && needsUnmuteBtn && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  mutedFallbackRef.current = false;
+                  setNeedsUnmuteBtn(false);
+                  onUnmuteAll();
+                  if (ytId) {
+                    sendYouTubeCommand(ytIframeRef.current, "unMute");
+                    sendYouTubeCommand(ytIframeRef.current, "setVolume", [100]);
+                    sendYouTubeCommand(ytIframeRef.current, "playVideo");
+                    ytPlayingRef.current = true;
+                  } else if (vid.current) {
+                    vid.current.muted = false;
+                    vid.current.volume = 1.0;
+                    vid.current.play().catch(() => {});
+                  }
+                }}
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  top: "50%",
+                  transform: "translate(-50%, -50%)",
+                  zIndex: 12,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  background: "linear-gradient(135deg, #7C3AED 0%, #4F46E5 100%)",
+                  color: "#fff",
+                  border: "1px solid rgba(255,255,255,0.35)",
+                  borderRadius: 999,
+                  padding: "10px 18px",
+                  fontSize: 13.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  boxShadow: "0 8px 24px rgba(109, 40, 217, 0.5)"
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+                <span>आवाज़ चालू करें</span>
+              </button>
+            )}
 
             <div
               onClick={e => e.stopPropagation()}
@@ -1977,13 +2119,14 @@ function ShortItem({ video, active, preloadMode, muted, playbackRate, quality, c
   );
 }
 
-function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui, actions }: {
+function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, onUnmuteAll, ui, actions }: {
   list: Video[];
   start: number;
   onClose: () => void;
   onActive: (v: Video) => void;
   muted: boolean;
   onToggleMuted: () => void;
+  onUnmuteAll: () => void;
   ui: ShortUI;
   actions: ShortActions;
 }) {
@@ -2182,6 +2325,7 @@ function ShortsViewer({ list, start, onClose, onActive, muted, onToggleMuted, ui
             active={i === idx}
             preloadMode={i === idx ? "auto" : i === idx + 1 ? "metadata" : "none"}
             muted={muted}
+            onUnmuteAll={onUnmuteAll}
             playbackRate={1}
             quality={quality}
             clearScreen={clearScreen}
@@ -2696,7 +2840,16 @@ export default function App() {
   const [reportOk, setReportOk] = useState(false);
 
   const [shortsOpen, setShortsOpen] = useState(false);
-  const [shortsMuted, setShortsMuted] = useState(true);
+  const [shortsMuted, setShortsMuted] = useState<boolean>(() => readUserMutedPref());
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && "scrollRestoration" in window.history) {
+      try {
+        window.history.scrollRestoration = "manual";
+      } catch {}
+    }
+  }, []);
+
   const [shortsList, setShortsList] = useState<Video[]>([]);
   const [shortsStart, setShortsStart] = useState(0);
   const [curShort, setCurShort] = useState<Video | null>(null);
@@ -2709,6 +2862,12 @@ export default function App() {
   const [analyticsVideo, setAnalyticsVideo] = useState<Video | null>(null);
   const [watchMoreOpen, setWatchMoreOpen] = useState(false);
   const [miniPlayer, setMiniPlayer] = useState(false);
+
+  useLayoutEffect(() => {
+    if (playing && !miniPlayer) {
+      scrollAppToTopInstant();
+    }
+  }, [playing?.id, miniPlayer]);
   const [autoplayNext, setAutoplayNext] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("mivo_autoplay_next");
@@ -4867,7 +5026,7 @@ export default function App() {
 
   const runUploadAI = async () => {
     const rawKeywords = title
-      .replace(/#[\p{L}\p{N}_]+/gu, "")
+      .replace(/#[\p{L}\p{M}\p{N}_]+/gu, "")
       .replace(/\s{2,}/g, " ")
       .trim();
     const hasLink = uploadSource === "youtube" && Boolean(youtubeVideoId);
@@ -4971,7 +5130,7 @@ export default function App() {
   const applyAIHashtags = () => {
     if (!aiPack) return;
     setTitle(t => {
-      const base = t.replace(/#[\p{L}\p{N}_]+/gu, "").trimEnd();
+      const base = t.replace(/#[\p{L}\p{M}\p{N}_]+/gu, "").trimEnd();
       return (base + " " + aiPack.hashtags.join(" ")).trim();
     });
   };
@@ -5287,7 +5446,7 @@ export default function App() {
     resetActions();
     setMessage("");
     if (!opts?.keepMini) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollAppToTopInstant();
     }
 
     setAiOpen(false);
@@ -10280,7 +10439,7 @@ export default function App() {
                   setShowSettings(false);
                   setShortsOpen(false);
                   setInfoPage(null);
-                  window.scrollTo(0, 0);
+                  scrollAppToTopInstant();
                 }}
                 onClose={() => {
                   const wasMini = miniPlayer;
@@ -11488,7 +11647,17 @@ export default function App() {
           onClose={closeShorts}
           onActive={onShortActive}
           muted={shortsMuted}
-          onToggleMuted={() => setShortsMuted(m => !m)}
+          onToggleMuted={() => {
+            setShortsMuted(m => {
+              const next = !m;
+              writeUserMutedPref(next);
+              return next;
+            });
+          }}
+          onUnmuteAll={() => {
+            writeUserMutedPref(false);
+            setShortsMuted(false);
+          }}
           ui={shortUI}
           actions={shortActions}
         />

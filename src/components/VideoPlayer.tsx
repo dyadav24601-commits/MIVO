@@ -39,6 +39,22 @@ export type QualityOption = "Auto" | "480p" | "360p" | "240p" | "144p";
 export type SpeedOption = 0.5 | 1 | 1.25 | 1.5 | 2;
 export type SleepOption = 0 | 10 | 15 | 30 | 45 | 60;
 
+export const MIVO_MUTE_PREF_KEY = "mivo_user_muted";
+
+export function readUserMutedPref(): boolean {
+  try {
+    return localStorage.getItem(MIVO_MUTE_PREF_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function writeUserMutedPref(muted: boolean): void {
+  try {
+    localStorage.setItem(MIVO_MUTE_PREF_KEY, String(Boolean(muted)));
+  } catch {}
+}
+
 export const QUALITY_OPTIONS: QualityOption[] = [
   "Auto",
   "480p",
@@ -303,8 +319,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     };
 
     const [playing, setPlaying] = useState(false);
-    const [muted, setMuted] = useState(false);
+    const [muted, setMuted] = useState<boolean>(() => readUserMutedPref());
     const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+    const [needsUnmuteBtn, setNeedsUnmuteBtn] = useState(false);
+    const autoplayMutedFallbackRef = useRef(false);
     const [buffering, setBuffering] = useState(false);
     const [audioError, setAudioError] = useState("");
 
@@ -313,10 +331,34 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (!el || !autoPlay || userPausedRef.current || youtubeId) return;
         if (playStartedForKeyRef.current === mediaLockKey && !el.paused) return;
         playStartedForKeyRef.current = mediaLockKey;
+        const preferMuted = readUserMutedPref();
+        el.muted = preferMuted;
+        if (!preferMuted) el.volume = 1.0;
         const p = el.play();
         if (p && typeof p.then === "function") {
-          p.then(() => setAutoplayBlocked(false)).catch(err => {
+          p.then(() => {
+            setAutoplayBlocked(false);
+            if (!preferMuted) {
+              autoplayMutedFallbackRef.current = false;
+              setNeedsUnmuteBtn(false);
+            }
+          }).catch(err => {
             if (err?.name === "AbortError") return;
+            if (!preferMuted && !el.muted) {
+              // Browser blocked autoplay with sound: keep playing muted and show "आवाज़ चालू करें"
+              autoplayMutedFallbackRef.current = true;
+              el.muted = true;
+              setMuted(true);
+              mutedRef.current = true;
+              setNeedsUnmuteBtn(true);
+              el.play()
+                .then(() => setAutoplayBlocked(false))
+                .catch(e2 => {
+                  if (e2?.name === "AbortError") return;
+                  setAutoplayBlocked(true);
+                });
+              return;
+            }
             setAutoplayBlocked(true);
           });
         }
@@ -813,13 +855,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     // Reset state whenever source changes
     useEffect(() => {
       userPausedRef.current = false;
-      const startMuted = Boolean(autoPlay && youtubeId);
+      const startMuted = readUserMutedPref();
       userMutedRef.current = startMuted;
       mutedRef.current = startMuted;
+      autoplayMutedFallbackRef.current = false;
       ytPlayingRef.current = false;
       ytTimeRef.current = 0;
       ytDurationRef.current = 0;
       setMuted(startMuted);
+      setNeedsUnmuteBtn(false);
       setAutoplayBlocked(false);
       setBuffering(false);
       setAudioError("");
@@ -880,8 +924,31 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
           v.volume = 1.0;
         }
         v.play()
-          .then(() => setAutoplayBlocked(false))
-          .catch(() => setAutoplayBlocked(true));
+          .then(() => {
+            setAutoplayBlocked(false);
+            if (!userMutedRef.current) {
+              autoplayMutedFallbackRef.current = false;
+              setNeedsUnmuteBtn(false);
+            }
+          })
+          .catch(err => {
+            if (err?.name === "AbortError") return;
+            if (!userMutedRef.current) {
+              autoplayMutedFallbackRef.current = true;
+              v.muted = true;
+              setMuted(true);
+              mutedRef.current = true;
+              setNeedsUnmuteBtn(true);
+              v.play()
+                .then(() => setAutoplayBlocked(false))
+                .catch(e2 => {
+                  if (e2?.name === "AbortError") return;
+                  setAutoplayBlocked(true);
+                });
+              return;
+            }
+            setAutoplayBlocked(true);
+          });
       }
     }, [src, autoPlay, youtubeId]);
 
@@ -1060,6 +1127,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             playerState?: number;
             videoLoadedFraction?: number;
             playbackQuality?: string;
+            muted?: boolean;
           };
         };
 
@@ -1078,6 +1146,14 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
 
         const info = msg.info;
         if (!info || typeof info !== "object") return;
+
+        if (typeof info.muted === "boolean" && !userMutedRef.current) {
+          if (info.muted && ytPlayingRef.current) {
+            setNeedsUnmuteBtn(true);
+          } else if (!info.muted) {
+            setNeedsUnmuteBtn(false);
+          }
+        }
 
         if (typeof info.playbackQuality === "string" && info.playbackQuality) {
           const mapped = YT_QUALITY_LABEL[info.playbackQuality];
@@ -1243,10 +1319,13 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
     const handleTapToUnmutePlay = useCallback(
       (e: React.MouseEvent) => {
         e.stopPropagation();
+        writeUserMutedPref(false);
+        autoplayMutedFallbackRef.current = false;
         userMutedRef.current = false;
         userPausedRef.current = false;
         mutedRef.current = false;
         setMuted(false);
+        setNeedsUnmuteBtn(false);
         setAutoplayBlocked(false);
         setIsStarted(true);
         curtainVisibleRef.current = false;
@@ -1276,6 +1355,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
         if (e) e.stopPropagation();
         setMuted(prev => {
           const next = !prev;
+          writeUserMutedPref(next);
+          autoplayMutedFallbackRef.current = false;
+          setNeedsUnmuteBtn(false);
           userMutedRef.current = next;
           mutedRef.current = next;
           if (youtubeId) {
@@ -1845,7 +1927,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 onLoad={handleYouTubeLoad}
                 src={getYouTubeEmbedUrl(youtubeId, {
                   autoplay: Boolean(autoPlay),
-                  muted: Boolean(autoPlay),
+                  muted: readUserMutedPref(),
                   enableJsApi: true
                 })}
                 title={title || "Video player"}
@@ -2053,7 +2135,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                 tryAutoPlayOnce(v);
               }}
               onPlaying={e => {
-                if (!userMutedRef.current) {
+                if (!userMutedRef.current && !autoplayMutedFallbackRef.current) {
                   e.currentTarget.muted = false;
                   e.currentTarget.volume = 1.0;
                 }
@@ -2614,7 +2696,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
             </div>
           )}
 
-          {/* Center "Tap to Unmute / Play" overlay when autoplay with sound is blocked */}
+          {/* Center "आवाज़ चालू करें" overlay when autoplay with sound is blocked */}
           {autoplayBlocked && !playing && !locked && !isBuffering && (
             <div
               style={{
@@ -2651,9 +2733,41 @@ const VideoPlayer = forwardRef<HTMLVideoElement, Props>(
                   <path d="M11 5L6 9H2v6h4l5 4V5z" />
                   <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
                 </svg>
-                <span>Tap to Unmute / Play</span>
+                <span>आवाज़ चालू करें</span>
               </button>
             </div>
+          )}
+
+          {/* Non-blocking "आवाज़ चालू करें" pill when browser forced muted playback */}
+          {needsUnmuteBtn && !autoplayBlocked && !locked && (
+            <button
+              type="button"
+              onClick={handleTapToUnmutePlay}
+              style={{
+                position: "absolute",
+                top: 12,
+                left: 12,
+                zIndex: 36,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+                background: "rgba(15, 10, 30, 0.82)",
+                color: "#ffffff",
+                border: "1px solid rgba(255,255,255,0.35)",
+                borderRadius: 999,
+                padding: "8px 14px",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+                boxShadow: "0 4px 16px rgba(0,0,0,0.45)"
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              </svg>
+              <span>आवाज़ चालू करें</span>
+            </button>
           )}
 
           {/* Screen Lock Unlock Button */}

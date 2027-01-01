@@ -190,8 +190,8 @@ if (rootEl && isOAuthPopupWindow) {
   );
 }
 
-const CURRENT_SW_CACHE = 'mivo-static-v85';
-const RELOAD_GUARD_KEY = 'mivo_sw_reloaded_v85';
+const CURRENT_SW_CACHE = 'mivo-static-v86';
+const RELOAD_GUARD_KEY = 'mivo_sw_reloaded_v86';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isOAuthPopupWindow) {
   // Immediately delete stale caches from older Service Worker versions
@@ -229,7 +229,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isOAuthPopupWindow)
 
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js?v=85', { updateViaCache: 'none' })
+      .register('/sw.js?v=86', { updateViaCache: 'none' })
       .then(reg => {
         reg.update().catch(() => {});
       })

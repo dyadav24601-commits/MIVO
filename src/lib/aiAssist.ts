@@ -116,7 +116,7 @@ const STOPWORDS = new Set([
 
 export const generateHashtags = (title: string, category: string): string[] => {
   const words = title
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, "")
     .split(/\s+/)
     .filter(w => w.length >= 3 && !STOPWORDS.has(w.toLowerCase()))
     .slice(0, 4);
@@ -277,7 +277,7 @@ const META_STOPWORDS = new Set([
 
 function stripEmojisAndNoise(text: string): string {
   return (text || "")
-    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/#[\p{L}\p{M}\p{N}_]+/gu, " ")
     .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, " ")
     .replace(/[""'“”‘’`~^]/g, "")
     .replace(/\s+/g, " ")
@@ -287,7 +287,7 @@ function stripEmojisAndNoise(text: string): string {
 function toHashtag(raw: string): string | null {
   const cleaned = raw
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "")
     .trim();
   if (cleaned.length < 3 || cleaned.length > 26) return null;
   if (/^\d+$/.test(cleaned)) return null;
@@ -304,7 +304,7 @@ function extractPhraseSegments(rawTitle: string): string[] {
 }
 
 function toReadableCase(phrase: string): string {
-  const letters = phrase.replace(/[^\p{L}]/gu, "");
+  const letters = phrase.replace(/[^\p{L}\p{M}]/gu, "");
   // Convert SHOUTING ALL-CAPS segments to cleaner Title Case while keeping acronyms like BTS/GTA/IPL/KDrama
   if (letters.length >= 5 && letters === letters.toUpperCase()) {
     return phrase
@@ -394,7 +394,7 @@ export function generateUploadMetadataFromContext(
 
   // 3) Individual meaningful words from source/user title
   const words = `${cleanSource} ${cleanUser}`
-    .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, " ")
     .split(/\s+/)
     .filter(w => w.length >= 3);
   for (const w of words) {
@@ -632,7 +632,7 @@ export function answerFromRealMetadata(
   const tokens = Array.from(
     new Set(
       qLower
-        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
         .split(/\s+/)
         .filter(w => w.length >= 2 && !META_STOPWORDS.has(w))
     )
@@ -706,7 +706,7 @@ export function summarizeRealComments(comments: string[]): string {
   for (const text of valid) {
     const words = text
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
       .split(/\s+/)
       .filter(w => w.length >= 3 && !META_STOPWORDS.has(w));
     for (const w of new Set(words)) {
