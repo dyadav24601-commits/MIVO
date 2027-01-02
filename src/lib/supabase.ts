@@ -206,6 +206,19 @@ export function formatSupabaseError(err: unknown): string {
 let client: SupabaseClient | null = null;
 let initError: string | null = null;
 
+let safeAuthStorage: Storage | undefined;
+if (typeof window !== "undefined") {
+  try {
+    const ls = window.localStorage;
+    const probeKey = "__mivo_storage_probe__";
+    ls.setItem(probeKey, "1");
+    ls.removeItem(probeKey);
+    safeAuthStorage = ls;
+  } catch {
+    safeAuthStorage = undefined;
+  }
+}
+
 if (rawUrl && rawKey) {
   if (!isValidHttpUrl(rawUrl)) {
     initError = "Invalid Supabase URL. Please set VITE_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_URL.";
@@ -218,7 +231,7 @@ if (rawUrl && rawKey) {
           autoRefreshToken: true,
           detectSessionInUrl: true,
           storageKey: "mivo-auth-token",
-          storage: typeof window !== "undefined" ? window.localStorage : undefined
+          storage: safeAuthStorage
         },
         global: {
           fetch: fetchWithRetry,

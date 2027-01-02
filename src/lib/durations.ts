@@ -79,8 +79,10 @@ export async function persistDurationToSupabase(videoId: string, seconds: number
   const rounded = Math.round(seconds);
   if (!supabase || durationDbColumnMissing || !videoId || !Number.isFinite(rounded) || rounded <= 0) return;
   if (dbDurationAttempted.has(videoId)) return;
-  dbDurationAttempted.add(videoId);
   try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session?.user?.id) return;
+    dbDurationAttempted.add(videoId);
     const { error } = await supabase
       .from("videos")
       .update({ duration: rounded })

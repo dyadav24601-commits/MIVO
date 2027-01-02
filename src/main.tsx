@@ -186,7 +186,7 @@ if (rootEl && isOAuthPopupWindow) {
   );
 }
 
-const CURRENT_SW_CACHE = 'mivo-static-v91';
+const CURRENT_SW_CACHE = 'mivo-static-v92';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isOAuthPopupWindow) {
   // Clean stale caches quietly in the background without ever forcing a page reload mid-session
@@ -200,7 +200,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isOAuthPopupWindow)
 
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js?v=91', { updateViaCache: 'none' })
+      .register('/sw.js?v=92', { updateViaCache: 'none' })
       .then(reg => {
         reg.update().catch(() => {});
       })

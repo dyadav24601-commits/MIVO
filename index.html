@@ -9,6 +9,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="MIVO" />
+    <link rel="preconnect" href="https://ujtxfkruyhcxnmygnlrs.supabase.co" crossorigin />
+    <link rel="preconnect" href="https://i.ytimg.com" />
+    <link rel="preconnect" href="https://img.youtube.com" />
     <link rel="manifest" href="/manifest.json?v=6" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=3" />
@@ -74,6 +77,13 @@
         background: #ffffff;
         color: #0f0f0f;
       }
+      .mivo-boot-shell { min-height: 100dvh; background: #fff; }
+      .mivo-boot-bar { height: 52px; border-bottom: 1px solid #f1f1f4; display: flex; align-items: center; padding: 0 14px; font-weight: 800; font-size: 18px; letter-spacing: .5px; color: #7c3aed; }
+      .mivo-boot-body { padding: 12px 14px; display: grid; gap: 16px; max-width: 960px; margin: 0 auto; }
+      .mivo-boot-thumb { width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%); background-size: 200% 100%; animation: mivoBootShimmer 1.4s ease-in-out infinite; }
+      .mivo-boot-line { height: 12px; border-radius: 6px; background: #f3f4f6; margin-top: 8px; width: 72%; }
+      .mivo-boot-line.sm { width: 45%; height: 10px; }
+      @keyframes mivoBootShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
     </style>
     <script>
       (function () {
@@ -84,7 +94,7 @@
           hasReturnState ||
           /[?&#](code|access_token|error_description)=/.test(window.location.search + window.location.hash);
         if (isOAuthCtx) return;
-        var PURGE_KEY = 'mivo_cache_purged_v91';
+        var PURGE_KEY = 'mivo_cache_purged_v92';
         try {
           if (sessionStorage.getItem(PURGE_KEY) === '1') return;
         } catch (e) {
@@ -98,7 +108,7 @@
               return Promise.all(
                 regs.map(function (reg) {
                   var url = (reg.active && reg.active.scriptURL) || (reg.waiting && reg.waiting.scriptURL) || (reg.installing && reg.installing.scriptURL) || '';
-                  if (url.indexOf('v=91') === -1) {
+                  if (url.indexOf('v=92') === -1) {
                     return reg.unregister();
                   }
                   return false;
@@ -113,7 +123,7 @@
               if (!keys || !keys.length) return;
               return Promise.all(
                 keys.map(function (k) {
-                  if (k !== 'mivo-static-v91') {
+                  if (k !== 'mivo-static-v92') {
                     return window.caches.delete(k);
                   }
                   return false;
@@ -135,7 +145,29 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="mivo-boot-shell" aria-label="Loading MIVO">
+        <div class="mivo-boot-bar">MIVO</div>
+        <div class="mivo-boot-body">
+          <div>
+            <div class="mivo-boot-thumb"></div>
+            <div class="mivo-boot-line"></div>
+            <div class="mivo-boot-line sm"></div>
+          </div>
+          <div>
+            <div class="mivo-boot-thumb"></div>
+            <div class="mivo-boot-line"></div>
+            <div class="mivo-boot-line sm"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <noscript>
+      <div style="padding:24px;text-align:center;font-family:Roboto,Arial,sans-serif;color:#1f2937;">
+        <h2 style="color:#7c3aed;margin:0 0 8px;">JavaScript Required</h2>
+        <p style="margin:0;font-size:14px;">Please enable JavaScript in Chrome to use MIVO.</p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

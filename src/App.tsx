@@ -30,12 +30,13 @@ import YTVideoPlayer, {
 } from "./components/VideoPlayer";
 import ChannelProfile from "./components/ChannelProfile";
 import CommunityPostModal from "./components/CommunityPostModal";
-import VideoRecorderModal, { type ShortsPublishPayload } from "./components/VideoRecorderModal";
-import ShortTrimStep from "./components/ShortTrimStep";
+import { type ShortsPublishPayload } from "./components/VideoRecorderModal";
+const VideoRecorderModal = React.lazy(() => import("./components/VideoRecorderModal"));
+const ShortTrimStep = React.lazy(() => import("./components/ShortTrimStep"));
 import SubscriptionBellButton from "./components/SubscriptionBellButton";
-import MonetizationDashboard from "./components/MonetizationDashboard";
+const MonetizationDashboard = React.lazy(() => import("./components/MonetizationDashboard"));
 import AccountSwitcherSheet from "./components/AccountSwitcherSheet";
-import SettingsPage from "./components/SettingsPage";
+const SettingsPage = React.lazy(() => import("./components/SettingsPage"));
 import YouProfileTab from "./components/YouProfileTab";
 import VoiceSearchModal, {
   MicIcon,
@@ -121,7 +122,7 @@ import {
   showBrowserNotificationIfPermitted,
   type AppNotification
 } from "./lib/notifications";
-import OwnerDashboard from "./components/OwnerDashboard";
+const OwnerDashboard = React.lazy(() => import("./components/OwnerDashboard"));
 import {
   getAccountSession,
   loadSavedAccounts,
@@ -134,9 +135,10 @@ import {
   type MivoSettings,
   type SavedAccount
 } from "./lib/settingsStore";
-import AIStudioPanel from "./components/AIStudioPanel";
-import VideoAnalyticsModal from "./components/VideoAnalyticsModal";
-import EditProfileModal, { type EditableProfile } from "./components/EditProfileModal";
+const AIStudioPanel = React.lazy(() => import("./components/AIStudioPanel"));
+const VideoAnalyticsModal = React.lazy(() => import("./components/VideoAnalyticsModal"));
+import { type EditableProfile } from "./components/EditProfileModal";
+const EditProfileModal = React.lazy(() => import("./components/EditProfileModal"));
 import {
   trackImpression,
   trackViewStart,
@@ -9804,6 +9806,7 @@ export default function App() {
           {showUpload && (
             <section className="pad" style={{ paddingBottom: 92 }}>
               {uploadKind === "short" && uploadSource === "file" && uploadStep === "trim" && file && videoPreview ? (
+                <React.Suspense fallback={null}>
                 <ShortTrimStep
                   file={file}
                   videoUrl={videoPreview}
@@ -9817,6 +9820,7 @@ export default function App() {
                   }}
                   onDone={handleShortTrimDone}
                 />
+                </React.Suspense>
               ) : (
               <form
                 onSubmit={e => {
@@ -11339,6 +11343,7 @@ export default function App() {
                 </button>
 
                 {aiOpen && (
+                  <React.Suspense fallback={null}>
                   <AIStudioPanel
                     key={playing.id}
                     title={playing.title}
@@ -11352,6 +11357,7 @@ export default function App() {
                     onSavePack={saveWatchAI}
                     onClose={() => setAiOpen(false)}
                   />
+                  </React.Suspense>
                 )}
 
                 {/* Compact YouTube-style Comments preview card */}
@@ -12271,6 +12277,7 @@ export default function App() {
           )}
 
           {ownerDashOpen && userId && isOwnerEmail(userEmail) && (
+            <React.Suspense fallback={null}>
             <OwnerDashboard
               userEmail={userEmail}
               onBack={closeOwnerDashboard}
@@ -12282,6 +12289,7 @@ export default function App() {
                 openChannel({ user_id: c.user_id, channel_name: c.name });
               }}
             />
+            </React.Suspense>
           )}
 
         </main>
@@ -12931,11 +12939,13 @@ export default function App() {
       )}
 
       {showShortsStudio && (
+        <React.Suspense fallback={null}>
         <VideoRecorderModal
           categories={categories}
           onPublishShort={publishShortFromStudio}
           onClose={() => setShowShortsStudio(false)}
         />
+        </React.Suspense>
       )}
 
       {showPostComposer && userId && (
@@ -12963,6 +12973,7 @@ export default function App() {
       )}
 
       {showMonetization && (
+        <React.Suspense fallback={null}>
         <MonetizationDashboard
           userId={userId}
           subscribers={mySubCount}
@@ -12973,6 +12984,7 @@ export default function App() {
           onBackfillThumbnails={userId ? handleBackfillThumbnails : undefined}
           onClose={() => setShowMonetization(false)}
         />
+        </React.Suspense>
       )}
 
       {showYouTab && userId && !selectedChannel && !(playing && !miniPlayer) && !shortsOpen && !showUpload && !showAuth && !showPlaylists && !ownerDashOpen && (
@@ -13106,6 +13118,7 @@ export default function App() {
       )}
 
       {showSettings && (
+        <React.Suspense fallback={null}>
         <SettingsPage
           userId={userId}
           userEmail={userEmail}
@@ -13150,6 +13163,7 @@ export default function App() {
           onDeleteAccount={handleDeleteAccount}
           onClose={() => setShowSettings(false)}
         />
+        </React.Suspense>
       )}
 
       {showFeed && pwa.canInstall && !installBannerDismissed && (
@@ -13288,6 +13302,7 @@ export default function App() {
         </button>
       </nav>
 
+      <React.Suspense fallback={null}>
       {analyticsVideo && (
         <VideoAnalyticsModal
           video={analyticsVideo}
@@ -13344,6 +13359,7 @@ export default function App() {
           onClose={() => setEditProfileOpen(false)}
         />
       )}
+      </React.Suspense>
 
       {showVoiceSearch && (
         <VoiceSearchModal
